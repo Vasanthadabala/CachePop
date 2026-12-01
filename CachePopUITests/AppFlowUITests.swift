@@ -20,73 +20,76 @@ final class AppFlowUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Scan My Mac"].waitForExistence(timeout: 5))
             app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
             XCTAssertTrue(app.buttons["Clean…"].waitForExistence(timeout: 45))
-            for id in ["xcode.derivedData", "xcode.deviceSupport.iOS DeviceSupport", "xcode.caches", "xcode.archives"] {
-                XCTAssertFalse(app.buttons["cleanupViewAll.\(id)"].exists)
-                XCTAssertFalse(app.buttons["cleanupExpand.\(id)"].exists)
-            }
-            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '2 projects · Largest:' OR value BEGINSWITH '2 projects · Largest:'")).firstMatch.exists)
-            let xcodeDisclosure = app.buttons["cleanupGroupDisclosure.xcode"]
-            XCTAssertTrue(xcodeDisclosure.exists)
-            let derivedSelection = app.buttons["Select Derived data"].value as? String
-            xcodeDisclosure.click()
-            XCTAssertTrue(app.buttons["Select Derived data"].waitForNonExistence(timeout: 5))
-            XCTAssertEqual(xcodeDisclosure.value as? String, "Collapsed")
-            capture("Collapsed Xcode section \(appearance)", app: app)
-            xcodeDisclosure.click()
-            XCTAssertTrue(app.buttons["Select Derived data"].waitForExistence(timeout: 5))
-            XCTAssertEqual(app.buttons["Select Derived data"].value as? String, derivedSelection)
-            capture("Simplified Xcode cards \(appearance)", app: app)
-            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupViewAll.simulators.'")).count, 0)
-            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupExpand.simulators.'")).count, 0)
-            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupViewAll.dev.'")).count, 0)
-            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupExpand.dev.'")).count, 0)
-            let cloneCards = app.buttons.matching(NSPredicate(format: "label == 'Select Clone of iPhone 16'"))
-            XCTAssertEqual(cloneCards.count, 3)
-            for _ in 0..<8 where !cloneCards.firstMatch.isHittable { app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300) }
-            capture("Individual simulator clone cards \(appearance)", app: app)
-            // General rows use the disclosure arrow to keep individual choices accessible.
-            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupViewAll.general.'")).count, 0)
-            let entryDisclosure = app.buttons["cleanupExpand.general.trash"]
-            XCTAssertTrue(entryDisclosure.exists)
-            let windowFrame = app.windows["main"].frame
-            for _ in 0..<20 {
-                let center = entryDisclosure.frame.midY
-                if entryDisclosure.isHittable && center > windowFrame.minY + 100 && center < windowFrame.maxY - 110 { break }
-                app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: center < windowFrame.minY + 100 ? 150 : -150)
-            }
-            XCTAssertTrue(entryDisclosure.isHittable)
-            capture("Grouped cleanup sections \(appearance)", app: app)
-            entryDisclosure.click()
+            // One row per category. The items and their checkboxes are in its dialog.
             let sheet = app.sheets.firstMatch
-            XCTAssertTrue(sheet.buttons["Deselect All"].waitForExistence(timeout: 5))
-            XCTAssertTrue(sheet.buttons["Select export-final.zip"].exists)
-            XCTAssertTrue(sheet.buttons["Select Screen Recording 2026-10-02.mov"].exists)
-            XCTAssertEqual(sheet.buttons["Select Screen Recording 2026-10-02.mov"].value as? String, "Not selected")
-            sheet.buttons["Deselect All"].click()
-            sheet.buttons["Select export-final.zip"].click()
-            let summary = sheet.staticTexts["cleanupEntrySelectionSummary"]
-            XCTAssertTrue((summary.value as? String ?? summary.label).hasPrefix("1 of 2 selected"))
-            let search = sheet.textFields["cleanupEntrySearch"]
+            for group in ["xcode", "simulators", "developerCaches", "general", "downloads"] {
+                XCTAssertTrue(app.buttons["cleanupGroup.\(group)"].exists, group)
+            }
+            XCTAssertFalse(app.buttons["cleanupGroup.browsers"].exists)
+            XCTAssertFalse(app.buttons["Select Derived data"].exists)
+            capture("One row per category \(appearance)", app: app)
+
+            // Xcode, simulator and developer cache items are chosen whole.
+            app.buttons["cleanupGroup.xcode"].click()
+            let derivedData = sheet.buttons["Select Derived data"]
+            XCTAssertTrue(derivedData.waitForExistence(timeout: 5))
+            XCTAssertEqual(sheet.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupExpand.'")).count, 0)
+            XCTAssertFalse(sheet.textFields["cleanupSearch"].exists, "A short list doesn't need a search field.")
+            capture("Xcode dialog \(appearance)", app: app)
+            let before = derivedData.value as? String
+            derivedData.click()
+            XCTAssertNotEqual(derivedData.value as? String, before)
+            derivedData.click()
+            XCTAssertEqual(derivedData.value as? String, before)
+            sheet.buttons["Done"].click()
+            XCTAssertTrue(derivedData.waitForNonExistence(timeout: 5))
+
+            app.buttons["cleanupGroup.simulators"].click()
+            XCTAssertTrue(sheet.buttons["Done"].waitForExistence(timeout: 5))
+            let clones = sheet.buttons.matching(NSPredicate(format: "label == 'Select Clone of iPhone 16'"))
+            XCTAssertEqual(clones.count, 3)
+            capture("Simulators dialog \(appearance)", app: app)
+            sheet.buttons["Done"].click()
+
+            // Other items list their entries under them.
+            app.buttons["cleanupGroup.general"].click()
+            let trashArrow = sheet.buttons["cleanupExpand.general.trash"]
+            XCTAssertTrue(trashArrow.waitForExistence(timeout: 5))
+            XCTAssertEqual(trashArrow.value as? String, "Collapsed")
+            let archive = sheet.buttons["Select export-final.zip"]
+            let recording = sheet.buttons["Select Screen Recording 2026-10-02.mov"]
+            XCTAssertFalse(archive.exists)
+
+            // A search finds an entry while its item is closed.
+            let search = sheet.textFields["cleanupSearch"]
             search.click()
-            search.typeText("Screen Recording")
-            XCTAssertTrue(sheet.buttons["Select Screen Recording 2026-10-02.mov"].exists)
-            XCTAssertFalse(sheet.buttons["Select export-final.zip"].exists)
+            search.typeText("export-final")
+            XCTAssertTrue(archive.waitForExistence(timeout: 5))
+            XCTAssertFalse(recording.exists)
+            XCTAssertEqual(archive.value as? String, "Not selected")
+            archive.click()
+            XCTAssertEqual(archive.value as? String, "Selected")
             search.typeKey("a", modifierFlags: .command)
             search.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-            capture("Choose cleanup entries \(appearance)", app: app)
+            XCTAssertTrue(sheet.buttons["Select Trash"].waitForExistence(timeout: 5))
+            XCTAssertEqual(sheet.buttons["Select Trash"].value as? String, "Partly selected")
+            capture("App caches dialog \(appearance)", app: app)
+
+            // The choice is still there after closing and opening the dialog again.
             sheet.buttons["Done"].click()
-            XCTAssertTrue(entryDisclosure.waitForExistence(timeout: 5))
-            entryDisclosure.click()
-            XCTAssertTrue(sheet.buttons["Deselect All"].waitForExistence(timeout: 5))
-            XCTAssertTrue((summary.value as? String ?? summary.label).hasPrefix("1 of 2 selected"))
+            XCTAssertTrue(trashArrow.waitForNonExistence(timeout: 5))
+            app.buttons["cleanupGroup.general"].click()
+            XCTAssertTrue(sheet.buttons["Select Trash"].waitForExistence(timeout: 5))
+            XCTAssertEqual(sheet.buttons["Select Trash"].value as? String, "Partly selected")
             sheet.buttons["Done"].click()
+            XCTAssertTrue(trashArrow.waitForNonExistence(timeout: 5))
+
             app.buttons["Clean…"].click()
-            XCTAssertTrue(app.sheets.firstMatch.buttons["Cancel"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.sheets.firstMatch.staticTexts["Trash"].exists)
-            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'export-final.zip' OR value CONTAINS 'export-final.zip'")).firstMatch.exists)
-            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Screen Recording 2026-10-02.mov' OR value CONTAINS 'Screen Recording 2026-10-02.mov'")).firstMatch.exists)
+            XCTAssertTrue(sheet.buttons["Cancel"].waitForExistence(timeout: 5))
+            XCTAssertTrue(sheet.staticTexts["Trash"].exists)
+            XCTAssertFalse(sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS 'export-final.zip' OR value CONTAINS 'export-final.zip'")).firstMatch.exists)
             capture("Chosen entry confirmation \(appearance)", app: app)
-            app.sheets.firstMatch.buttons["Cancel"].click()
+            sheet.buttons["Cancel"].click()
         }
     }
 
@@ -103,38 +106,32 @@ final class AppFlowUITests: XCTestCase {
         app.buttons["Scan My Mac"].click()
         XCTAssertTrue(app.buttons["Clean…"].waitForExistence(timeout: 45))
 
-        // The rows are only built on screen, so fold the sections above them and scroll down.
-        for group in ["xcode", "simulators", "developerCaches", "devices", "leftovers", "general"] {
-            let disclosure = app.buttons["cleanupGroupDisclosure.\(group)"]
-            guard disclosure.exists, disclosure.value as? String == "Expanded" else { continue }
-            for _ in 0..<8 where !disclosure.isHittable { app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -150) }
-            disclosure.click()
-            XCTAssertEqual(disclosure.value as? String, "Collapsed")
-        }
-        let installer = app.buttons["Select Figma-2026.dmg"]
-        let package = app.buttons["Select OldTool.pkg"]
-        for _ in 0..<12 where !(installer.isHittable && package.isHittable) {
-            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -100)
-        }
+        let category = app.buttons["Select Downloads"]
+        XCTAssertEqual(category.value as? String, "Not selected")
+        app.buttons["cleanupGroup.downloads"].click()
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.buttons["Done"].waitForExistence(timeout: 5))
 
         // Installers are listed with everything else, largest first, and nothing is ticked.
         let names = ["Android SDK backup.zip", "Figma-2026.dmg", "OldTool.pkg"]
-        let rows = names.map { app.buttons["Select \($0)"] }
+        let rows = names.map { sheet.buttons["Select \($0)"] }
         for row in rows {
             XCTAssertTrue(row.exists, row.debugDescription)
             XCTAssertEqual(row.value as? String, "Not selected")
         }
         XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted())
-        XCTAssertFalse(app.buttons["cleanupExpand.general.installers"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+        XCTAssertEqual(sheet.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupExpand.'")).count, 0)
+        XCTAssertTrue(sheet.staticTexts.matching(NSPredicate(
             format: "label BEGINSWITH 'Modified ' OR value BEGINSWITH 'Modified '")).firstMatch.exists)
-        capture("Downloads list", app: app)
+        capture("Downloads dialog", app: app)
 
         // A ticked download is confirmed by name. Nothing is cleaned.
-        installer.click()
-        XCTAssertEqual(installer.value as? String, "Selected")
+        rows[1].click()
+        XCTAssertEqual(rows[1].value as? String, "Selected")
+        sheet.buttons["Done"].click()
+        XCTAssertTrue(rows[1].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(category.value as? String, "Partly selected")
         app.buttons["Clean…"].click()
-        let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.buttons["Cancel"].waitForExistence(timeout: 5))
         XCTAssertTrue(sheet.staticTexts["Figma-2026.dmg"].exists)
         XCTAssertFalse(sheet.staticTexts["OldTool.pkg"].exists)
@@ -174,7 +171,7 @@ final class AppFlowUITests: XCTestCase {
         app.buttons["Done"].click()
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         XCTAssertTrue(app.buttons["Clean…"].waitForExistence(timeout: 45))
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupViewAll.browsers.'")).count, 0)
+        XCTAssertFalse(app.buttons["cleanupGroup.browsers"].exists)
         capture("Compact Clean Up", app: app)
         app.buttons["Clean…"].click()
         XCTAssertTrue(app.sheets.firstMatch.buttons["Cancel"].waitForExistence(timeout: 5))

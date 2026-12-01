@@ -3,6 +3,8 @@ import SwiftUI
 enum MonitorPage: String, CaseIterable, Identifiable {
     case cpu = "CPU", gpu = "GPU", memory = "Memory", drive = "Drive", battery = "Battery", sensors = "Sensors"
     var id: String { rawValue }
+    /// Pages that list the busiest processes.
+    var showsProcesses: Bool { self == .cpu || self == .memory }
 }
 
 struct MonitorInfoPanel<Content: View>: View {

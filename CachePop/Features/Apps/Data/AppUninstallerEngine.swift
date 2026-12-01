@@ -3,8 +3,6 @@ import AppKit
 import CoreServices
 
 final class AppUninstallerEngine: ApplicationManaging, Sendable {
-    static let shared = AppUninstallerEngine()
-
     private let home: URL
     private let appDirectories: [String]
     private let processes: any ProcessInspecting

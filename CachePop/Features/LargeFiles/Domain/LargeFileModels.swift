@@ -24,15 +24,26 @@ nonisolated enum FileAge: Int, CaseIterable, Identifiable, Sendable {
 
 
 nonisolated struct FoundFile: Identifiable, Sendable, Hashable {
+    /// The file's path. Stored, because making one from a URL takes long enough to slow down
+    /// every tick in a list of thousands.
+    let id: String
     let url: URL
     let size: Int64
     let modified: Date?
-    var identity: FileReviewIdentity? = nil
+    var identity: FileReviewIdentity?
     /// True when the disk may hold this file's contents once for it and for a copy, as it does
     /// after duplicating a file in Finder. Removing it can then free less than its size.
-    var sharesStorage = false
+    var sharesStorage: Bool
 
-    var id: String { url.path }
+    init(url: URL, size: Int64, modified: Date?, identity: FileReviewIdentity? = nil, sharesStorage: Bool = false) {
+        id = url.path
+        self.url = url
+        self.size = size
+        self.modified = modified
+        self.identity = identity
+        self.sharesStorage = sharesStorage
+    }
+
     var name: String { url.lastPathComponent }
 }
 
@@ -70,15 +81,6 @@ nonisolated struct LargeFilesResult: Sendable, Equatable {
     var otherLargeFiles: [FoundFile] {
         let copies = Set(extraCopies.map(\.id))
         return largeFiles.filter { !copies.contains($0.id) }
-    }
-    var reviewBytes: Int64 {
-        var copies = Set<String>()
-        for group in duplicates {
-            for file in group.files.dropFirst() { copies.insert(file.id) }
-        }
-        return largeFiles.reduce(Int64(0)) { total, file in
-            total + (copies.contains(file.id) ? 0 : file.size)
-        } + duplicateExtraBytes
     }
 
     static let empty = LargeFilesResult()

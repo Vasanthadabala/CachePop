@@ -71,7 +71,7 @@ private struct ScopePicker: View {
 private struct LargeFilesResultsView: View {
     @Bindable var model: LargeFilesViewModel
 
-    private var total: Int64 { model.result.reviewBytes }
+    private var total: Int64 { model.reviewBytes }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -125,19 +125,19 @@ private struct LargeFilesResultsView: View {
             .quickLookPreview($model.previewURL, in: model.previewableURLs)
 
             FloatingActionBar(
-                summary: model.selectedFiles.isEmpty
+                summary: model.selection.count == 0
                     ? "Nothing selected"
-                    : "\(model.selectedFiles.count) \(model.selectedFiles.count == 1 ? "file" : "files") · \(ByteSize.string(model.selectedBytes))",
+                    : "\(model.selection.count) \(model.selection.count == 1 ? "file" : "files") · \(ByteSize.string(model.selection.bytes))",
                 detail: "Moved to the Trash. Nothing is deleted."
             ) {
                 Button("Move to Trash…") { model.isConfirming = true }
                     .primaryAction()
                     .keyboardShortcut(.defaultAction)
-                    .disabled(model.selectedFiles.isEmpty || model.isMoving)
+                    .disabled(model.selection.count == 0 || model.isMoving)
             }
         }
         .confirmationDialog(
-            "Move \(model.selectedFiles.count) \(model.selectedFiles.count == 1 ? "file" : "files") to the Trash?",
+            "Move \(model.selection.count) \(model.selection.count == 1 ? "file" : "files") to the Trash?",
             isPresented: $model.isConfirming
         ) {
             Button("Move to Trash", action: model.moveSelectedToTrash)
@@ -183,6 +183,7 @@ private struct LargeFilesResultsView: View {
             }
         } visual: {
             if total > 0 {
+                let segments = segments
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     BreakdownBar(segments: segments, showsUnselectedColors: true)
                     FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.xs) {
@@ -195,15 +196,12 @@ private struct LargeFilesResultsView: View {
 
     /// Large files and extra copies, coloured where ticked.
     private var segments: [BreakdownSegment] {
-        let selected = Set(model.selectedIDs)
-        let largeTotal = model.result.otherLargeFiles.reduce(Int64(0)) { $0 + $1.size }
-        let largeSelected = model.result.otherLargeFiles.filter { selected.contains($0.id) }.reduce(Int64(0)) { $0 + $1.size }
-        let copiesSelected = model.result.extraCopies.filter { selected.contains($0.id) }.reduce(Int64(0)) { $0 + $1.size }
+        let copiesTotal = model.reviewBytes - model.largeFilesBytes
         return [
             BreakdownSegment(id: "large", title: "Large files", color: AppTheme.Palette.blue.solid,
-                             total: largeTotal, selected: largeSelected),
+                             total: model.largeFilesBytes, selected: model.selection.largeFilesBytes),
             BreakdownSegment(id: "copies", title: "Extra copies", color: AppTheme.Palette.violet.solid,
-                             total: model.result.duplicateExtraBytes, selected: min(copiesSelected, model.result.duplicateExtraBytes))
+                             total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))
         ]
     }
 

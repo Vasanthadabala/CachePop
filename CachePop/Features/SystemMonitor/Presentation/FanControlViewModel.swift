@@ -1,7 +1,5 @@
-import AppKit
 import Foundation
 import Observation
-import ServiceManagement
 
 /// Fan control in System Monitor: Automatic (macOS decides) or a fixed speed per fan.
 ///

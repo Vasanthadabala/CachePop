@@ -73,6 +73,8 @@ struct ArchitectureContractTests {
         model.scan()
         #expect(await eventually { model.hasScanned && !model.isScanning })
         #expect(model.selectedApp?.id == manager.application.id)
+        #expect(await eventually { model.canRequestUninstall })
+        model.requestUninstall()
         model.confirmUninstall()
         #expect(await eventually { !model.isUninstalling })
         #expect(manager.uninstallCalls == 1)

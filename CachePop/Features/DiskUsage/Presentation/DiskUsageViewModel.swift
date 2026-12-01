@@ -114,14 +114,27 @@ final class DiskUsageViewModel {
             guard !Task.isCancelled else { return }
             self?.listings[key] = entries
             let pending = PendingSizes(entries)
-            await measurer.measure(entries) { [weak self] measured in
-                await MainActor.run { [weak self] in
-                    // A cancelled pass (Measure Again) must not write into the new listing.
-                    guard !Task.isCancelled else { return }
-                    pending.add(measured)
+            // Sizes that arrive between updates are shown soon after, rather than waiting for the
+            // next folder to finish, which can take minutes.
+            let flush = Task { [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: PendingSizes.interval) } catch { return }
                     if pending.isDue { self?.apply(pending, to: key) }
                 }
             }
+            await withTaskCancellationHandler {
+                await measurer.measure(entries) { [weak self] measured in
+                    await MainActor.run { [weak self] in
+                        // A cancelled pass (Measure Again) must not write into the new listing.
+                        guard !Task.isCancelled else { return }
+                        pending.add(measured)
+                        if pending.isDue { self?.apply(pending, to: key) }
+                    }
+                }
+            } onCancel: {
+                flush.cancel()
+            }
+            flush.cancel()
             guard let self, !Task.isCancelled else { return }
             self.apply(pending, to: key)
             self.measuringFolders.remove(key)
@@ -156,7 +169,9 @@ private final class PendingSizes {
         positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    var isDue: Bool { ContinuousClock.now - lastTaken >= .milliseconds(150) }
+    static let interval: Duration = .milliseconds(150)
+
+    var isDue: Bool { !measured.isEmpty && ContinuousClock.now - lastTaken >= Self.interval }
 
     func add(_ entry: UsageEntry) {
         measured.append(entry)

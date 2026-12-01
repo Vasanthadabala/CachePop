@@ -418,6 +418,4 @@ nonisolated enum PhotosLibraryAccess {
             PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil))
         }
     }
-
-    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!
 }

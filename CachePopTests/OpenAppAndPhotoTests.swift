@@ -5,33 +5,23 @@ import Testing
 import UniformTypeIdentifiers
 @testable import CachePop
 
-@Suite("Browser history and cookies")
-struct BrowserDataTests {
-    private let chrome = "Library/Application Support/Google/Chrome"
-
-    @Test func supportServicesAndLookalikeIdentifiersDoNotMeanTheBrowserIsOpen() {
-        let checks = [BrowserDataScanner.safariCheck, BrowserDataScanner.firefoxCheck]
-            + BrowserDataScanner.chromiumBrowsers.map {
-                InUseCheck.runningApp(bundleIDPrefixes: $0.bundleIDPrefixes, executableNames: [$0.executable], name: $0.name)
-            }
+@Suite("Open apps and browser data")
+struct OpenAppAndBrowserDataTests {
+    @Test func supportServicesAndLookalikeIdentifiersDoNotMeanTheAppIsOpen() {
+        let chrome = InUseCheck.runningApp(bundleIDPrefixes: ["com.google.chrome"], executableNames: ["Google Chrome"], name: "Chrome")
         let supportOnly = ProcessSnapshot(runningAppBundleIDs: [
-            "com.apple.safariplatformsupport.helper", "com.apple.safaribookmarkssyncagent",
-            "com.google.chromecast", "com.brave.browserextension"
+            "com.apple.safariplatformsupport.helper", "com.apple.safaribookmarkssyncagent", "com.google.chromecast"
         ])
-        for check in checks { #expect(inUseReason(for: check, processes: supportOnly) == nil) }
-        for browser in BrowserDataScanner.chromiumBrowsers {
-            let check = InUseCheck.runningApp(bundleIDPrefixes: browser.bundleIDPrefixes, executableNames: [browser.executable], name: browser.name)
-            let id = browser.bundleIDPrefixes[0]
+        for (check, id, executable) in [(GeneralScanner.safariCheck, "com.apple.safari", "Safari"), (chrome, "com.google.chrome", "Google Chrome")] {
+            #expect(inUseReason(for: check, processes: supportOnly) == nil)
             #expect(inUseReason(for: check, processes: ProcessSnapshot(runningAppBundleIDs: [id]))?.contains("is open") == true)
             #expect(inUseReason(for: check, processes: ProcessSnapshot(runningAppBundleIDs: [id + ".helper"]))?.contains("background processes") == true)
-            #expect(inUseReason(for: check, processes: ProcessSnapshot(executableNames: [browser.executable])) != nil)
+            #expect(inUseReason(for: check, processes: ProcessSnapshot(executableNames: [executable])) != nil)
         }
-        #expect(inUseReason(for: GeneralScanner.safariCheck, processes: ProcessSnapshot(executableNames: ["Safari"])) != nil)
     }
 
-    @MainActor @Test func reviewRefreshesBrowserAvailabilityWithoutResettingOtherChoices() async throws {
+    @MainActor @Test func reviewFollowsSafariWithoutResettingOtherChoices() async throws {
         let fixture = try Fixture()
-        try fixture.file("Library/Safari/History.db")
         try fixture.file("Library/Caches/com.apple.Safari/cache")
         try fixture.file("Library/Logs/a.log", modified: daysAgo(30))
         try fixture.file("Library/Logs/b.log", modified: daysAgo(30))
@@ -45,40 +35,36 @@ struct BrowserDataTests {
         model.setSelected(first, in: logs, false)
         let originalChoices = model.selectedEntryIDs
         #expect(model.result.item("general.safariCache")?.isBlocked == true)
-        #expect(model.result.item("browsers.safari.history")?.isBlocked == true)
 
         processes.set(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safariplatformsupport.helper"]))
         await model.refreshRunningApps()
-        let history = try #require(model.result.item("browsers.safari.history"))
-        #expect(!history.isBlocked)
-        #expect(model.result.item("general.safariCache")?.isBlocked == false)
-        #expect(!model.isSelected(history), "Newly available browser data must still require an explicit choice.")
+        let safari = try #require(model.result.item("general.safariCache"))
+        #expect(!safari.isBlocked)
+        #expect(!model.isSelected(safari), "An item that unlocks still needs an explicit choice.")
         #expect(model.selectedEntryIDs == originalChoices)
-        #expect(history.entries == result.item(history.id)?.entries)
-        model.setSelected(history, true)
+        model.setSelected(safari, true)
         model.isConfirming = true
         processes.set(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safari"]))
         await model.refreshRunningApps()
-        #expect(model.result.item(history.id)?.isBlocked == true)
-        #expect(!model.isSelected(history))
+        #expect(model.result.item(safari.id)?.isBlocked == true)
+        #expect(!model.isSelected(safari))
         #expect(!model.isConfirming)
         #expect(model.selectedEntryIDs == originalChoices)
-        model.setSelected(history, true)
-        #expect(!model.isSelected(history), "A stale row cannot reselect browser data after the live check blocks it.")
+        model.setSelected(safari, true)
+        #expect(!model.isSelected(safari), "A stale row can't be selected again once the live check blocks it.")
     }
 
     @Test func processRefreshKeepsPermissionBlocksAndCleaningRechecksTheRealApp() async throws {
         let fixture = try Fixture()
-        let file = try fixture.file("Library/Safari/History.db")
+        let file = try fixture.file("Library/Caches/com.apple.Safari/cache")
         let processes = FakeProcessInspector(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safariplatformsupport.helper"]))
         let engine = CleanupEngine(env: fixture.environment(processes: processes))
-        let result = await engine.scan()
-        let item = try #require(result.item("browsers.safari.history"))
+        let item = try #require(await engine.scan().item("general.safariCache"))
         #expect(!item.isBlocked)
         var privateItem = item
         privateItem.needsFullDiskAccess = true
         privateItem.blockedReason = "Full Disk Access needed."
-        let refreshed = await engine.refreshRunningApps(in: CleanupScanResult(groups: [CleanupGroup(kind: .browsers, items: [privateItem])]))
+        let refreshed = await engine.refreshRunningApps(in: CleanupScanResult(groups: [CleanupGroup(kind: .general, items: [privateItem])]))
         #expect(refreshed.item(item.id)?.blockedReason == privateItem.blockedReason)
         processes.set(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safari"]))
         let report = await engine.clean([CleanupSelection(item: item, action: item.defaultAction)])
@@ -86,150 +72,42 @@ struct BrowserDataTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
-    @Test func chromeProfilesGiveOneHistoryAndOneCookiesRow() async throws {
+    /// Clean Up has nothing to do with browsing history, cookies, bookmarks or passwords: a scan
+    /// doesn't find them, and the safety rules refuse them whatever asks.
+    @Test func browserHistoryAndCookiesAreNeverFoundOrRemoved() async throws {
         let fixture = try Fixture()
-        try fixture.file("\(chrome)/Default/Preferences", bytes: 100)
-        let history = try fixture.file("\(chrome)/Default/History", bytes: 40_000)
-        let visited = try fixture.file("\(chrome)/Default/Visited Links", bytes: 5_000)
-        let cookies = try fixture.file("\(chrome)/Default/Network/Cookies", bytes: 20_000)
-        try fixture.file("\(chrome)/Default/Bookmarks", bytes: 9_000)
-        try fixture.file("\(chrome)/Profile 1/Preferences", bytes: 100)
-        let second = try fixture.file("\(chrome)/Profile 1/History", bytes: 30_000)
-        try fixture.file("\(chrome)/Crashpad/History", bytes: 1_000)
-
-        let group = BrowserDataScanner.scan(await fixture.context(fixture.environment()))
-
-        let historyItem = try #require(group.item("browsers.chrome.history"))
-        #expect(!historyItem.isRecommended)
-        #expect(historyItem.defaultAction.regeneration == .permanent)
-        #expect(historyItem.detail == "2 profiles")
-        #expect(Set(historyItem.defaultAction.operation.paths) == Set([history, visited, second].map(canonical)))
-
-        let cookieItem = try #require(group.item("browsers.chrome.cookies"))
-        #expect(cookieItem.defaultAction.operation.paths == [canonical(cookies)])
-        #expect(cookieItem.warning?.contains("Signs you out") == true)
-
-        let open = ProcessSnapshot(runningAppBundleIDs: ["com.google.chrome"])
-        let whileOpen = BrowserDataScanner.scan(await fixture.context(fixture.environment(), processes: open))
-        #expect(whileOpen.item("browsers.chrome.history")?.isBlocked == true)
-    }
-
-    @Test func unreadableBrowserFolderAsksForFullDiskAccess() async throws {
-        let fixture = try Fixture()
-        try fixture.file("\(chrome)/Default/History")
-        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.url(chrome).path)
-
-        let group = BrowserDataScanner.scan(await fixture.context(fixture.environment()))
-
-        let history = try #require(group.item("browsers.chrome.history"))
-        #expect(history.needsFullDiskAccess)
-        #expect(history.isBlocked)
-    }
-
-    @Test func safariHistoryAndCookies() async throws {
-        let fixture = try Fixture()
-        let history = try fixture.file("Library/Safari/History.db", bytes: 50_000)
-        let wal = try fixture.file("Library/Safari/History.db-wal", bytes: 5_000)
-        try fixture.file("Library/Safari/Bookmarks.plist", bytes: 5_000)
-        let cookies = try fixture.file("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies", bytes: 8_000)
-
-        let group = BrowserDataScanner.scan(await fixture.context(fixture.environment()))
-
-        let historyItem = try #require(group.item("browsers.safari.history"))
-        #expect(Set(historyItem.defaultAction.operation.paths) == Set([history, wal].map(canonical)))
-        #expect(historyItem.note?.contains("iCloud") == true)
-        let cookieItem = try #require(group.item("browsers.safari.cookies"))
-        #expect(cookieItem.defaultAction.operation.paths == [canonical(cookies)])
-    }
-
-    @Test func firefoxHistoryIsClearedInsideItsDatabase() async throws {
-        let fixture = try Fixture()
-        let profile = "Library/Application Support/Firefox/Profiles/ab12.default-release"
-        let places = try fixture.file("\(profile)/places.sqlite", bytes: 60_000)
-        let cookies = try fixture.file("\(profile)/cookies.sqlite", bytes: 10_000)
-
-        let group = BrowserDataScanner.scan(await fixture.context(fixture.environment()))
-
-        let history = try #require(group.item("browsers.firefox.history.ab12.default-release"))
-        guard case .command(let command) = history.defaultAction.operation else {
-            Issue.record("Firefox history must be cleared with sqlite3, not deleted")
-            return
-        }
-        #expect(command.executable.path == "/usr/bin/sqlite3")
-        #expect(command.arguments.first == "-bail")
-        #expect(canonical(URL(fileURLWithPath: command.arguments[1])) == canonical(places))
-        let cookieItem = try #require(group.item("browsers.firefox.cookies"))
-        #expect(cookieItem.defaultAction.operation.paths == [canonical(cookies)])
-    }
-
-    @Test func firefoxSQLKeepsBookmarks() async throws {
-        let fixture = try Fixture()
-        let database = fixture.url("places.sqlite")
-        let runner = ProcessCommandRunner()
-        let schema = """
-        CREATE TABLE moz_origins (id INTEGER PRIMARY KEY, host TEXT);
-        CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, visit_count INTEGER, last_visit_date INTEGER, foreign_count INTEGER DEFAULT 0, origin_id INTEGER);
-        CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER);
-        CREATE TABLE moz_inputhistory (place_id INTEGER, input TEXT);
-        CREATE TABLE moz_annos (id INTEGER PRIMARY KEY, place_id INTEGER);
-        CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, fk INTEGER);
-        INSERT INTO moz_origins VALUES (1, 'kept.example'), (2, 'visited.example');
-        INSERT INTO moz_places VALUES (1, 'https://kept.example/', 5, 99, 1, 1), (2, 'https://visited.example/', 3, 99, 0, 2);
-        INSERT INTO moz_bookmarks VALUES (1, 1);
-        INSERT INTO moz_historyvisits VALUES (1, 1), (2, 2), (3, 2);
-        INSERT INTO moz_inputhistory VALUES (2, 'vis');
-        INSERT INTO moz_annos VALUES (1, 2);
-        """
-        let create = try await runner.run(ToolCommand(executable: BrowserDataScanner.sqlite, arguments: [database.path, schema]), timeout: 30)
-        try #require(create.succeeded)
-
-        let clear = try await runner.run(ToolCommand(executable: BrowserDataScanner.sqlite,
-                                                     arguments: ["-bail", database.path, BrowserDataScanner.firefoxClearHistorySQL]), timeout: 30)
-        #expect(clear.succeeded, "\(clear.failureSummary)")
-
-        let check = try await runner.run(ToolCommand(executable: BrowserDataScanner.sqlite, arguments: [
-            database.path,
-            "SELECT url || ',' || visit_count FROM moz_places; SELECT count(*) FROM moz_historyvisits; SELECT count(*) FROM moz_inputhistory; SELECT count(*) FROM moz_annos; SELECT host FROM moz_origins;"
-        ]), timeout: 30)
-        #expect(check.stdout.split(separator: "\n") == ["https://kept.example/,0", "0", "0", "0", "kept.example"])
-    }
-
-    @Test func onlyHistoryAndCookieFilesMayBeRemoved() throws {
-        let fixture = try Fixture()
-        let allowed = [
-            "Library/Safari/History.db", "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
-            "\(chrome)/Default/History", "\(chrome)/Profile 2/Network/Cookies",
-            "Library/Application Support/Firefox/Profiles/ab12.default/cookies.sqlite"
+        let chrome = "Library/Application Support/Google/Chrome"
+        let firefox = "Library/Application Support/Firefox/Profiles/ab12.default-release"
+        let data = [
+            "Library/Safari/History.db", "Library/Safari/History.db-wal", "Library/Safari/Bookmarks.plist",
+            "Library/Cookies/Cookies.binarycookies",
+            "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+            "\(chrome)/Default/History", "\(chrome)/Default/Network/Cookies", "\(chrome)/Default/Bookmarks",
+            "\(chrome)/Default/Login Data", "\(chrome)/Profile 1/Cookies",
+            "Library/Application Support/BraveSoftware/Brave-Browser/Default/History",
+            "\(firefox)/places.sqlite", "\(firefox)/cookies.sqlite", "\(firefox)/logins.json"
         ]
-        let refused = [
-            "Library/Safari/Bookmarks.plist", "\(chrome)/Default/Bookmarks", "\(chrome)/Default/Login Data",
-            "\(chrome)/Local State", "Library/Application Support/Firefox/Profiles/ab12.default/places.sqlite",
-            "Library/Application Support/Firefox/Profiles/ab12.default/logins.json"
-        ]
-        for path in allowed + refused { try fixture.file(path, bytes: 10) }
+        for path in data { try fixture.file(path, bytes: 20_000) }
+        for profile in ["\(chrome)/Default", "\(chrome)/Profile 1"] { try fixture.file("\(profile)/Preferences", bytes: 100) }
+        // Closed browsers' caches are still found, and cleaning them leaves the rest alone.
+        try fixture.file("\(chrome)/Local State", bytes: 100)
+        try fixture.file("\(chrome)/Default/Cache/data", bytes: 20_000)
+        try fixture.file("Library/Caches/com.apple.Safari/cache", bytes: 20_000)
 
-        for path in allowed {
-            #expect(PathSafety.violation(for: fixture.url(path), mode: .delete, home: fixture.home) == nil, "\(path)")
+        for path in data {
+            for mode in [PathSafety.Mode.delete, .trash] {
+                #expect(PathSafety.violation(for: fixture.url(path), mode: mode, home: fixture.home) != nil, "\(path)")
+            }
         }
-        for path in refused {
-            #expect(PathSafety.violation(for: fixture.url(path), mode: .delete, home: fixture.home) != nil, "\(path)")
-        }
-    }
 
-    @Test func clearingChromeHistoryLeavesBookmarks() async throws {
-        let fixture = try Fixture()
-        try fixture.file("\(chrome)/Default/Preferences", bytes: 100)
-        try fixture.file("\(chrome)/Default/History", bytes: 40_000)
-        try fixture.file("\(chrome)/Default/Bookmarks", bytes: 9_000)
         let engine = CleanupEngine(env: fixture.environment())
-
-        let item = try #require(await engine.scan().item("browsers.chrome.history"))
-        let report = await engine.clean([.init(item: item, action: item.defaultAction)])
-
-        #expect(report.failed.isEmpty)
-        #expect(!fixture.exists("\(chrome)/Default/History"))
-        #expect(fixture.exists("\(chrome)/Default/Bookmarks"))
-        #expect(fixture.exists("\(chrome)/Default/Preferences"))
+        let result = await engine.scan()
+        #expect(result.item("general.safariCache") != nil)
+        #expect(result.item("general.appWebCaches") != nil)
+        let everything = result.allItems.filter { !$0.isBlocked }.map { CleanupSelection(item: $0, action: $0.defaultAction) }
+        _ = await engine.clean(everything)
+        #expect(!fixture.exists("\(chrome)/Default/Cache/data"))
+        for path in data { #expect(fixture.exists(path), "\(path)") }
     }
 }
 
@@ -239,7 +117,7 @@ struct PhotoAnalysisTests {
         let side = 64
         let checker = (0..<(side * side)).map { index -> UInt8 in ((index % side) / 4 + (index / side) / 4) % 2 == 0 ? 30 : 220 }
         let sharp = PhotoAnalyzer.metrics(gray: checker, width: side, height: side)
-        #expect(sharp.sharpness > PhotoAnalyzer.blurrySharpness)
+        #expect(sharp.sharpness > PhotoQualityPolicy.blurrySharpness)
         #expect(PhotoAnalyzer.issue(for: sharp) == nil)
 
         let flat = PhotoAnalyzer.metrics(gray: [UInt8](repeating: 128, count: side * side), width: side, height: side)
@@ -257,7 +135,7 @@ struct PhotoAnalysisTests {
         var pixels = [UInt8](repeating: 120, count: side * side)
         for y in 0..<16 { for x in 0..<16 { pixels[y * side + x] = (x + y) % 2 == 0 ? 20 : 235 } }
         let metrics = PhotoAnalyzer.metrics(gray: pixels, width: side, height: side)
-        #expect(metrics.sharpness > PhotoAnalyzer.blurrySharpness)
+        #expect(metrics.sharpness > PhotoQualityPolicy.blurrySharpness)
         #expect(PhotoAnalyzer.issue(for: metrics) == nil)
     }
 

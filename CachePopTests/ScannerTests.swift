@@ -297,7 +297,7 @@ struct RecommendationPolicyTests {
         )
     }
 
-    @Test(arguments: [CleanupGroupKind.developerCaches, .browsers])
+    @Test(arguments: [CleanupGroupKind.developerCaches, .downloads])
     func manualCategoriesStayUntickedRegardlessOfDownloadSetting(_ group: CleanupGroupKind) {
         for regeneration in [Regeneration.automatic, .redownloaded, .permanent] {
             let candidate = item("manual", bytes: 20_000, regeneration: regeneration, group: group)
@@ -375,9 +375,7 @@ struct RecommendationPolicyTests {
         let fixture = try Fixture()
         try fixture.file(".npm/_cacache/index", bytes: 20_000)
         try fixture.file(".codex/cache/catalog.json", bytes: 20_000)
-        try fixture.file("Library/Application Support/Google/Chrome/Default/Preferences", bytes: 100)
-        try fixture.file("Library/Application Support/Google/Chrome/Default/History", bytes: 20_000)
-        try fixture.file("Library/Application Support/Google/Chrome/Default/Network/Cookies", bytes: 20_000)
+        try fixture.file("Downloads/Tool.dmg", bytes: 20_000)
         try fixture.file("Library/Caches/com.example.app/cache", bytes: 20_000)
         let simctl = FakeSimctl(brewDryRun: "==> This operation would free approximately 1.2GB of disk space.")
         let engine = CleanupEngine(env: fixture.environment(simctl: simctl, withBrew: true))
@@ -385,9 +383,9 @@ struct RecommendationPolicyTests {
 
         for threshold in [RecommendationPolicy.largeDownloadThreshold, nil] {
             let result = await engine.scan(settings: CleanupSettings(largeDownloadThreshold: threshold))
-            let manualItems = result.allItems.filter { $0.group == .developerCaches || $0.group == .browsers }
+            let manualItems = result.allItems.filter { $0.group == .developerCaches || $0.group == .downloads }
             #expect(Set(manualItems.map(\.id)).isSuperset(of: [
-                "dev.npm", "dev.codex", "dev.homebrew", "browsers.chrome.history", "browsers.chrome.cookies"
+                "dev.npm", "dev.codex", "dev.homebrew", "downloads.file.Tool.dmg"
             ]))
             #expect(manualItems.allSatisfy { !$0.isRecommended && !$0.isBlocked })
 

@@ -30,4 +30,14 @@ nonisolated struct MonitorReadRequest: Sendable {
     var driveProcesses = false
     var energyProcesses = false
     var network = false
+    /// How often to start the commands behind the process and energy lists. Each launch costs far
+    /// more than every other reading, so they run less often while nobody can see their lists.
+    var processInterval: Duration = Self.visibleProcessInterval
+    var energyInterval: Duration = Self.visibleEnergyInterval
+
+    static let visibleProcessInterval: Duration = .seconds(1)
+    /// Well within the 10 seconds a menu bar item's saved rows stay usable.
+    static let backgroundProcessInterval: Duration = .seconds(5)
+    static let visibleEnergyInterval: Duration = .seconds(5)
+    static let backgroundEnergyInterval: Duration = .seconds(60)
 }

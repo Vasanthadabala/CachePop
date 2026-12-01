@@ -8,7 +8,6 @@ import SwiftUI
 struct PermissionPromptView: View {
     let reason: String
     var showsDetails = true
-    var onOpenSettings: () -> Void = { PermissionsManager.shared.requestFullDiskAccess() }
 
     var body: some View {
         HStack(alignment: showsDetails ? .top : .center, spacing: AppTheme.Spacing.s) {
@@ -31,7 +30,7 @@ struct PermissionPromptView: View {
 
             Spacer(minLength: AppTheme.Spacing.xs)
 
-            Button("Open Settings", action: onOpenSettings)
+            Button("Open Settings") { PermissionsManager.shared.requestFullDiskAccess() }
                 .controlSize(.regular)
         }
         .padding(.horizontal, AppTheme.Spacing.m)

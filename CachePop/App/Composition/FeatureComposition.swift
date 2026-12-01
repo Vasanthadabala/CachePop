@@ -7,11 +7,6 @@ extension CleanUpViewModel {
         self.init(engine: engine, restorer: LiveTrashRestorer())
     }
 }
-extension AppsViewModel {
-    convenience init(engine: AppUninstallerEngine? = nil, catalog: any AppCataloging = LiveAppCatalog()) {
-        self.init(engine: (engine ?? .shared) as any ApplicationManaging, catalog: catalog)
-    }
-}
 extension DiskUsageViewModel {
     convenience init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                      applications: URL = URL(fileURLWithPath: "/Applications", isDirectory: true)) {

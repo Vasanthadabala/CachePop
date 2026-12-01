@@ -13,9 +13,5 @@ protocol ApplicationManaging {
 }
 
 extension ApplicationManaging {
-    func scanApplications() async -> [ApplicationDetails] {
-        await scanApplications(onProgress: { _ in })
-    }
-
     func canMoveToTrash(_ app: ApplicationDetails) -> Bool { true }
 }

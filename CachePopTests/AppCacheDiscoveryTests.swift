@@ -110,11 +110,7 @@ struct AppCacheDiscoveryTests {
         #expect(!fixture.exists("\(codex)/GPUPersistentCache/data"))
         for path in ["\(chrome)/Default/IndexedDB/offline.db", "\(chrome)/Default/Service Worker/CacheStorage/offline", "\(chrome)/Default/Network/Cookies", "\(chrome)/Default/History", "\(codex)/sessions/chat.db", "Library/Application Support/Unknown/Default/Cache/keep.db"] {
             #expect(fixture.exists(path))
-            // History/cookies remain separately cleanable by the explicit browser-data rows;
-            // the cache action above must never include them.
-            if !path.hasSuffix("/History"), !path.hasSuffix("/Cookies") {
-                #expect(PathSafety.violation(for: fixture.url(path), mode: .delete, home: fixture.home) != nil)
-            }
+            #expect(PathSafety.violation(for: fixture.url(path), mode: .delete, home: fixture.home) != nil)
         }
     }
 

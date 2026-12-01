@@ -75,6 +75,8 @@ final class AppsViewModel {
     var filter: AppFilter = .all
 
     var isConfirming = false
+    /// What the open confirmation lists. Exactly this is removed, whatever is ticked by then.
+    private(set) var pendingUninstall: PendingUninstall?
     private(set) var isUninstalling = false
     var lastUninstallResult: UninstallResult?
     var errorMessage: String?
@@ -119,6 +121,18 @@ final class AppsViewModel {
 
     var relatedBytes: Int64 { relatedFiles.reduce(0) { $0 + $1.sizeBytes } }
 
+    struct PendingUninstall {
+        let app: ApplicationDetails
+        let files: [ApplicationRelatedFile]
+        var bytes: Int64 { app.sizeBytes + files.reduce(0) { $0 + $1.sizeBytes } }
+    }
+
+    /// Until an app's Library files are found, uninstalling would leave them all behind, with no
+    /// way to list them again once the app is gone.
+    var canRequestUninstall: Bool {
+        selectedApp?.isProtected == false && !isUninstalling && !isScanning && !isLoadingRelatedFiles
+    }
+
     /// The bundle plus every ticked leftover.
     var pendingReclaimBytes: Int64 {
         (selectedApp?.sizeBytes ?? 0) + selectedRelatedFiles.reduce(0) { $0 + $1.sizeBytes }
@@ -136,6 +150,7 @@ final class AppsViewModel {
         isMeasuringLibraries = false
         isLoadingRelatedFiles = false
         isConfirming = false
+        pendingUninstall = nil
         guard !isUninstalling else {
             resetWhenIdle = true
             return
@@ -164,6 +179,9 @@ final class AppsViewModel {
         relatedFilesTask?.cancel()
         isMeasuringLibraries = false
         isLoadingRelatedFiles = false
+        // A confirmation left open (⌘R while it shows) must not act on the new list.
+        isConfirming = false
+        pendingUninstall = nil
 
         scanTask = Task { [weak self, engine, catalog] in
             async let catalogIDs = Self.readCatalog(catalog)
@@ -227,10 +245,25 @@ final class AppsViewModel {
             let clock = ContinuousClock()
             var lastUpdate = clock.now
             var batch: [String: [ApplicationRelatedFile]] = [:]
-            for app in apps {
+            var queue = apps
+            var next = 0
+            while next < queue.count {
                 if Task.isCancelled || self == nil { return }
+                let app = queue[next]
+                next += 1
                 guard self?.relatedFilesByApp[app.id] == nil else { continue }
-                if self?.selectedAppID == app.id, self?.isLoadingRelatedFiles == true { continue }
+                if self?.selectedAppID == app.id, self?.isLoadingRelatedFiles == true {
+                    // The selected app is already being searched. Choosing another app cancels
+                    // that, so come back at the end to make sure this one has a size.
+                    if next <= apps.count {
+                        queue.append(app)
+                        continue
+                    }
+                    let search = self?.relatedFilesTask
+                    await search?.value
+                    if Task.isCancelled { return }
+                    guard self?.relatedFilesByApp[app.id] == nil else { continue }
+                }
                 let files = await engine.findRelatedFiles(
                     for: app, installedBundleIDs: installed, priority: .utility
                 )
@@ -339,9 +372,11 @@ final class AppsViewModel {
     }
 
     func requestUninstall() {
-        guard let app = selectedApp, !app.isProtected, !isUninstalling, !isScanning else { return }
+        guard let app = selectedApp, canRequestUninstall else { return }
         errorMessage = nil
+        pendingUninstall = nil
         guard canMove(app) else { return }
+        pendingUninstall = PendingUninstall(app: app, files: selectedRelatedFiles)
         isConfirming = true
     }
 
@@ -355,14 +390,17 @@ final class AppsViewModel {
 
     func isRunning(_ app: ApplicationDetails) -> Bool { engine.isRunning(app) }
 
+    /// Removes what the confirmation listed. Without one, there's nothing to remove.
     func confirmUninstall() {
-        guard let app = selectedApp, !app.isProtected, !isUninstalling, !isScanning else { return }
+        guard let pending = pendingUninstall, !isUninstalling, !isScanning else { return }
+        let app = pending.app
+        pendingUninstall = nil
         isConfirming = false
         errorMessage = nil
         // Checked before the app is quit: quitting one that then can't be moved helps nobody.
         guard canMove(app) else { return }
         isUninstalling = true
-        let leftovers = selectedRelatedFiles
+        let leftovers = pending.files
 
         Task {
             defer {

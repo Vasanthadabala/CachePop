@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 actor SystemSampler: SystemSampling {
@@ -11,10 +10,13 @@ actor SystemSampler: SystemSampling {
     private var cpuTemperatureSensors: [CPUTemperature.Sensor] = []
     private var availableSMCKeys: Set<String> = []
     private var gpuTemperatureKeys: [String] = []
+    /// Kept once made, even while nothing needs it: making one takes over 250 ms of CPU time,
+    /// and letting it go gives almost none of its few megabytes back.
     private var telemetry: PerformanceTelemetry?
     private var gpuProcessReader: GPUProcessReader?
     private var driveProcessReader: DriveProcessReader?
     private var energyTask: Task<Void, Never>?
+    private var lastEnergyRefresh: ContinuousClock.Instant?
     private var energyProcesses: [EnergyProcessUsage] = []
     private var lastTicks: [CPUTicks] = []
     private var lastDisk: ByteCounters?
@@ -60,10 +62,10 @@ actor SystemSampler: SystemSampling {
         pendingProcesses = nil
         energyTask?.cancel()
         energyTask = nil
+        lastEnergyRefresh = nil
         energyProcesses = []
         gpuProcessReader = nil
         driveProcessReader = nil
-        telemetry = nil
         processStatus = .idle
         environmentTask?.cancel()
         lastProcessRefresh = nil
@@ -83,8 +85,8 @@ actor SystemSampler: SystemSampling {
         let includeDetails = request.details
         guard !Task.isCancelled else { return SystemSnapshot() }
         // Warm the process list while the first CPU baseline is being measured.
-        refreshProcessesIfNeeded(requested: includeProcesses)
-        refreshEnergyProcesses(requested: request.energyProcesses)
+        refreshProcessesIfNeeded(requested: includeProcesses, interval: request.processInterval)
+        refreshEnergyProcessesIfNeeded(requested: request.energyProcesses, interval: request.energyInterval)
         if temperatureReader == nil { temperatureReader = TemperatureReader() }
         if smc == nil { smc = SMC() }
 
@@ -120,7 +122,7 @@ actor SystemSampler: SystemSampling {
         if includeDetails || includeProcesses {
             if telemetry == nil { telemetry = PerformanceTelemetry() }
             snapshot.performance = telemetry?.read() ?? PerformanceSample()
-        } else { telemetry = nil }
+        }
 
         if includeDetails {
             let seconds = lastIOTime.map { now.timeIntervalSince($0) } ?? 0
@@ -202,11 +204,13 @@ actor SystemSampler: SystemSampling {
         return snapshot
     }
 
-    private func refreshEnergyProcesses(requested: Bool) {
+    private func refreshEnergyProcessesIfNeeded(requested: Bool, interval: Duration) {
         guard requested else {
-            energyTask?.cancel(); energyTask = nil; energyProcesses = []; return
+            energyTask?.cancel(); energyTask = nil; energyProcesses = []; lastEnergyRefresh = nil; return
         }
-        guard energyTask == nil else { return }
+        let now = ContinuousClock.now
+        guard energyTask == nil, Self.isDue(lastEnergyRefresh, every: interval, at: now) else { return }
+        lastEnergyRefresh = now
         energyTask = Task.detached(priority: .utility) { [weak self, runner] in
             let command = ToolCommand(executable: URL(fileURLWithPath: "/usr/bin/top"),
                                       arguments: ["-l", "2", "-s", "1", "-n", "8", "-o", "power", "-stats", "pid,command,power"])
@@ -240,7 +244,7 @@ actor SystemSampler: SystemSampling {
     }
 
     /// Slow commands run independently: CPU, memory and temperature readings never wait for them.
-    private func refreshProcessesIfNeeded(requested: Bool) {
+    private func refreshProcessesIfNeeded(requested: Bool, interval: Duration) {
         guard requested else {
             processTask?.cancel()
             processTask = nil
@@ -250,7 +254,7 @@ actor SystemSampler: SystemSampling {
             return
         }
         let now = ContinuousClock.now
-        if processTask == nil, lastProcessRefresh.map({ $0.duration(to: now) >= .seconds(1) }) ?? true {
+        if processTask == nil, Self.isDue(lastProcessRefresh, every: interval, at: now) {
             if processStatus == .idle { processStatus = .loading }
             lastProcessRefresh = now
             processTask = Task.detached(priority: .utility) { [weak self, runner] in
@@ -262,6 +266,13 @@ actor SystemSampler: SystemSampling {
                 await self?.finishProcessRefresh(output)
             }
         }
+    }
+
+    /// Readings come a moment early or late, so one within 100 ms of its time counts as due:
+    /// otherwise every other one could be skipped.
+    private static func isDue(_ last: ContinuousClock.Instant?, every interval: Duration,
+                              at now: ContinuousClock.Instant) -> Bool {
+        last.map { $0.duration(to: now) >= interval - .milliseconds(100) } ?? true
     }
 
     private func finishProcessRefresh(_ output: CommandOutput?) {

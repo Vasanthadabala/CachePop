@@ -16,12 +16,8 @@ struct HardwareMonitoringTests {
 
     @Test func coreGroupsUseLogicalCoreIDsInsteadOfAssumingAnOrder() {
         let topology: [Int: CPUCoreKind] = [0: .performance, 1: .efficiency, 3: .efficiency]
-        let loads = [0.9, 0.2, 1, 0.4]
-        let efficiency = CPUCoreTopology.average(.efficiency, loads: loads, topology: topology)
-        #expect(abs((efficiency ?? 0) - 0.3) < 0.0001)
-        #expect(CPUCoreTopology.average(.performance, loads: loads, topology: topology) == 0.9)
-        #expect(CPUCoreTopology.average(.efficiency, loads: [], topology: topology) == nil)
-        #expect(CPUCoreTopology.average(.performance, loads: loads, topology: [:]) == nil)
+        #expect((0...3).map { CPUCoreTopology.label($0, topology: topology) }
+            == ["Performance 1", "Efficiency 1", "Core 3", "Efficiency 2"])
     }
 
     @Test func electricalReadingsConvertUnitsAndRejectSentinels() {

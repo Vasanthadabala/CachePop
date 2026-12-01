@@ -25,7 +25,6 @@ nonisolated enum DriveHardwareReader {
             let model = device["Product Name"] as? String ?? device["Model Number"] as? String ?? "Storage device"
             let connection = protocolInfo["Physical Interconnect"] as? String ?? "Unknown connection"
             guard connection != "Virtual Interface" else { continue }
-            let removable = property(service, "Removable") as? Bool ?? false
             let now = ContinuousClock.now
             let cached = cache.withLock { $0[id] }
             let health: DriveHealth?
@@ -35,7 +34,7 @@ nonisolated enum DriveHardwareReader {
                 cache.withLock { $0[id] = Cached(date: now, health: health) }
             }
             result.append(DriveHardware(id: id, model: model.trimmingCharacters(in: .whitespaces), connection: connection,
-                                        isRemovable: removable, health: health))
+                                        health: health))
         }
         let current = Set(result.map(\.id))
         cache.withLock { values in values = values.filter { current.contains($0.key) } }

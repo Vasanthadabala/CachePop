@@ -41,6 +41,8 @@ final class LoginItemsViewModel {
     var agents: [LoginItem] { items.filter(\.isAgent) }
     var apps: [LoginItem] { items.filter { !$0.isAgent } }
     var onCount: Int { items.filter(\.isOn).count }
+    /// Nothing starts at login. Not the same as an Open at Login list that couldn't be read.
+    var foundNothing: Bool { items.isEmpty && appsAccess == .allowed }
 
     func resetForNavigation() {
         task?.cancel()
@@ -114,10 +116,16 @@ final class LoginItemsViewModel {
         }
     }
 
+    /// Whether an item's switch has to wait. During a scan, all of them do: it read the system
+    /// before the change and would show it undone. Each item that needs an administrator also
+    /// waits for any other, so that only one password prompt is ever open.
+    func isLocked(_ item: LoginItem) -> Bool {
+        isScanning || (item.needsAdmin && items.contains { $0.needsAdmin && $0.id != item.id && busyIDs.contains($0.id) })
+    }
+
     /// Switches an item on or off. The switch moves at once and moves back if macOS refuses.
-    /// Not while a scan runs: it read the system before this change and would show it undone.
     func set(_ item: LoginItem, on: Bool) {
-        guard item.canToggle, item.isOn != on, !busyIDs.contains(item.id), !isScanning else { return }
+        guard item.canToggle, item.isOn != on, !busyIDs.contains(item.id), !isLocked(item) else { return }
         busyIDs.insert(item.id)
         update(item.id) { $0.isOn = on }
         message = nil

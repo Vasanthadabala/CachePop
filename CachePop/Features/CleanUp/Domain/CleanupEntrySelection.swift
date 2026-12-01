@@ -34,7 +34,7 @@ nonisolated extension CleanupItem {
                     sizeIsUpperBound: sizeIsUpperBound, actions: [action], isRecommended: isRecommended,
                     warning: warning, note: note, blockedReason: blockedReason,
                     needsFullDiskAccess: needsFullDiskAccess,
-                    inUseCheck: entries.count == 1 ? entries[0].inUseCheck ?? inUseCheck : inUseCheck,
+                    inUseCheck: inUseCheck,
                     entries: entries, parentID: parentID)
     }
 

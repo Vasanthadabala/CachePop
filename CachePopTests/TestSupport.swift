@@ -223,17 +223,24 @@ struct FakeSimctl {
 final class FakeProcessInspector: ProcessInspecting, @unchecked Sendable {
     private let lock = NSLock()
     private var current: ProcessSnapshot
+    private var taken = 0
 
     init(_ snapshot: ProcessSnapshot = .empty) {
         current = snapshot
     }
+
+    /// How many snapshots were taken.
+    var snapshots: Int { lock.withLock { taken } }
 
     func set(_ snapshot: ProcessSnapshot) {
         lock.withLock { current = snapshot }
     }
 
     func snapshot() async -> ProcessSnapshot {
-        lock.withLock { current }
+        lock.withLock {
+            taken += 1
+            return current
+        }
     }
 }
 
@@ -337,8 +344,22 @@ extension Fixture {
                                     regeneration: .movedToTrash, explanation: "")],
             isRecommended: false
         )
-        item.entries = CleanupEntryBuilder.entries(for: item, neverClean: NeverCleanList())
+        item.entries = CleanupEntryBuilder.entries(for: item, neverClean: NeverCleanFolders(NeverCleanList()))
         return item
+    }
+}
+
+extension ProcessSnapshot {
+    static let empty = ProcessSnapshot()
+}
+
+extension ToolPaths {
+    static let none = ToolPaths()
+}
+
+extension ApplicationManaging {
+    func scanApplications() async -> [ApplicationDetails] {
+        await scanApplications(onProgress: { _ in })
     }
 }
 

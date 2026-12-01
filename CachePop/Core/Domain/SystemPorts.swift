@@ -48,8 +48,6 @@ nonisolated struct ProcessSnapshot: Sendable, Equatable {
     var executableListAvailable = true
     var commandLinesAvailable = true
 
-    static let empty = ProcessSnapshot()
-
     /// macOS starts and ends app extensions itself, also while their app is closed. They have
     /// their own caches, so one that's running doesn't mean its app is.
     func isAppExtension(_ bundleID: String) -> Bool {
@@ -81,13 +79,6 @@ nonisolated protocol ProcessInspecting: Sendable {
 nonisolated protocol SpaceMeasuring: Sendable {
     /// Bytes available for important usage on the volume holding the home folder.
     func availableBytes() -> Int64?
-    /// Space macOS counts as available but still holds, such as Time Machine snapshots.
-    func purgeableBytes() -> Int64?
-}
-
-
-nonisolated extension SpaceMeasuring {
-    func purgeableBytes() -> Int64? { nil }
 }
 
 
@@ -102,8 +93,6 @@ nonisolated struct ToolPaths: Sendable, Equatable {
     var simctl: URL?
     var brew: URL?
     var docker: URL?
-
-    static let none = ToolPaths()
 }
 
 

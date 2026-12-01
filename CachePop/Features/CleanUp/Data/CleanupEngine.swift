@@ -42,7 +42,6 @@ nonisolated struct CleanupEngine: CleanupServicing {
             taskGroup.addTask { DeviceFilesScanner.scan(context) }
             taskGroup.addTask { await LeftoversScanner.scan(context) }
             taskGroup.addTask { DownloadsScanner.scan(context) }
-            taskGroup.addTask { BrowserDataScanner.scan(context) }
             taskGroup.addTask {
                 async let snapshots = TimeMachineScanner.scan(context)
                 return GeneralScanner.scan(context).appending(await snapshots, sortRecommendedFirst: true)
@@ -106,19 +105,16 @@ nonisolated struct CleanupEngine: CleanupServicing {
 
             // A clean may take minutes. Apps, builds and simulators can start after an
             // earlier item finished, so the safety check needs a fresh state for this item.
-            let processes = await env.processes.snapshot()
-            let simulators: SimulatorStates
-            switch selection.item.inUseCheck {
-            case .simulator, .simulatorSet, .anySimulator:
-                simulators = await SimulatorStates.load(tools: tools, runner: env.commands)
-            default:
-                simulators = SimulatorStates()
-            }
+            // Only what its check reads, though: each list means running a tool or two.
+            let check = selection.item.inUseCheck
+            let processes = check.readsProcesses ? await env.processes.snapshot() : ProcessSnapshot()
+            let simulators = check.simulatorSets.isEmpty
+                ? SimulatorStates()
+                : await SimulatorStates.load(check.simulatorSets, tools: tools, runner: env.commands)
 
             if let reason = liveBlockReason(for: selection.item, processes: processes, simulators: simulators) {
                 entries.append(CleanupItemReport(item: selection.item, action: selection.action, outcome: .skipped(reason: reason)))
-            } else if neverClean.itemIDs.contains(selection.item.id)
-                        || selection.item.parentID.map(neverClean.itemIDs.contains) == true {
+            } else if neverClean.skips(selection.item) {
                 entries.append(CleanupItemReport(item: selection.item, action: selection.action,
                                                  outcome: .skipped(reason: "It's on your Never Clean list.")))
             } else if selection.item.affectedFolders.contains(where: neverClean.covers) {
@@ -205,47 +201,34 @@ nonisolated struct CleanupEngine: CleanupServicing {
         neverClean: NeverCleanList
     ) async -> (CleanupOutcome, [TrashedItem]) {
         let item = selection.item
+        // Looked up again for each item. Every path is still looked up just before it's removed.
+        let neverClean = NeverCleanFolders(neverClean)
 
         switch selection.action.operation {
         case .delete(let urls):
-            let protectedEntryPaths = Set(item.entries.flatMap { entry -> [URL] in
-                guard case .delete(let paths) = entry.operations[selection.action.id], paths.count > 1,
-                      paths.contains(where: neverClean.protects) else { return [] }
-                return paths
-            })
-            let eligible = urls.filter { !protectedEntryPaths.contains($0) }
-            if eligible.isEmpty, !protectedEntryPaths.isEmpty {
-                return (.skipped(reason: "An entry contains files on your Never Clean list."), [])
-            }
             // Old logs and unedited attachments were picked for what they were at the scan.
             // One that has changed since is kept; one that has gone needs nothing.
             let stamps = item.allChangeStamps
             var changed = 0
             var failures: [String] = []
-            for url in eligible {
+            for url in urls {
                 if let scanned = stamps[url.path], let current = FileStamp.read(url), current != scanned {
                     changed += 1
                 } else {
                     failures += removeSkipping(neverClean, url)
                 }
             }
-            if changed > 0, changed == eligible.count, protectedEntryPaths.isEmpty {
+            if changed > 0, changed == urls.count {
                 return (.skipped(reason: "It changed since the scan, so it was kept."), [])
             }
             if changed > 0 {
                 failures.append("Kept \(changed) \(changed == 1 ? "item" : "items") that changed since the scan.")
             }
-            if !protectedEntryPaths.isEmpty, failures.isEmpty {
-                let kept = await measured(Array(protectedEntryPaths))
-                return (.failed(message: "Skipped entries containing files on your Never Clean list.",
-                                removedBytes: max(item.sizeBytes - kept, 0)), [])
-            }
             // Re-measuring is only needed to report a partial failure.
             if failures.isEmpty { return (.removed(bytes: item.sizeBytes), []) }
-            let left = await measured(eligible.filter { exists($0) && !neverClean.protects($0) })
-            let keptInside = await measured(eligible.flatMap(neverClean.protectedFolders(inside:)))
-            let keptEntries = await measured(Array(protectedEntryPaths))
-            let remaining = left - keptInside + keptEntries
+            let left = await measured(urls.filter { exists($0) && !neverClean.protects($0) })
+            let keptInside = await measured(urls.flatMap(neverClean.protectedFolders(inside:)))
+            let remaining = left - keptInside
             return (outcome(for: item, failures: failures, remaining: SizeInfo(bytes: max(remaining, 0))), [])
 
         case .deleteContents(let folders):
@@ -295,7 +278,7 @@ nonisolated struct CleanupEngine: CleanupServicing {
             var gone = 0
             for url in urls {
                 // A folder can't be half moved, so anything holding a protected folder stays.
-                if neverClean.protects(url) || !neverClean.protectedFolders(inside: url).isEmpty { continue }
+                if neverClean.covers(url) { continue }
                 // Deleted or moved by hand since the scan: nothing to move, and nothing wrong.
                 if isGone(url) {
                     gone += 1
@@ -347,9 +330,10 @@ nonisolated struct CleanupEngine: CleanupServicing {
 
     /// Removes `url`, except for folders on the Never Clean list: those are kept, and a folder
     /// holding one is emptied around it instead. Returns failure messages.
-    private func removeSkipping(_ neverClean: NeverCleanList, _ url: URL) -> [String] {
-        if neverClean.protects(url) { return [] }
-        guard !neverClean.isEmpty, !neverClean.protectedFolders(inside: url).isEmpty else {
+    private func removeSkipping(_ neverClean: NeverCleanFolders, _ url: URL) -> [String] {
+        let relation = neverClean.relation(to: url)
+        if relation.isProtected { return [] }
+        guard !relation.inside.isEmpty else {
             return remove(url, mode: .delete).map { [$0] } ?? []
         }
         return FileManager.default.children(of: url).flatMap { removeSkipping(neverClean, $0) }
@@ -439,13 +423,15 @@ nonisolated struct SimulatorStates: Sendable, Equatable {
     /// Sets simctl couldn't list, so whether anything in them is booted is unknown.
     var uncheckedSets: Set<SimulatorControl.DeviceSet> = []
 
-    static func load(tools: ToolPaths, runner: any CommandRunning) async -> SimulatorStates {
+    /// The state of `sets` only: listing each one means running `simctl`.
+    static func load(_ sets: [SimulatorControl.DeviceSet], tools: ToolPaths,
+                     runner: any CommandRunning) async -> SimulatorStates {
         guard let simctl = tools.simctl else {
-            return SimulatorStates(uncheckedSets: [.standard, .testing, .previews])
+            return SimulatorStates(uncheckedSets: Set(sets))
         }
         let control = SimulatorControl(simctl: simctl, runner: runner)
         var states = SimulatorStates()
-        for set in [SimulatorControl.DeviceSet.standard, .testing, .previews] {
+        for set in sets {
             guard let devices = try? await control.devices(in: set) else {
                 states.uncheckedSets.insert(set)
                 continue

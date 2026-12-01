@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The list of everything that can be freed, grouped, with sizes and recovery labels.
+/// One row for each category that can be cleaned. Each opens a dialog with what's inside it.
 struct CleanUpReviewView: View {
     @Bindable var model: CleanUpViewModel
-    @State private var inspectingItem: CleanupItem?
 
     var body: some View {
         Group {
@@ -30,8 +29,20 @@ struct CleanUpReviewView: View {
                                 )
                             }
 
-                            ForEach(model.visibleGroups) { group in
-                                CleanupGroupSection(model: model, group: group) { inspectingItem = $0 }
+                            VStack(spacing: 0) {
+                                ForEach(Array(model.listedGroups.enumerated()), id: \.element.id) { index, group in
+                                    if index > 0 { RowDivider(leadingInset: CleanupGroupRow.titleInset) }
+                                    CleanupGroupRow(model: model, group: group)
+                                }
+                            }
+                            .card()
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
+
+                            if !model.unlistedNotes.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(model.unlistedNotes, id: \.self) { InlineNote(text: $0) }
+                                }
+                                .padding(.horizontal, AppTheme.Spacing.xxs)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -48,14 +59,8 @@ struct CleanUpReviewView: View {
         .sheet(isPresented: $model.isConfirming) {
             ConfirmCleanSheet(model: model)
         }
-        .sheet(item: $inspectingItem) { item in
-            CleanupItemDetailsSheet(model: model, item: item)
-        }
-        .onChange(of: model.phase) { _, phase in
-            if phase != .review { inspectingItem = nil }
-        }
-        .onChange(of: model.result) { _, result in
-            if let item = inspectingItem { inspectingItem = result.allItems.first { $0.id == item.id } }
+        .sheet(item: $model.openedGroup) { kind in
+            CleanupGroupSheet(model: model, kind: kind)
         }
         .task { await model.refreshRunningApps() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
@@ -98,6 +103,7 @@ private struct ReviewSummary: View {
                 .secondaryAction()
             }
 
+            let segments = segments
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 BreakdownBar(segments: segments, showsUnselectedColors: true)
                 FlowLayout(spacing: AppTheme.Spacing.l, lineSpacing: AppTheme.Spacing.xs) {
@@ -116,7 +122,7 @@ private struct ReviewSummary: View {
 
     private var segments: [BreakdownSegment] {
         // Favor the primary colors, then gray, and keep the extra purple category last.
-        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .general, .downloads, .devices, .browsers, .leftovers]
+        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .general, .downloads, .devices, .leftovers]
         return order.compactMap { kind in model.result.groups.first { $0.kind == kind } }.map { group in
             BreakdownSegment(id: group.kind.id, title: group.kind.title, color: group.kind.hue.solid,
                              total: group.totalBytes, selected: model.selectedBytes(in: group))
@@ -185,123 +191,84 @@ private struct CleanupSelectionBar: View {
     }
 }
 
-// MARK: - Group
+// MARK: - Category
 
-private struct CleanupGroupSection: View {
+/// A category on one line: its checkbox, icon and name, how many items it has and their size.
+/// Anywhere but the checkbox opens its dialog.
+private struct CleanupGroupRow: View {
     let model: CleanUpViewModel
     let group: CleanupGroup
-    let onViewAll: (CleanupItem) -> Void
 
-    private var isCollapsed: Bool { model.collapsedGroups.contains(group.kind) }
-    private var selectableCount: Int { model.selectableItems(in: group).count }
+    private static let checkbox: CGFloat = 20
+    private static let icon: CGFloat = 36
+    private static let spacing: CGFloat = 14
+    private static let margin: CGFloat = 16
+    /// Where the name starts, so the dividers start there too.
+    static let titleInset = margin + checkbox + spacing + icon + spacing
+
+    private var state: SelectionState { model.selectionState(in: group) }
+    private var isLocked: Bool { model.selectableItems(in: group).isEmpty }
+    private var count: String { "\(group.items.count.formatted()) \(group.items.count == 1 ? "item" : "items")" }
+    /// Shown when there's no size: everything is locked, or nothing could be measured.
+    private var status: String {
+        guard isLocked else { return "—" }
+        return group.items.allSatisfy(\.needsFullDiskAccess) ? "No access" : "In use"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            if !isCollapsed {
-                if !group.items.isEmpty {
-                    RowDivider(leadingInset: 0)
-                    if group.kind == .downloads {
-                        DownloadColumns()
-                        RowDivider(leadingInset: 0)
-                        // One row per file, so only the rows on screen are built.
-                        LazyVStack(spacing: 0) { rows }
-                    } else {
-                        VStack(spacing: 0) { rows }
-                    }
-                }
-                if !group.notes.isEmpty {
-                    RowDivider(leadingInset: 0)
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(group.notes, id: \.self) { note in
-                            InlineNote(text: note)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                }
-            }
-        }
-        .card()
-        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
-    }
-
-    private var rows: some View {
-        ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-            VStack(spacing: 0) {
-                if index > 0 { RowDivider(leadingInset: 90) }
-                if let download = item.download {
-                    DownloadRow(model: model, item: item, url: download)
-                } else {
-                    CleanupItemRow(model: model, item: item) { onViewAll(item) }
-                }
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            SelectionBox(state: model.selectionState(in: group), isDisabled: selectableCount == 0) {
+        HStack(spacing: Self.spacing) {
+            SelectionBox(state: state, isDisabled: isLocked) {
                 withAnimation(AppTheme.Motion.quick) { model.toggleAll(in: group) }
             }
-            .help("Select or deselect everything in \(group.kind.title)")
+            .frame(width: Self.checkbox, height: 24)
+            .accessibilityLabel("Select \(group.kind.title)")
 
-            Image(systemName: group.kind.symbolName)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(AppTheme.Colors.textSecondary)
-                .frame(width: 16)
+            Button { model.openedGroup = group.kind } label: {
+                HStack(spacing: Self.spacing) {
+                    Image(systemName: group.kind.symbolName)
+                        .font(.system(size: 16))
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .frame(width: Self.icon, height: Self.icon)
+                        .background(Circle().fill(AppTheme.Colors.tile))
 
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
                     Text(group.kind.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    if group.kind == .downloads, !group.items.isEmpty {
-                        RegenerationTag(regeneration: .movedToTrash)
+                        .font(AppTheme.Typography.title2)
+                        .foregroundStyle(AppTheme.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    Spacer(minLength: AppTheme.Spacing.s)
+
+                    Text(count)
+                        .font(AppTheme.Typography.callout)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .monospacedDigit()
+
+                    Group {
+                        if group.totalBytes > 0 {
+                            SizeText(bytes: group.totalBytes, emphasized: state != .off)
+                        } else {
+                            Text(status)
+                                .font(AppTheme.Typography.callout)
+                                .foregroundStyle(AppTheme.Colors.textSecondary)
+                        }
                     }
+                    .frame(width: 84, alignment: .trailing)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .frame(width: 22, height: 22)
                 }
-                Text(subtitle)
-                    .font(AppTheme.Typography.caption)
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .contentTransition(.numericText())
-            }
-
-            Spacer(minLength: AppTheme.Spacing.s)
-
-            if group.totalBytes > 0 {
-                SizeText(bytes: group.totalBytes, emphasized: true)
-            }
-
-            Button {
-                withAnimation(AppTheme.Motion.standard) { model.toggleCollapsed(group.kind) }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .rotationEffect(.degrees(isCollapsed ? -90 : 0))
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(AppTheme.Colors.tile))
-                    .contentShape(Circle())
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isCollapsed ? "Show items" : "Hide items")
-            .accessibilityIdentifier("cleanupGroupDisclosure.\(group.kind.id)")
-            .accessibilityLabel("\(isCollapsed ? "Show" : "Hide") \(group.kind.title) items")
-            .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
+            .accessibilityIdentifier("cleanupGroup.\(group.kind.id)")
+            .accessibilityLabel("\(group.kind.title), \(count), \(group.totalBytes > 0 ? ByteSize.string(group.totalBytes) : status == "—" ? "size unavailable" : status)")
+            .accessibilityHint("Shows what's inside")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(AppTheme.Colors.hover)
-        .contentShape(Rectangle())
-    }
-
-    private var subtitle: String {
-        if group.items.isEmpty { return "Nothing found" }
-        if selectableCount == 0 { return "\(group.items.count) found · in use right now" }
-        let selected = model.selectedCount(in: group)
-        guard selected > 0 else { return "\(selectableCount) found · none selected" }
-        return "\(selected) of \(selectableCount) selected · \(ByteSize.string(model.selectedBytes(in: group)))"
+        .padding(.horizontal, Self.margin)
+        .hoverHighlight()
     }
 }
 

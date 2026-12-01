@@ -16,22 +16,55 @@ final class LargeFilesViewModel {
     /// nil means the standard home folders.
     private(set) var chosenFolder: URL?
     private(set) var result: LargeFilesResult = .empty {
-        didSet { reviewBytes = result.reviewBytes }
+        didSet { updateTotals() }
     }
-    private(set) var reviewBytes: Int64 = 0
     private(set) var currentPath = ""
-    var selectedIDs: Set<String> = []
+    var selectedIDs: Set<String> = [] {
+        didSet { updateSelection() }
+    }
     var isConfirming = false
     private(set) var isMoving = false
     var message: String?
 
     /// Filters for the large files list.
-    var kindFilter: FileKind?
-    var ageFilter: FileAge = .any
+    var kindFilter: FileKind? {
+        didSet { updateFilteredFiles() }
+    }
+    var ageFilter: FileAge = .any {
+        didSet { updateFilteredFiles() }
+    }
     /// The file Quick Look shows; nil when it's closed.
     var previewURL: URL?
     /// The row last clicked, which Space previews.
     var currentFileID: String?
+
+    // What the page shows, worked out once when the results, filters or ticks change. Working it
+    // out each time the page read it took up to 225 ms per tick with thousands of files.
+
+    /// What was found, with a large file that's also an extra copy counted once, as a copy.
+    private(set) var reviewBytes: Int64 = 0
+    private(set) var largeFilesBytes: Int64 = 0
+    private(set) var selection = Selection()
+    private(set) var filteredLargeFiles: [FoundFile] = []
+    /// Every file Quick Look can step through with the arrow keys.
+    private(set) var previewableURLs: [URL] = []
+    private var kindCounts: [FileKind: Int] = [:]
+    @ObservationIgnored private var filesByID: [String: FoundFile] = [:]
+    @ObservationIgnored private var extraCopyIDs: Set<String> = []
+    @ObservationIgnored private var otherLargeFileIDs: Set<String> = []
+
+    /// The ticked files that are still listed.
+    struct Selection: Equatable {
+        var count = 0
+        var bytes: Int64 = 0
+        /// True when a ticked file may share its storage with a copy, so less than `bytes` may
+        /// come back.
+        var bytesIsUpperBound = false
+        var largeFilesBytes: Int64 = 0
+        var extraCopiesBytes: Int64 = 0
+        /// Sets with every copy ticked, in either list. The confirmation says so before they go.
+        var setsWithEveryCopyTicked = 0
+    }
 
     /// The last move to the Trash, so it can be put back: where the files went, which rows
     /// left the lists, and the lists as they were.
@@ -182,19 +215,25 @@ final class LargeFilesViewModel {
 
     // MARK: Filters and preview
 
-    var filteredLargeFiles: [FoundFile] {
-        result.largeFiles.filter { file in
+    private func updateFilteredFiles() {
+        filteredLargeFiles = result.largeFiles.filter { file in
             (kindFilter == nil || classifier.kind(of: file.url) == kindFilter) && ageFilter.includes(file)
         }
+        previewableURLs = (filteredLargeFiles + result.duplicates.flatMap(\.files)).map(\.url)
     }
 
-    /// Every file Quick Look can step through with the arrow keys.
-    var previewableURLs: [URL] {
-        (filteredLargeFiles + result.duplicates.flatMap(\.files)).map(\.url)
-    }
+    func count(of kind: FileKind) -> Int { kindCounts[kind] ?? 0 }
 
-    func count(of kind: FileKind) -> Int {
-        result.largeFiles.filter { classifier.kind(of: $0.url) == kind }.count
+    private func updateTotals() {
+        filesByID = Dictionary(allFiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        extraCopyIDs = Set(result.extraCopies.map(\.id))
+        let others = result.otherLargeFiles
+        otherLargeFileIDs = Set(others.map(\.id))
+        largeFilesBytes = others.reduce(0) { $0 + $1.size }
+        reviewBytes = largeFilesBytes + result.duplicateExtraBytes
+        kindCounts = result.largeFiles.reduce(into: [:]) { $0[classifier.kind(of: $1.url), default: 0] += 1 }
+        updateFilteredFiles()
+        updateSelection()
     }
 
     func preview(_ file: FoundFile) {
@@ -206,7 +245,7 @@ final class LargeFilesViewModel {
     func togglePreview() {
         if previewURL != nil {
             previewURL = nil
-        } else if let id = currentFileID, let file = allFiles.first(where: { $0.id == id }) {
+        } else if let id = currentFileID, let file = filesByID[id] {
             previewURL = file.url
         } else if let first = filteredLargeFiles.first {
             preview(first)
@@ -224,11 +263,27 @@ final class LargeFilesViewModel {
         return allFiles.filter { selectedIDs.contains($0.id) && seen.insert($0.id).inserted }
     }
 
-    var selectedBytes: Int64 { selectedFiles.reduce(0) { $0 + $1.size } }
+    var selectedBytes: Int64 { selection.bytes }
+    var selectedBytesIsUpperBound: Bool { selection.bytesIsUpperBound }
 
-    /// True when a ticked file may share its storage with a copy, so less than
-    /// `selectedBytes` may come back.
-    var selectedBytesIsUpperBound: Bool { selectedFiles.contains(where: \.sharesStorage) }
+    private func updateSelection() {
+        var updated = Selection()
+        for id in selectedIDs {
+            guard let file = filesByID[id] else { continue }
+            updated.count += 1
+            updated.bytes += file.size
+            if file.sharesStorage { updated.bytesIsUpperBound = true }
+            if extraCopyIDs.contains(id) {
+                updated.extraCopiesBytes += file.size
+            } else if otherLargeFileIDs.contains(id) {
+                updated.largeFilesBytes += file.size
+            }
+        }
+        if updated.count > 1 {
+            updated.setsWithEveryCopyTicked = result.duplicates.count { allCopiesSelected($0) }
+        }
+        selection = updated
+    }
 
     func toggle(_ file: FoundFile) {
         currentFileID = file.id
@@ -237,9 +292,8 @@ final class LargeFilesViewModel {
 
     /// Ticks every copy except the newest in each duplicate set.
     func selectExtraCopies() {
-        for set in result.duplicates {
-            for file in set.files.dropFirst() { selectedIDs.insert(file.id) }
-        }
+        // As one change, so the selection is added up once.
+        selectedIDs.formUnion(extraCopyIDs)
     }
 
     /// True when every copy of a set is ticked — worth a warning, since nothing would remain.
@@ -247,8 +301,7 @@ final class LargeFilesViewModel {
         set.files.allSatisfy { selectedIDs.contains($0.id) }
     }
 
-    /// Sets with every copy ticked, in either list. The confirmation says so before they go.
-    var setsWithEveryCopyTicked: Int { result.duplicates.filter { allCopiesSelected($0) }.count }
+    var setsWithEveryCopyTicked: Int { selection.setsWithEveryCopyTicked }
 
     /// Ticked copies that must stay where they are: every unticked copy in their set has
     /// changed or gone since the scan, so they may be the last files with those contents.
@@ -265,6 +318,18 @@ final class LargeFilesViewModel {
         return held
     }
 
+    /// The last checks before files move: which are in Never Clean folders, and which have no
+    /// copy left to keep. They read the disk for every file, so not on the main actor.
+    @concurrent
+    private nonisolated static func keptFiles(
+        of files: [FoundFile], duplicates: [DuplicateSet], neverClean: NeverCleanList
+    ) async -> (protected: Set<String>, withoutKeeper: Set<String>) {
+        let protectedURLs = await neverClean.protected(among: files.map(\.url))
+        let protected = Set(files.filter { protectedURLs.contains($0.url) }.map(\.id))
+        let withoutKeeper = copiesWithoutKeeper(in: duplicates, ticked: Set(files.map(\.id))).subtracting(protected)
+        return (protected, withoutKeeper)
+    }
+
     // MARK: Trash
 
     func moveSelectedToTrash() {
@@ -278,9 +343,8 @@ final class LargeFilesViewModel {
         let neverClean = NeverCleanList(folders: settings?.neverCleanFolders ?? [])
         Task {
             defer { finishMove() }
-            let protected = Set(files.filter { neverClean.protects($0.url) }.map(\.id))
-            let withoutKeeper = Self.copiesWithoutKeeper(in: previous.duplicates, ticked: Set(files.map(\.id)))
-                .subtracting(protected)
+            let (protected, withoutKeeper) = await Self.keptFiles(of: files, duplicates: previous.duplicates,
+                                                                  neverClean: neverClean)
             let moving = files.filter { !protected.contains($0.id) && !withoutKeeper.contains($0.id) }
             var lines: [String] = []
 
@@ -290,11 +354,13 @@ final class LargeFilesViewModel {
                 let outcome = await fileActions.moveToTrash(paths: moving.map(\.url.path), reviewed: reviewed)
                 let moved = Set(moving.map(\.id)).subtracting(outcome.errors.map(\.path))
                 lastMove = outcome.trashed.isEmpty ? nil : (outcome.trashed, moved, previous)
-                result.largeFiles.removeAll { moved.contains($0.id) }
-                result.duplicates = result.duplicates.compactMap { set in
-                    let remaining = set.files.filter { !moved.contains($0.id) }
-                    return remaining.count > 1 ? DuplicateSet(id: set.id, files: remaining) : nil
+                var remaining = result
+                remaining.largeFiles.removeAll { moved.contains($0.id) }
+                remaining.duplicates = remaining.duplicates.compactMap { set in
+                    let files = set.files.filter { !moved.contains($0.id) }
+                    return files.count > 1 ? DuplicateSet(id: set.id, files: files) : nil
                 }
+                result = remaining
                 selectedIDs.subtract(moved)
 
                 if outcome.errors.contains(where: \.changedSinceScan) {

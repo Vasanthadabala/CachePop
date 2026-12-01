@@ -77,7 +77,6 @@ extension CleanupGroupKind {
         switch self {
         case .xcode: AppTheme.Palette.blue
         case .simulators: AppTheme.Palette.red
-        case .browsers: AppTheme.Palette.graphite
         case .developerCaches: AppTheme.Palette.orange
         case .devices: AppTheme.Palette.graphite
         case .general: AppTheme.Palette.green

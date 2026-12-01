@@ -49,12 +49,10 @@ struct MonitorChart: View {
     let values: [Double]
     var maximum: Double? = 1
     var unit = "%"
-    var secondary: [Double]? = nil
     var height: CGFloat = 100
     var scaleTop: String? = nil
     var scaleBottom = "0"
     var color: Color = Metric.cpu.solid
-    var secondaryColor: Color = Metric.outgoing.solid
     var body: some View {
         MonitorGroup(title: title) {
             HStack(spacing: 7) {
@@ -65,9 +63,7 @@ struct MonitorChart: View {
                 }.font(.system(size: 10)).foregroundStyle(AppTheme.Colors.textSecondary).frame(width: unit == "%" ? 28 : 38, alignment: .trailing)
                 ZStack {
                     VStack { ForEach(0..<4) { _ in Rectangle().fill(AppTheme.Colors.separator).frame(height: 0.5); Spacer(minLength: 0) } }
-                    if let secondary {
-                        DualSparkline(first: values, second: secondary, firstColor: color, secondColor: secondaryColor)
-                    } else { Sparkline(values: values, maximum: maximum, color: color) }
+                    Sparkline(values: values, maximum: maximum, color: color)
                 }
             }.frame(height: height)
             HStack { Text("2 min ago"); Spacer(); Text("Now") }

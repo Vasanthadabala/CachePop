@@ -317,7 +317,7 @@ nonisolated enum SimulatorScanner {
                 !images.contains { $0.runtimeIdentifier == nil || $0.runtimeIdentifier == device.runtimeIdentifier }
             } ?? false
             bulk.append(individualClone(device, control: control, set: .standard,
-                                        parentID: "simulators.unavailable", label: "Runtime unavailable",
+                                        parentID: unavailableID, label: "Runtime unavailable",
                                         folder: env.path("Library/Developer/CoreSimulator/Devices"),
                                         now: env.now(), setIsBooted: device.isBooted,
                                         runtimeIsGone: runtimeIsGone))
@@ -357,7 +357,7 @@ nonisolated enum SimulatorScanner {
             let runtime = SimulatorControl.runtimeName(device.runtimeIdentifier)
             let lastUsed = ScanFormatting.relative(SimulatorControl.date(device.lastUsedAt), now: env.now())
             deviceItems.append(CleanupItem(
-                id: "simulators.device.\(device.udid)",
+                id: deviceIDPrefix + device.udid,
                 group: .simulators,
                 title: device.name,
                 explanation: "Apps and data installed on this simulator.",
@@ -393,6 +393,18 @@ nonisolated enum SimulatorScanner {
             items: recommendedFirst(bulk) + runtimes.sorted { $0.sizeBytes > $1.sizeBytes } + deviceItems.sorted { $0.sizeBytes > $1.sizeBytes },
             notes: notes
         )
+    }
+
+    private static let deviceIDPrefix = "simulators.device."
+    private static let unavailableID = "simulators.unavailable"
+
+    /// A simulator is listed under one ID while its runtime is installed and another once it's
+    /// removed. This is the other one, so skipping the simulator under either keeps it.
+    static func otherID(of id: String) -> String? {
+        let unavailablePrefix = unavailableID + "."
+        if id.hasPrefix(deviceIDPrefix) { return unavailablePrefix + id.dropFirst(deviceIDPrefix.count) }
+        if id.hasPrefix(unavailablePrefix) { return deviceIDPrefix + id.dropFirst(unavailablePrefix.count) }
+        return nil
     }
 
     static func deviceSize(_ device: SimulatorDevice) -> Int64 {
@@ -912,10 +924,6 @@ nonisolated enum GeneralScanner {
         return AppCacheDiscovery.userCacheFolders(in: PathSafety.darwinUserCacheFolder, excluding: ownBundleID)
     }
 
-    /// Files Chromium leaves in an app's folder. An app folder needs one of these before its
-    /// "Cache" folder counts as a web cache; a folder merely named Cache isn't enough.
-    static let chromiumMarkers = PathSafety.chromiumMarkers
-
     /// Page, script and graphics caches that apps built on web technology (Electron and
     /// Chromium: Claude, VS Code, Obsidian, Slack…) keep in Application Support rather than in
     /// ~/Library/Caches. Skipped for apps that are open.
@@ -924,8 +932,7 @@ nonisolated enum GeneralScanner {
         let ownName = (Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "CachePop").lowercased()
         var eligible: [(app: String, caches: [URL], bytes: Int64)] = []
 
-        for app in AppCacheDiscovery.webApps(home: context.env.home, excluding: ownName) {
-            let caches = app.folders
+        for caches in AppCacheDiscovery.webApps(home: context.env.home, excluding: ownName) {
             guard let first = caches.first else { continue }
             let name = AppCacheOwnership.ownerFolderName(of: first)
             if let owner = AppCacheOwnership.runningOwner(ofFolder: name, processes: context.processes) {

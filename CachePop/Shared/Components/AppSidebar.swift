@@ -185,7 +185,9 @@ private struct SidebarRow: View {
         .onHover { hovering in
             withAnimation(AppTheme.Motion.quick) { isHovered = hovering }
         }
-        .animation(AppTheme.Motion.standard, value: status)
+        // Not the whole status: its subtitle isn't drawn, and System Monitor's changes every second.
+        .animation(AppTheme.Motion.standard, value: status.badge)
+        .animation(AppTheme.Motion.standard, value: status.isBusy)
         .accessibilityLabel("\(section.title), \(status.subtitle)")
         .help(status.subtitle)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)

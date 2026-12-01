@@ -58,6 +58,14 @@ enum DemoTour {
         NSApp.appearance = NSAppearance(named: .aqua)
         await pause(0.8)
 
+        for kind in [CleanupGroupKind.xcode, .general, .downloads] {
+            model.cleanUp.openedGroup = kind
+            await pause(1.2)
+            snapSheet("04b-clean-up-dialog-\(kind.rawValue)", folder)
+            model.cleanUp.openedGroup = nil
+            await pause(0.8)
+        }
+
         if !readOnly {
             let items = model.cleanUp.result.allItems
             if let iphone = items.first(where: { $0.id.hasPrefix("simulators.device.") && !$0.isBlocked }) {

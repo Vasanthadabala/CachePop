@@ -88,7 +88,9 @@ private struct PhotosResultsView: View {
 
                     if model.libraryAccessDenied {
                         NoticeBanner(
-                            text: "Photos access is off, so only your folders were checked.",
+                            text: model.nothingWasChecked
+                                ? "Photos access is off, so nothing was checked. Turn it on, or choose folders to check."
+                                : "Photos access is off, so only your folders were checked.",
                             tone: .warning,
                             actionTitle: "Open Settings",
                             action: model.openPhotosSettings
@@ -105,26 +107,29 @@ private struct PhotosResultsView: View {
                         )
                     }
 
-                    HStack(spacing: AppTheme.Spacing.xs) {
-                        Picker("Show", selection: $model.tab) {
-                            ForEach(PhotosViewModel.Tab.allCases) { tab in
-                                Text("\(tab.title)  \(model.count(in: tab))").tag(tab)
+                    // "None found" would be wrong when nothing was checked.
+                    if !model.nothingWasChecked {
+                        HStack(spacing: AppTheme.Spacing.xs) {
+                            Picker("Show", selection: $model.tab) {
+                                ForEach(PhotosViewModel.Tab.allCases) { tab in
+                                    Text("\(tab.title)  \(model.count(in: tab))").tag(tab)
+                                }
                             }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
+
+                            Spacer(minLength: AppTheme.Spacing.s)
+
+                            tabActions
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
+                        .padding(.top, AppTheme.Spacing.xxs)
 
-                        Spacer(minLength: AppTheme.Spacing.s)
-
-                        tabActions
-                    }
-                    .padding(.top, AppTheme.Spacing.xxs)
-
-                    if let issue = model.tab.issue {
-                        issueGrid(issue)
-                    } else {
-                        similarList
+                        if let issue = model.tab.issue {
+                            issueGrid(issue)
+                        } else {
+                            similarList
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -134,19 +139,19 @@ private struct PhotosResultsView: View {
             }
 
             FloatingActionBar(
-                summary: model.selectedPhotos.isEmpty
+                summary: model.selection.count == 0
                     ? "Nothing selected"
-                    : "\(model.selectedPhotos.count) \(model.selectedPhotos.count == 1 ? "photo" : "photos") selected",
+                    : "\(model.selection.count) \(model.selection.count == 1 ? "photo" : "photos") selected",
                 detail: actionDetail
             ) {
                 Button("Remove…") { model.isConfirming = true }
                     .primaryAction()
                     .keyboardShortcut(.defaultAction)
-                    .disabled(model.selectedPhotos.isEmpty || model.isRemoving)
+                    .disabled(model.selection.count == 0 || model.isRemoving)
             }
         }
         .confirmationDialog(
-            "Remove \(model.selectedPhotos.count) \(model.selectedPhotos.count == 1 ? "photo" : "photos")?",
+            "Remove \(model.selection.count) \(model.selection.count == 1 ? "photo" : "photos")?",
             isPresented: $model.isConfirming
         ) {
             Button("Remove", action: model.removeSelected)

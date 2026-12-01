@@ -13,6 +13,7 @@ nonisolated struct UsageEntry: Identifiable, Sendable, Equatable {
 }
 
 nonisolated enum DiskUsagePolicy {
+    /// Rows smaller than this are folded into one "Other items" row.
     static let minimumRowBytes: Int64 = 1_000_000
 }
 

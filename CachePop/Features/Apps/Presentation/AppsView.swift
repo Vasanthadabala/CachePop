@@ -181,14 +181,16 @@ private struct AppDetailPane: View {
                 ) {
                     Button("Uninstall…", action: model.requestUninstall)
                         .primaryAction()
-                        .disabled(app.isProtected || model.isUninstalling)
+                        .disabled(!model.canRequestUninstall)
+                        .help(model.isLoadingRelatedFiles ? "Finding this app's files first." : "")
                 }
             }
-            .confirmationDialog("Uninstall \(app.name)?", isPresented: $model.isConfirming) {
+            .confirmationDialog("Uninstall \(model.pendingUninstall?.app.name ?? app.name)?",
+                                isPresented: $model.isConfirming, presenting: model.pendingUninstall) { _ in
                 Button("Move to Trash", role: .destructive, action: model.confirmUninstall)
                 Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(confirmationMessage(app))
+            } message: { pending in
+                Text(confirmationMessage(pending))
             }
             .overlay {
                 if model.isUninstalling {
@@ -333,9 +335,10 @@ private struct AppDetailPane: View {
         return "Settings and data the app keeps. Keep them if you might reinstall."
     }
 
-    private func confirmationMessage(_ app: ApplicationDetails) -> String {
-        var text = "\(app.name) and \(model.selectedRelatedFiles.count) \(model.selectedRelatedFiles.count == 1 ? "file" : "files") from your Library (\(ByteSize.string(model.pendingReclaimBytes))) will be moved to the Trash."
-        if model.isRunning(app) { text += " The app will be quit first." }
+    private func confirmationMessage(_ pending: AppsViewModel.PendingUninstall) -> String {
+        let count = pending.files.count
+        var text = "\(pending.app.name) and \(count) \(count == 1 ? "file" : "files") from your Library (\(ByteSize.string(pending.bytes))) will be moved to the Trash."
+        if model.isRunning(pending.app) { text += " The app will be quit first." }
         return text
     }
 }

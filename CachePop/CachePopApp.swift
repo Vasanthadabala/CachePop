@@ -10,6 +10,15 @@ import SwiftUI
 import UserNotifications
 
 @main
+enum CachePopMain {
+    static func main() {
+        // A copy started only to switch a launch daemon does that and exits, before anything
+        // else, so the app never opens twice.
+        DaemonSwitchProcess.runIfRequested()
+        CachePopApp.main()
+    }
+}
+
 struct CachePopApp: App {
     static let mainWindowID = "main"
 

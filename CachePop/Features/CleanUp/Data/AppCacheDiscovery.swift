@@ -3,11 +3,6 @@ import Foundation
 /// Searches only platform cache directories and positively identified Chromium profiles.
 /// It never recursively searches arbitrary user data for folders merely named "cache".
 nonisolated enum AppCacheDiscovery {
-    struct WebApp {
-        let owner: String
-        let folders: [URL]
-    }
-
     static func sandboxCaches(_ context: ScanContext) -> [URL] {
         let installed = context.env.apps.installedBundleIDs()
         guard !installed.isEmpty else { return [] }
@@ -56,9 +51,10 @@ nonisolated enum AppCacheDiscovery {
         return name
     }
 
-    static func webApps(home: URL, excluding ownName: String) -> [WebApp] {
+    /// Each app's own cache folders.
+    static func webApps(home: URL, excluding ownName: String) -> [[URL]] {
         let support = home.appendingPathComponent("Library/Application Support")
-        var apps: [WebApp] = []
+        var apps: [[URL]] = []
         for root in FileManager.default.children(of: support) where isRealDirectory(root) {
             let name = root.lastPathComponent.lowercased()
             guard !name.hasPrefix("com.apple"), !name.hasPrefix("apple"), name != ownName else { continue }
@@ -85,7 +81,7 @@ nonisolated enum AppCacheDiscovery {
                         PathSafety.appWebCacheFolderNames.contains($0.lastPathComponent.lowercased()) && isRealDirectory($0)
                     }
                 }
-                if !folders.isEmpty { apps.append(WebApp(owner: app.lastPathComponent, folders: folders)) }
+                if !folders.isEmpty { apps.append(folders) }
             }
         }
         return apps

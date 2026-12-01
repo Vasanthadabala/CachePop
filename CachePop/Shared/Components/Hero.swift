@@ -220,14 +220,6 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
     }
 }
 
-extension TapeHeader where Accessory == EmptyView, Visual == EmptyView {
-    init(caption: String, value: String, unit: String, detail: String? = nil, tape: Tape? = nil,
-         @ViewBuilder actions: () -> Actions = { EmptyView() }) {
-        self.init(caption: caption, value: value, unit: unit, detail: detail, tape: tape,
-                  accessory: { EmptyView() }, visual: { EmptyView() }, actions: actions)
-    }
-}
-
 extension TapeHeader where Actions == EmptyView {
     init(caption: String, value: String, unit: String, detail: String? = nil, tape: Tape? = nil,
          @ViewBuilder accessory: () -> Accessory, @ViewBuilder visual: () -> Visual) {
@@ -239,7 +231,6 @@ extension TapeHeader where Actions == EmptyView {
 /// The tape header's number on its own: one large light figure with its unit.
 struct TapeFigure: View {
     let bytes: Int64
-    var unitSuffix = ""
 
     var body: some View {
         let parts = ByteSize.parts(bytes)
@@ -251,7 +242,7 @@ struct TapeFigure: View {
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text(parts.unit + unitSuffix)
+            Text(parts.unit)
                 .font(.system(size: 16))
                 .foregroundStyle(AppTheme.Colors.textSecondary)
         }

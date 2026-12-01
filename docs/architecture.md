@@ -16,6 +16,8 @@ CachePop combines feature-based organization, MVVM presentation, and Clean Archi
 
 Each Clean Up group comes from one or more scanners in `CleanUp/Data`; developer caches, for example, also include Docker's. `RecommendationPolicy` decides what may start ticked, the Never Clean list is applied, and `CleanupEntryBuilder` adds the entries that can be chosen one by one. Downloads come from `DownloadsScanner`: up to 200 rows with one download each, which `DownloadRow` shows as a list, then one row for the rest. `CleanupItem.download` tells the two kinds of row apart.
 
+The review page shows one row per category. `CleanUpViewModel.openedGroup` is the category whose dialog (`CleanupGroupSheet`) is open. It's cleared when the user asks to clean, rescans, starts over or leaves Clean Up, and when the category's last item is skipped. `CleanupGroupLine.lines` decides which items and entries the dialog lists, including during a search, so it can be tested without the view. `CleanupItem.listsEntries` decides which items can open.
+
 The Menu Bar feature is presentation for the same monitoring and application state, so it has no duplicate domain or data layer.
 
 ```mermaid
@@ -47,9 +49,38 @@ These rules keep cleaning safe, so every change has to keep them:
 - **Keep `PathSafety` exceptions exact.** Allow one exact folder or a narrowly defined type of folder, never a whole Apple container. Outside the home folder, files may only be deleted inside clang's module cache and third-party apps' own folders in the account's cache folder. Scanners offer those two only when scanning the logged-in account's own home, so test fixtures never include them. Reviewed app builds on other disks have a separate exception and can only go to the Trash.
 - **Say what tools change.** A tool-run action can't leave out one folder, so its item lists the folders it changes in `affectedFolders`. If a Never Clean folder is one of them, inside one or contains one, the whole item is left out.
 - **Unlock, but don't tick.** Rows blocked by an open app (`InUseCheck.followsOpenApps`) update in the review as apps open and quit. A row that unlocks is never ticked automatically. Rows blocked by a build tool need a new scan.
-- **Tick only by policy.** `RecommendationPolicy.tickedDeveloperCaches` lists the only developer caches that start ticked. Downloads and browser data never start ticked.
-- **Keep saved item IDs working.** The Never Clean list saves item IDs. If an ID is replaced, keep honouring the old one, as `DownloadsScanner.skippedInstallersID` does.
+- **Tick only by policy.** `RecommendationPolicy.tickedDeveloperCaches` lists the only developer caches that start ticked. Downloads never start ticked.
+- **Leave browsing data alone.** There's no scanner or `PathSafety` exception for browser history, cookies, bookmarks or passwords. `browserHistoryAndCookiesAreNeverFoundOrRemoved` checks this. Browser caches are still cleaned.
+- **Keep saved item IDs working.** The Never Clean list saves item IDs. If an ID is replaced, keep honouring the old one, as `DownloadsScanner.skippedInstallersID` does. If something can be listed under two IDs, skipping either must skip both, as `SimulatorScanner.otherID(of:)` does. Check items with `NeverCleanList.skips`. Give a skipped item its own row instead of putting it in a row shared by several, because only whole rows are checked.
+- **Look listed folders up once.** To check many paths, make one `NeverCleanFolders` for each group scanned or item cleaned. It looks up the listed folders once, but looks up each path when it's checked. Don't save those results.
+- **Read only what a check needs.** Before cleaning an item, the engine reads the process list or a simulator set only if its `InUseCheck` uses them (`readsProcesses`, `simulatorSets`). Whatever it uses must still be read just before the item is removed.
 - **Use one Never Clean list.** Large Files and Photos get its folders when they scan and again before files move. Large Files reads them from its settings; `AppModel` passes them to Photos.
+
+## Monitoring rules
+
+Monitoring runs all day, so small costs add up:
+
+- **Draw menu bar readings with `MenuBarCanvas`.** Don't use `ImageRenderer` for anything that changes every second. Drawing four readings with it kept about 60 MB more memory in use. Change an item's image and tooltip only when its reading changes.
+- **Choose how often commands run from what's showing.** `MonitorReadRequest` sets how often `ps` and `top` start. They run less often in the background, where `ps` must run more often than every 10 seconds because popups only use rows that recent. Only read data for a list that can be shown.
+- **Keep the sampler's work when its loop restarts.** Opening a popup or changing page starts a new reading loop. Call `cancelPendingReadings` only when readings stop, or popups open with empty lists. Keep the IOReport subscription too, since making a new one takes over 250 ms of CPU time.
+- **Read the power log only after a gap.** Printing it takes `pmset` about 5 seconds of CPU time.
+- **Each view releases only what it requested.** Keep that in the view's own state. Shared state, such as the open page, may have changed before the view disappears.
+
+Work out totals for long lists when their data changes, not each time a view reads them, as `LargeFilesViewModel.selection` does.
+
+## Administrator passwords
+
+Never run `do shell script … with administrator privileges` in CachePop itself. It holds the main thread until it finishes, which also stops the fan heat check. `LiveStartupControl` runs `DaemonSwitchProcess` instead, in a second copy of CachePop's own program, so macOS should still show CachePop's name. Started through `osascript`, the prompt would most likely show that name.
+
+`CachePopMain` runs it before anything else in the app. Keep these rules:
+
+- **Always exit.** The second copy never opens the app, even when it refuses a request.
+- **Check again in the second copy.** It only runs if its parent is the same program. It accepts only a `DaemonSwitch`: a plain label, a property list directly inside `/Library/LaunchDaemons`, and on or off. Never pass it a command.
+- **Stay out of the Dock.** It sets its activation policy to `.prohibited` before running AppleScript.
+- **Quit together.** It exits as soon as its parent does.
+- **One prompt at a time.** `LoginItemsViewModel.isLocked` makes other daemons wait.
+
+Tests must never give the second copy a valid request, because that would show a real password prompt.
 
 ## Feature contracts
 
@@ -87,7 +118,7 @@ xcodebuild test -project CachePop.xcodeproj -scheme CachePop \
   -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
 ```
 
-`ArchitectureContractTests` exercises scans, removal/recovery, Photos access denial, disk measurement, application removal, settings/login registration, process control, and history through injected test services. Existing scanner, safety, resource, navigation, and monitoring tests cover the live implementations against controlled fixtures. The `FunctionalAudit…Tests` suites cover the fixes in the [November 2026 functional audit](audits/2026-11-29-functional-audit.md), and `CleanUpCoverageTests` covers open apps' caches, macOS and Xcode caches, and Downloads. Native UI tests verify the composed application; they control the mouse and keyboard while they run.
+`ArchitectureContractTests` exercises scans, removal/recovery, Photos access denial, disk measurement, application removal, settings/login registration, process control, and history through injected test services. Existing scanner, safety, resource, navigation, and monitoring tests cover the live implementations against controlled fixtures. The `FunctionalAudit…Tests` suites cover the fixes in the [November 2026 functional audit](audits/2026-11-29-functional-audit.md), and `CleanUpCoverageTests` covers open apps' caches, macOS and Xcode caches, and Downloads, while `CleanUpDialogTests` covers the review's rows and dialogs. `DaemonSwitchTests` covers switching launch daemons. The `ResourceAudit…Tests` suites cover the fixes in the [December 2026 resource audit](audits/2026-12-01-resource-audit.md). Native UI tests verify the composed application; they control the mouse and keyboard while they run.
 
 When testing that slow work doesn't block something, use a stand-in that counts finished work and check that nothing finished first. A time limit can fail on a busy Mac even when the code is right.
 

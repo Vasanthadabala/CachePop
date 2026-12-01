@@ -82,8 +82,8 @@ struct AuditRegressionTests {
         let result = LargeFilesResult(largeFiles: [newest, copy], duplicates: [
             DuplicateSet(id: "big", files: [newest, copy]), DuplicateSet(id: "small", files: [small, smallCopy])
         ])
-        #expect(result.reviewBytes == 420)
         #expect(result.otherLargeFiles == [newest])
+        #expect(result.otherLargeFiles.reduce(0) { $0 + $1.size } + result.duplicateExtraBytes == 420)
         #expect(result.duplicateExtraBytes == 220)
     }
 

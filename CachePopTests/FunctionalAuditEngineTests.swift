@@ -72,31 +72,6 @@ struct FunctionalAuditEngineTests {
         #expect(above.item("simulators.testingClones.CLONE") == nil)
     }
 
-    @Test func aBrowserProfileAddedToNeverCleanAfterTheScanIsKeptWhole() async throws {
-        let fixture = try Fixture()
-        let base = "Library/Application Support/Google/Chrome"
-        for profile in ["Default", "Profile 1"] {
-            try fixture.file("\(base)/\(profile)/Preferences")
-            for file in ["History", "History-wal"] { try fixture.file("\(base)/\(profile)/\(file)", bytes: 20_000) }
-        }
-        let engine = CleanupEngine(env: fixture.environment())
-        let item = try #require(await engine.scan().item("browsers.chrome.history"))
-        let keptBytes = fixture.size("\(base)/Profile 1/History") + fixture.size("\(base)/Profile 1/History-wal")
-        var never = NeverCleanList()
-        never.folders = [fixture.url("\(base)/Profile 1/History-wal")]
-
-        let report = await engine.clean([.init(item: item, action: item.defaultAction)], neverClean: never)
-
-        #expect(!fixture.exists("\(base)/Default/History"))
-        #expect(fixture.exists("\(base)/Profile 1/History"), "A database stays together with its companion files")
-        #expect(fixture.exists("\(base)/Profile 1/History-wal"))
-        guard case .failed(let message, let removed)? = report.entries.first?.outcome else {
-            Issue.record("Expected the kept profile to be reported"); return
-        }
-        #expect(message.contains("Never Clean"))
-        #expect(removed == item.sizeBytes - keptBytes, "only the profile that went is counted")
-    }
-
     // MARK: Changed since the scan
 
     @MainActor

@@ -8,7 +8,7 @@ import Testing
 struct MenuBarLayoutTests {
     @Test func compactReadingsStayTwentyPercentNarrowerForSmallAndLargeValues() {
         let compact = MenuBarItemLayout.compactWidth
-        let full = NSSize(width: MenuBarItemLayout.contentWidth, height: MenuBarItemLayout.height)
+        let full = NSSize(width: MenuBarItemLayout.contentWidth(for: MenuBarItemLayout.width), height: MenuBarItemLayout.height)
         #expect(compact == 56)
         for text in ["—", "0%", "9%", "100%", "999.99%", "9.9 GB", "999.9 GB"] {
             for kind in [UsageMenuKind.cpu, .gpu, .memory, .drive] {
@@ -18,7 +18,7 @@ struct MenuBarLayoutTests {
             }
         }
         for value in ["—", "9°C", "52°C", "105°C"] {
-            let image = MenuBarItemLayout.image(width: compact) { TemperatureStatusReading(value: value) }
+            let image = TemperatureMenuBarLabel.image(value)
             #expect(image.size == NSSize(width: 48, height: full.height))
         }
         for value in ["↑ 0 B/s", "↑ 999.9 KB/s", "↑ 999.9 MB/s", "↑ 999.9 GB/s"] {
@@ -122,7 +122,7 @@ struct MenuBarLayoutTests {
         HStack(spacing: 3) {
             Image(nsImage: MenuBarLabel.glyph).frame(width: MenuBarItemLayout.brandWidth, height: 24)
                 .background(Color(white: 0.2), in: Capsule())
-            capsule(MenuBarItemLayout.image(width: MenuBarItemLayout.compactWidth) { TemperatureStatusReading(value: temperature) }, width: MenuBarItemLayout.compactWidth)
+            capsule(TemperatureMenuBarLabel.image(temperature), width: MenuBarItemLayout.compactWidth)
             capsule(UsageMenuBarLabel.image(title: "CPU", value: percent, width: MenuBarItemLayout.compactWidth), width: MenuBarItemLayout.compactWidth)
             capsule(UsageMenuBarLabel.image(title: "GPU", value: percent, width: MenuBarItemLayout.compactWidth), width: MenuBarItemLayout.compactWidth)
             capsule(UsageMenuBarLabel.image(title: "Memory", value: percent, width: MenuBarItemLayout.compactWidth), width: MenuBarItemLayout.compactWidth)

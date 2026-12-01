@@ -16,14 +16,21 @@ nonisolated enum AndroidScanner {
 
         let avdFolder = env.path(".android/avd")
         var usedImages = Set<String>()
+        /// Emulators whose system image couldn't be checked, such as on a disk that isn't connected.
+        var unchecked: [String] = []
 
         for ini in FileManager.default.children(of: avdFolder) where ini.pathExtension == "ini" {
             let name = ini.deletingPathExtension().lastPathComponent
             let folder = avdFolder.appendingPathComponent("\(name).avd", isDirectory: true)
+            if let used = systemImages(ini: ini, folder: folder, androidHome: env.path(".android")) {
+                usedImages.formUnion(used)
+            } else {
+                unchecked.append(name.replacingOccurrences(of: "_", with: " "))
+            }
+            // Only the usual folder can be cleaned, wherever the emulator keeps its files.
             guard FileManager.default.isDirectory(folder) else { continue }
 
             let config = keyValues(in: folder.appendingPathComponent("config.ini"))
-            if let sysdir = config["image.sysdir.1"] { usedImages.insert(normalizedImagePath(sysdir)) }
 
             let size = DirectorySizer.size(of: folder)
             let running = isRunning(avd: name, processes: context.processes)
@@ -64,8 +71,9 @@ nonisolated enum AndroidScanner {
         }
 
         // System images, three levels down: android-34/google_apis_playstore/arm64-v8a
-        let systemImages = env.path("Library/Android/sdk/system-images")
-        for api in FileManager.default.children(of: systemImages) where FileManager.default.isDirectory(api) {
+        let imagesFolder = env.path("Library/Android/sdk/system-images")
+        let apis = unchecked.isEmpty ? FileManager.default.children(of: imagesFolder) : []
+        for api in apis where FileManager.default.isDirectory(api) {
             for tag in FileManager.default.children(of: api) where FileManager.default.isDirectory(tag) {
                 for abi in FileManager.default.children(of: tag) where FileManager.default.isDirectory(abi) {
                     let relative = "\(api.lastPathComponent)/\(tag.lastPathComponent)/\(abi.lastPathComponent)"
@@ -92,10 +100,31 @@ nonisolated enum AndroidScanner {
             }
         }
 
-        return CleanupGroup(
+        var group = CleanupGroup(
             kind: .simulators,
             items: images.sorted { $0.sizeBytes > $1.sizeBytes } + emulators.sorted { $0.sizeBytes > $1.sizeBytes }
         )
+        if !unchecked.isEmpty, FileManager.default.isDirectory(imagesFolder) {
+            let names = ListFormatter.localizedString(byJoining: unchecked.sorted())
+            group.notes.append("Android system images aren't listed because CachePop couldn't check which one \(names) \(unchecked.count == 1 ? "uses" : "use").")
+        }
+        return group
+    }
+
+    /// The system images an emulator uses, or nil when that can't be checked. Its `.ini` says
+    /// where its files are, which can be anywhere: `path`, or `path.rel` inside `~/.android`.
+    /// Every place that exists counts. If none does, the emulator has been deleted. These places
+    /// are only ever read.
+    private static func systemImages(ini: URL, folder: URL, androidHome: URL) -> Set<String>? {
+        let location = keyValues(in: ini)
+        let path = location["path"].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
+        let relative = location["path.rel"].map { androidHome.appendingPathComponent($0, isDirectory: true) }
+        // Missing but not gone means it's on a disk that isn't connected.
+        if let path, !FileManager.default.isDirectory(path), !ProjectLeftoversScanner.isGone(path.path) { return nil }
+        let found = [path, relative, folder].compactMap { $0 }.filter { FileManager.default.isDirectory($0) }
+        guard !found.isEmpty else { return [] }
+        let images = found.compactMap { keyValues(in: $0.appendingPathComponent("config.ini"))["image.sysdir.1"] }
+        return images.isEmpty ? nil : Set(images.map(normalizedImagePath))
     }
 
     /// The emulator process is `qemu-system-…` started with `-avd Name` (or `@Name`).
@@ -440,8 +469,14 @@ nonisolated enum LeftoversScanner {
         .sorted { $0.bytes > $1.bytes }
 
         var items: [CleanupItem] = []
-        let large = candidates.filter { $0.bytes >= individualThreshold }
-        let small = candidates.filter { $0.bytes < individualThreshold }
+        // Like downloads, a skipped app keeps its own row for the Never Clean list to hide, even
+        // when it's small enough to share one.
+        let skippedIDs = context.settings.neverClean.itemIDs
+        let hasOwnRow = { (leftover: Leftover) in
+            leftover.bytes >= individualThreshold || skippedIDs.contains("leftovers.\(leftover.appID)")
+        }
+        let large = candidates.filter(hasOwnRow)
+        let small = candidates.filter { !hasOwnRow($0) }
 
         for leftover in large {
             let name = displayName(leftover.appID)

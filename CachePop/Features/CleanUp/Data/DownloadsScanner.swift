@@ -12,6 +12,9 @@ nonisolated enum DownloadsScanner {
     /// Past this many, the smallest downloads share one row.
     static let maximumRows = 200
 
+    /// Starts the ID of a row with one download.
+    static let fileIDPrefix = "downloads.file."
+
     /// Installers used to share a row with this ID. Someone who chose to always skip that row
     /// still has their installers left out.
     static let skippedInstallersID = "general.installers"
@@ -22,8 +25,19 @@ nonisolated enum DownloadsScanner {
             .filter { $0.size.bytes > 0 }
             .sorted { $0.size.bytes > $1.size.bytes }
 
-        var items = downloads.prefix(maximumRows).map { row($0.url, size: $0.size) }
-        if let smaller = smaller(Array(downloads.dropFirst(maximumRows))) { items.append(smaller) }
+        // A skipped download always keeps its own row, which the Never Clean list then hides.
+        // Sharing a row, it would be offered again.
+        let skippedIDs = context.settings.neverClean.itemIDs
+        var items: [CleanupItem] = []
+        var smallest: [(url: URL, size: SizeInfo)] = []
+        for (index, download) in downloads.enumerated() {
+            if index < maximumRows || skippedIDs.contains(fileID(download.url)) {
+                items.append(row(download.url, size: download.size))
+            } else {
+                smallest.append(download)
+            }
+        }
+        if let smaller = smaller(smallest) { items.append(smaller) }
         return CleanupGroup(kind: .downloads, items: items)
     }
 
@@ -43,10 +57,12 @@ nonisolated enum DownloadsScanner {
         }
     }
 
+    private static func fileID(_ url: URL) -> String { fileIDPrefix + url.lastPathComponent }
+
     private static func row(_ url: URL, size: SizeInfo) -> CleanupItem {
         let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         return CleanupItem(
-            id: "downloads.file.\(url.lastPathComponent)",
+            id: fileID(url),
             group: .downloads,
             title: url.lastPathComponent,
             explanation: "In your Downloads folder. Check that you don't need it any more.",
