@@ -59,6 +59,8 @@ final class AppModel {
             let previous = oldValue ?? .cleanUp
             guard previous != (section ?? .cleanUp) else { return }
             resetSection(previous)
+            // Back on Clean Up while its clean or Put Back still runs: keep the result on screen.
+            if (section ?? .cleanUp) == .cleanUp { cleanUp.cancelPendingReset() }
         }
     }
     let settings: AppSettings
@@ -147,6 +149,8 @@ final class AppModel {
         cleanUp.onAlwaysSkip = { [settings] item in settings.neverClean(item: item) }
         largeFiles.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         photos.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
+        // Photos skips the user's Never Clean folders, like Clean Up and Large Files.
+        photos.neverCleanFolders = { [settings] in settings.neverCleanFolders }
         apps.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in

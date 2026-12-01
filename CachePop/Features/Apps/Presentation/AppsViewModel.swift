@@ -67,6 +67,9 @@ final class AppsViewModel {
     /// Identifiers of every app macOS has in the usual folders, their subfolders and /System,
     /// including ones this list doesn't show, so leftovers never include their files.
     @ObservationIgnored private var catalogBundleIDs: Set<String> = []
+    /// Listed apps macOS knows a second copy of somewhere else (a beta in Downloads, a copy on
+    /// another disk). That copy uses the same Library files.
+    private var appsWithCopyElsewhere: Set<String> = []
 
     var sortOrder: AppSortOrder = .size
     var filter: AppFilter = .all
@@ -83,8 +86,8 @@ final class AppsViewModel {
     private var relatedFilesTask: Task<Void, Never>?
     @ObservationIgnored private var resetWhenIdle = false
 
-    /// Apps larger than 1 GB count as "large".
-    private let largeAppThreshold: Int64 = 1_073_741_824
+    /// Apps of 1 GB or more count as "large": decimal, the way sizes are shown.
+    private let largeAppThreshold: Int64 = 1_000_000_000
 
     /// Every app plus its Library files, as far as measured.
     var totalSizeBytes: Int64 { applications.reduce(0) { $0 + $1.totalSizeBytes } }
@@ -144,6 +147,7 @@ final class AppsViewModel {
         selectedRelatedFileIDs = []
         relatedFilesByApp = [:]
         catalogBundleIDs = []
+        appsWithCopyElsewhere = []
         hasScanned = false
         sortOrder = .size
         filter = .all
@@ -168,9 +172,11 @@ final class AppsViewModel {
                 self.scanProgress = min(max(fraction, 0), 1)
             }
             let identifiers = await catalogIDs
+            let elsewhere = await Self.copiesElsewhere(of: scanned, catalog: catalog)
             guard let self, !Task.isCancelled else { return }
             let apps = scanned
             self.catalogBundleIDs = identifiers
+            self.appsWithCopyElsewhere = elsewhere
             self.applications = apps
             self.relatedFilesByApp = [:]
             self.isScanning = false
@@ -188,6 +194,26 @@ final class AppsViewModel {
     @concurrent
     private nonisolated static func readCatalog(_ catalog: any AppCataloging) async -> Set<String> {
         catalog.installedBundleIDs()
+    }
+
+    /// The apps macOS has another copy of registered outside the Trash, by app id. Asked off
+    /// the main actor: it is one system lookup per app.
+    @concurrent
+    private nonisolated static func copiesElsewhere(of apps: [ApplicationDetails], catalog: any AppCataloging) async -> Set<String> {
+        var found = Set<String>()
+        for app in apps where !app.bundleIdentifier.isEmpty {
+            guard !Task.isCancelled else { break }
+            let own = URL(fileURLWithPath: app.path).resolvingSymlinksInPath().path
+            let hasOther = catalog.applicationURLs(bundleID: app.bundleIdentifier).contains { url in
+                let path = url.resolvingSymlinksInPath().path
+                // Not this bundle or anything inside it, and not a copy in a Trash. (The catalog
+                // lists only copies that are still on disk.)
+                return path != own && !path.hasPrefix(own + "/")
+                    && !path.contains("/.Trash/") && !path.contains("/.Trashes/")
+            }
+            if hasOther { found.insert(app.id) }
+        }
+        return found
     }
 
     /// Measures each app's Library files in the background so the list can show full sizes.
@@ -228,12 +254,12 @@ final class AppsViewModel {
         Set(applications.map { $0.bundleIdentifier.lowercased() }.filter { !$0.isEmpty }).union(catalogBundleIDs)
     }
 
-    /// Another listed copy of the app (Xcode and Xcode-beta share an identifier), or an app of
-    /// the same name, uses the same Library files.
+    /// Another listed copy of the app (Xcode and Xcode-beta share an identifier), an app of the
+    /// same name, or a copy macOS knows somewhere else uses the same Library files.
     private func hasAnotherCopy(_ app: ApplicationDetails) -> Bool {
         let id = app.bundleIdentifier.lowercased()
         let name = app.name.lowercased()
-        return applications.contains { other in
+        return appsWithCopyElsewhere.contains(app.id) || applications.contains { other in
             other.id != app.id
                 && ((!id.isEmpty && other.bundleIdentifier.lowercased() == id) || other.name.lowercased() == name)
         }
@@ -244,10 +270,16 @@ final class AppsViewModel {
         selectedApp.map(hasAnotherCopy) ?? false
     }
 
+    /// Some of the selected app's files are also another installed app's (every Firefox edition
+    /// keeps its profiles in one folder), so those start unticked.
+    var selectedAppSharesFiles: Bool {
+        relatedFiles.contains(where: \.isSharedWithAnotherApp)
+    }
+
     /// Leftovers are ticked by default — removing them is the point of a clean uninstall —
-    /// unless another copy of the app still uses them.
+    /// unless another copy of the app, or another app, still uses them.
     private func defaultSelection(_ files: [ApplicationRelatedFile], for app: ApplicationDetails) -> Set<String> {
-        hasAnotherCopy(app) ? [] : Set(files.map(\.id))
+        hasAnotherCopy(app) ? [] : Set(files.filter { !$0.isSharedWithAnotherApp }.map(\.id))
     }
 
     /// Stores found Library files and the app's Library size.
@@ -309,7 +341,16 @@ final class AppsViewModel {
     func requestUninstall() {
         guard let app = selectedApp, !app.isProtected, !isUninstalling, !isScanning else { return }
         errorMessage = nil
+        guard canMove(app) else { return }
         isConfirming = true
+    }
+
+    /// An app this account can't move is left alone: not quit, none of its files touched.
+    /// Says so and returns false.
+    private func canMove(_ app: ApplicationDetails) -> Bool {
+        guard !engine.canMoveToTrash(app) else { return true }
+        errorMessage = UninstallError.needsAdministrator(app.name).localizedDescription
+        return false
     }
 
     func isRunning(_ app: ApplicationDetails) -> Bool { engine.isRunning(app) }
@@ -317,8 +358,10 @@ final class AppsViewModel {
     func confirmUninstall() {
         guard let app = selectedApp, !app.isProtected, !isUninstalling, !isScanning else { return }
         isConfirming = false
-        isUninstalling = true
         errorMessage = nil
+        // Checked before the app is quit: quitting one that then can't be moved helps nobody.
+        guard canMove(app) else { return }
+        isUninstalling = true
         let leftovers = selectedRelatedFiles
 
         Task {

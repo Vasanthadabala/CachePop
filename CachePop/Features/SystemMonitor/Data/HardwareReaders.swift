@@ -64,9 +64,12 @@ nonisolated enum MonitorEnvironmentReader {
         let bytes = Int32(entries.count * MemoryLayout<statfs>.stride)
         let actual = entries.withUnsafeMutableBufferPointer { getfsstat($0.baseAddress, bytes, MNT_NOWAIT) }
         guard actual > 0 else { return [] }
-        return entries.prefix(min(Int(actual), entries.count)).compactMap { entry in
+        let mounted = entries.prefix(min(Int(actual), entries.count))
+        let byMountPoint: [String: Darwin.statfs] = Dictionary(mounted.map { (mountPoint($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let mountPoints = Set(byMountPoint.keys)
+        return mounted.compactMap { entry in
             var entry = entry
-            let path = withUnsafePointer(to: &entry.f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
+            let path = mountPoint(entry)
             guard entry.f_flags & UInt32(MNT_LOCAL) != 0, path == "/" || path.hasPrefix("/Volumes/"),
                   entry.f_flags & UInt32(MNT_DONTBROWSE) == 0 || path == "/" else { return nil }
             let format = withUnsafePointer(to: &entry.f_fstypename) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MFSNAMELEN)) { String(cString: $0) } }
@@ -75,9 +78,13 @@ nonisolated enum MonitorEnvironmentReader {
                 let value = blocks.multipliedReportingOverflow(by: block)
                 return value.overflow || value.partialValue > UInt64(Int64.max) ? Int64.max : Int64(value.partialValue)
             }
+            // The startup disk keeps "/" as its id and for its capacity; whether it is writable,
+            // its BSD name and its encryption are the data volume's (see `detailsMountPoint`).
+            let detailsPath = detailsMountPoint(for: path, mounted: mountPoints)
+            var details = byMountPoint[detailsPath] ?? entry
             var driverID: String?
             var encrypted: Bool?
-            if let session, let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, URL(fileURLWithPath: path) as CFURL) {
+            if let session, let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, URL(fileURLWithPath: detailsPath) as CFURL) {
                 let description = DADiskCopyDescription(disk) as? [String: Any]
                 encrypted = description?[kDADiskDescriptionMediaEncryptedKey as String] as? Bool
                 var service = DADiskCopyIOMedia(disk)
@@ -99,11 +106,37 @@ nonisolated enum MonitorEnvironmentReader {
                     if visited == 32 { IOObjectRelease(service) }
                 }
             }
-            let device = withUnsafePointer(to: &entry.f_mntfromname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
+            let device = withUnsafePointer(to: &details.f_mntfromname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
+            let importantUsage = (try? URL(fileURLWithPath: path, isDirectory: true)
+                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
             return MountedVolume(id: path, name: path == "/" ? "Startup disk" : URL(fileURLWithPath: path).lastPathComponent,
-                                 format: format.uppercased(), total: capacity(entry.f_blocks), available: capacity(entry.f_bavail),
-                                 isReadOnly: entry.f_flags & UInt32(MNT_RDONLY) != 0, bsdName: device.hasPrefix("/dev/") ? String(device.dropFirst(5)) : nil,
+                                 format: format.uppercased(), total: capacity(entry.f_blocks),
+                                 available: freeSpace(importantUsage: importantUsage, fileSystem: capacity(entry.f_bavail)),
+                                 isReadOnly: details.f_flags & UInt32(MNT_RDONLY) != 0, bsdName: device.hasPrefix("/dev/") ? String(device.dropFirst(5)) : nil,
                                  driverID: driverID, isEncrypted: encrypted)
         }.sorted { $0.id < $1.id }
+    }
+
+    /// Since macOS 11 "/" is a sealed, read-only snapshot of the system. What the user reads and
+    /// writes is the data volume mounted beside it.
+    static let dataVolumePath = "/System/Volumes/Data"
+
+    /// The mount whose flags, device and disk description describe the volume at `path`: the
+    /// data volume for the startup disk when it is mounted, otherwise the volume itself.
+    static func detailsMountPoint(for path: String, mounted: Set<String>) -> String {
+        path == "/" && mounted.contains(dataVolumePath) ? dataVolumePath : path
+    }
+
+    /// Free space as Finder and the rest of CachePop show it: the important-usage figure, which
+    /// counts purgeable space as free. Volumes that don't report one (nil or zero, as on
+    /// non-APFS and read-only volumes) use the file system's own count.
+    static func freeSpace(importantUsage: Int64?, fileSystem: Int64) -> Int64 {
+        guard let importantUsage, importantUsage > 0 else { return fileSystem }
+        return importantUsage
+    }
+
+    private static func mountPoint(_ entry: Darwin.statfs) -> String {
+        var entry = entry
+        return withUnsafePointer(to: &entry.f_mntonname) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }
     }
 }

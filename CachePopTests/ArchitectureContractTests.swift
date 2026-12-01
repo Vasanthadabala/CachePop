@@ -88,7 +88,8 @@ struct ArchitectureContractTests {
         settings.showMenuBarItem = false
         settings.opensAtLogin = true
         #expect(settings.opensAtLogin)
-        #expect(settings.showMenuBarItem)
+        // Opening at login leaves the menu bar item to the user.
+        #expect(!settings.showMenuBarItem)
         #expect(login.requests == [true])
         let disabled = AppSettings(store: store, loginItem: login, canChangeLoginItem: false)
         disabled.opensAtLogin = false

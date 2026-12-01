@@ -9,6 +9,8 @@ nonisolated struct LiveStartupControl: StartupControlling {
     private static let launchctl = URL(fileURLWithPath: "/bin/launchctl")
     private static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
     private var session: String { "gui/\(getuid())" }
+    /// `launchctl print` exits with this when launchd has no job of that name in the domain.
+    private static let noSuchJob: Int32 = 113
 
     func overrides() async -> LaunchOverrides {
         async let gui = launchctl(["print-disabled", session])
@@ -40,6 +42,8 @@ nonisolated struct LiveStartupControl: StartupControlling {
             }
             // Start or stop it now too. "Already running" or "not running" doesn't matter.
             _ = await launchctl(on ? ["bootstrap", session, item.path] : ["bootout", target])
+            // Starting also fails for a job macOS won't load, so ask launchd whether it's there.
+            if on, !(await isLoaded(item)) { throw StartupControlError.notLoading }
 
         case .daemon:
             guard let label = item.label, Self.isSafeLabel(label), Self.isSafePath(item.path),
@@ -48,6 +52,7 @@ nonisolated struct LiveStartupControl: StartupControlling {
                 ? "/bin/launchctl enable system/\(label) && (/bin/launchctl bootstrap system '\(item.path)' 2>/dev/null; true)"
                 : "/bin/launchctl disable system/\(label) && (/bin/launchctl bootout system/\(label) 2>/dev/null; true)"
             _ = try await AppleScriptRunner.run("do shell script \"\(command)\" with administrator privileges")
+            if on, !(await isLoaded(item)) { throw StartupControlError.notLoading }
 
         case .openAtLogin:
             guard Self.isSafePath(item.path) else { throw StartupControlError.unsafe }
@@ -56,6 +61,20 @@ nonisolated struct LiveStartupControl: StartupControlling {
                 : "tell application \"System Events\" to delete (every login item whose path is \"\(item.path)\")"
             _ = try await systemEvents(script)
         }
+    }
+
+    /// Asks launchd, without changing anything, whether it has the job. A background-only
+    /// agent sits in the user's domain rather than the login session's, so both are asked.
+    /// Any answer other than "no such job" counts as loaded: launchctl failing to answer must
+    /// not switch the whole list off.
+    func isLoaded(_ item: LoginItem) async -> Bool {
+        guard item.isAgent, let label = item.label, Self.isSafeLabel(label) else { return true }
+        let domains = item.kind == .daemon ? ["system"] : [session, "user/\(getuid())"]
+        for domain in domains {
+            guard let result = await launchctl(["print", "\(domain)/\(label)"]),
+                  result.status == Self.noSuchJob else { return true }
+        }
+        return false
     }
 
     private func launchctl(_ arguments: [String]) async -> CommandOutput? {

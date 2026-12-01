@@ -33,8 +33,9 @@ final class LargeFilesViewModel {
     /// The row last clicked, which Space previews.
     var currentFileID: String?
 
-    /// The last move to the Trash, so it can be put back.
-    private(set) var lastMove: (trashed: [TrashedItem], previous: LargeFilesResult)?
+    /// The last move to the Trash, so it can be put back: where the files went, which rows
+    /// left the lists, and the lists as they were.
+    private(set) var lastMove: (trashed: [TrashedItem], moved: Set<String>, previous: LargeFilesResult)?
 
     /// Called after files are moved, so the app can refresh its free-space figure.
     var onSpaceChanged: () -> Void = {}
@@ -74,8 +75,8 @@ final class LargeFilesViewModel {
 
     /// "100 MB", for "Anything over 100 MB".
     var thresholdDescription: String {
-        let megabytes = Int(thresholdBytes / 1_048_576)
-        return megabytes >= 1024 ? "\(megabytes / 1024) GB" : "\(megabytes) MB"
+        let megabytes = Int(thresholdBytes / 1_000_000)
+        return megabytes >= 1000 ? "\(megabytes / 1000) GB" : "\(megabytes) MB"
     }
 
     var defaultScopeTitle: String {
@@ -119,11 +120,16 @@ final class LargeFilesViewModel {
         // A confirmation left open (⌘R while it shows) must not reappear over the new results.
         isConfirming = false
         let roots = chosenFolder.map { [$0] } ?? defaultRoots
+        // Media the Music and TV apps manage is left alone, unless that is the folder chosen.
+        let managedMedia = LargeFilePolicy.managedMediaFolders(home: home).filter { folder in
+            !roots.contains { NeverCleanList(folders: [folder]).protects($0) }
+        }
+        let skipped = managedMedia + (settings?.neverCleanFolders ?? [])
         let threshold = thresholdBytes
         withAnimation(.easeOut(duration: 0.2)) { phase = .scanning }
 
         task = Task { [weak self, scanner] in
-            let result = await scanner.scan(roots: roots, threshold: threshold) { [weak self] path in
+            let result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped) { [weak self] path in
                 Task { @MainActor [weak self] in
                     guard let self, self.scanRevision == revision else { return }
                     self.currentPath = path
@@ -220,6 +226,10 @@ final class LargeFilesViewModel {
 
     var selectedBytes: Int64 { selectedFiles.reduce(0) { $0 + $1.size } }
 
+    /// True when a ticked file may share its storage with a copy, so less than
+    /// `selectedBytes` may come back.
+    var selectedBytesIsUpperBound: Bool { selectedFiles.contains(where: \.sharesStorage) }
+
     func toggle(_ file: FoundFile) {
         currentFileID = file.id
         if selectedIDs.contains(file.id) { selectedIDs.remove(file.id) } else { selectedIDs.insert(file.id) }
@@ -237,6 +247,24 @@ final class LargeFilesViewModel {
         set.files.allSatisfy { selectedIDs.contains($0.id) }
     }
 
+    /// Sets with every copy ticked, in either list. The confirmation says so before they go.
+    var setsWithEveryCopyTicked: Int { result.duplicates.filter { allCopiesSelected($0) }.count }
+
+    /// Ticked copies that must stay where they are: every unticked copy in their set has
+    /// changed or gone since the scan, so they may be the last files with those contents.
+    nonisolated static func copiesWithoutKeeper(in sets: [DuplicateSet], ticked: Set<String>) -> Set<String> {
+        var held = Set<String>()
+        for set in sets {
+            let tickedCopies = set.files.filter { ticked.contains($0.id) }
+            let kept = set.files.filter { !ticked.contains($0.id) }
+            // With every copy ticked there is no copy to check, and the confirmation said so.
+            guard !tickedCopies.isEmpty, !kept.isEmpty else { continue }
+            let hasKeeper = kept.contains { file in file.identity.map { $0.matches(file.url) } ?? true }
+            if !hasKeeper { held.formUnion(tickedCopies.map(\.id)) }
+        }
+        return held
+    }
+
     // MARK: Trash
 
     func moveSelectedToTrash() {
@@ -246,28 +274,46 @@ final class LargeFilesViewModel {
         isMoving = true
 
         let previous = result
+        // Read now, not at the scan: a folder may have been added to the list since.
+        let neverClean = NeverCleanList(folders: settings?.neverCleanFolders ?? [])
         Task {
             defer { finishMove() }
-            let reviewed = Dictionary(files.compactMap { file in file.identity.map { (file.url.path, $0) } },
-                                      uniquingKeysWith: { first, _ in first })
-            let outcome = await fileActions.moveToTrash(paths: files.map(\.url.path), reviewed: reviewed)
-            lastMove = outcome.trashed.isEmpty ? nil : (outcome.trashed, previous)
-            let moved = Set(files.map(\.id)).subtracting(outcome.errors.map(\.path))
-            result.largeFiles.removeAll { moved.contains($0.id) }
-            result.duplicates = result.duplicates.compactMap { set in
-                let remaining = set.files.filter { !moved.contains($0.id) }
-                return remaining.count > 1 ? DuplicateSet(id: set.id, files: remaining) : nil
-            }
-            selectedIDs.subtract(moved)
+            let protected = Set(files.filter { neverClean.protects($0.url) }.map(\.id))
+            let withoutKeeper = Self.copiesWithoutKeeper(in: previous.duplicates, ticked: Set(files.map(\.id)))
+                .subtracting(protected)
+            let moving = files.filter { !protected.contains($0.id) && !withoutKeeper.contains($0.id) }
+            var lines: [String] = []
 
-            if outcome.hasErrors {
-                message = "Moved \(outcome.itemsRemoved) of \(files.count) files to the Trash. Some couldn't be moved — they may be in use or protected."
-            } else {
-                message = "Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "file" : "files") (\(ByteSize.string(outcome.bytesFreed))) to the Trash. Empty the Trash to free the space."
+            if !moving.isEmpty {
+                let reviewed = Dictionary(moving.compactMap { file in file.identity.map { (file.url.path, $0) } },
+                                          uniquingKeysWith: { first, _ in first })
+                let outcome = await fileActions.moveToTrash(paths: moving.map(\.url.path), reviewed: reviewed)
+                let moved = Set(moving.map(\.id)).subtracting(outcome.errors.map(\.path))
+                lastMove = outcome.trashed.isEmpty ? nil : (outcome.trashed, moved, previous)
+                result.largeFiles.removeAll { moved.contains($0.id) }
+                result.duplicates = result.duplicates.compactMap { set in
+                    let remaining = set.files.filter { !moved.contains($0.id) }
+                    return remaining.count > 1 ? DuplicateSet(id: set.id, files: remaining) : nil
+                }
+                selectedIDs.subtract(moved)
+
+                if outcome.errors.contains(where: \.changedSinceScan) {
+                    lines.append("Moved \(outcome.itemsRemoved) of \(moving.count) files. Files changed since the scan were kept. Scan again before removing them.")
+                } else if outcome.hasErrors {
+                    lines.append("Moved \(outcome.itemsRemoved) of \(moving.count) files to the Trash. Some couldn't be moved — they may be in use or protected.")
+                } else {
+                    lines.append("Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "file" : "files") (\(ByteSize.string(outcome.bytesFreed))) to the Trash. Empty the Trash to free the space.")
+                }
             }
-            if outcome.errors.contains(where: \.changedSinceScan) {
-                message = "Moved \(outcome.itemsRemoved) of \(files.count) files. Files changed since the scan were kept. Scan again before removing them."
+            if !withoutKeeper.isEmpty {
+                let one = withoutKeeper.count == 1
+                lines.append("\(withoutKeeper.count) \(one ? "file was" : "files were") kept because the copy to keep changed since the scan. Scan again before removing \(one ? "it" : "them").")
             }
+            if !protected.isEmpty {
+                let one = protected.count == 1
+                lines.append("\(protected.count) \(one ? "file is" : "files are") in a Never Clean folder and \(one ? "was" : "were") kept.")
+            }
+            message = lines.joined(separator: " ")
             onSpaceChanged()
         }
     }
@@ -285,7 +331,8 @@ final class LargeFilesViewModel {
             let outcome = await restorer.restore(lastMove.trashed)
             self.lastMove = nil
             let restored = Set(outcome.restored.map(\.original.path))
-            let current = Set(result.largeFiles.map(\.id) + result.duplicates.flatMap(\.files).map(\.id))
+            // Rows that left with the move and did not come back.
+            let lost = lastMove.moved.subtracting(restored)
             func refreshed(_ file: FoundFile) -> FoundFile {
                 guard let identity = outcome.identities[file.url.path] else { return file }
                 var updated = file
@@ -294,13 +341,9 @@ final class LargeFilesViewModel {
             }
             // Show what was there before, minus anything that couldn't come back.
             var previous = lastMove.previous
-            previous.largeFiles = previous.largeFiles.compactMap {
-                restored.contains($0.id) || current.contains($0.id) ? refreshed($0) : nil
-            }
+            previous.largeFiles = previous.largeFiles.compactMap { lost.contains($0.id) ? nil : refreshed($0) }
             previous.duplicates = previous.duplicates.compactMap { set in
-                let files = set.files.compactMap {
-                    restored.contains($0.id) || current.contains($0.id) ? refreshed($0) : nil
-                }
+                let files = set.files.compactMap { lost.contains($0.id) ? nil : refreshed($0) }
                 return files.count > 1 ? DuplicateSet(id: set.id, files: files) : nil
             }
             result = previous

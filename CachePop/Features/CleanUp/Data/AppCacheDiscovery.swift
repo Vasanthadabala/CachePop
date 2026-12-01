@@ -20,6 +20,42 @@ nonisolated enum AppCacheDiscovery {
         }
     }
 
+    /// Other makers' apps' folders in the account's own cache folder under /var/folders, mostly
+    /// compiled graphics code. That folder belongs to the logged-in account, so callers only
+    /// ask for it when that account's home is being scanned.
+    static func userCacheFolders(in userCacheFolder: URL?, excluding ownBundleID: String) -> [URL] {
+        guard let userCacheFolder else { return [] }
+        return FileManager.default.children(of: userCacheFolder).filter { folder in
+            let id = folder.lastPathComponent.lowercased()
+            let isOwn = !ownBundleID.isEmpty && (id == ownBundleID || id.hasPrefix(ownBundleID + "."))
+            return PathSafety.isThirdPartyContainer(id) && !isOwn && isRealDirectory(folder)
+        }
+    }
+
+    /// The name of the installed app a cache folder belongs to ("com.microsoft.VSCode.ShipIt" →
+    /// "Visual Studio Code", "BraveSoftware" → "Brave Browser"), or the folder's own name.
+    static func displayName(ofFolder name: String, apps: any AppCataloging) -> String {
+        let lower = name.lowercased()
+        var identifiers: [String] = []
+        if PathSafety.isThirdPartyContainer(lower) {
+            // An app's updater and helpers have their own folders, named after the app.
+            for suffix in [".shipit", ".helper"] where lower.hasSuffix(suffix) {
+                identifiers.append(String(name.dropLast(suffix.count)))
+            }
+            identifiers.append(name)
+        } else if !["google", "microsoft"].contains(lower) {
+            // Those two hold several apps' caches, so they keep their own names.
+            identifiers = AppCacheOwnership.knownOwners[AppCacheOwnership.normalized(name)] ?? []
+        }
+        for identifier in identifiers {
+            guard let app = apps.applicationURLs(bundleID: identifier).first(where: { !$0.path.contains("/.Trash/") }) else { continue }
+            // A helper sits inside the app it helps: the outer app is the one people know.
+            let outer = app.pathComponents.first { $0.lowercased().hasSuffix(".app") } ?? app.lastPathComponent
+            return (outer as NSString).deletingPathExtension
+        }
+        return name
+    }
+
     static func webApps(home: URL, excluding ownName: String) -> [WebApp] {
         let support = home.appendingPathComponent("Library/Application Support")
         var apps: [WebApp] = []

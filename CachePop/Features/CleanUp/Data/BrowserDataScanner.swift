@@ -167,7 +167,7 @@ nonisolated enum BrowserDataScanner {
                 )],
                 isRecommended: false,
                 blockedReason: blocked,
-                inUseCheck: firefoxCheck
+                inUseCheck: firefoxCheck, affectedFolders: [profile]
             ))
         }
 

@@ -119,7 +119,7 @@ struct ResourceRegressionTests {
         let fixture = try Fixture()
         try fixture.file("Downloads/Installer.dmg", bytes: 1024)
         let engine = CleanupEngine(env: fixture.environment())
-        let item = try #require(await engine.scan().item("general.installers"))
+        let item = try #require(await engine.scan().item("downloads.file.Installer.dmg"))
         let report = await engine.clean([CleanupEngine.Selection(item: item, action: item.defaultAction)])
         let model = CleanUpViewModel(engine: engine)
         model.finishCleaning(report)

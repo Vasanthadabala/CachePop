@@ -50,6 +50,11 @@ nonisolated enum StartupControlError: LocalizedError, Equatable {
     case failed(String)
     /// A label or path with characters CachePop won't pass to a shell.
     case unsafe
+    /// Switched on, but macOS still isn't loading it: it is off in System Settings.
+    case notLoading
+
+    /// Where the user allows or stops background items themselves.
+    static let settingsPointer = "Check System Settings › General › Login Items."
 
     /// What `osascript` reported, e.g. "execution error: Not authorized to send Apple events to
     /// System Events. (-1743)".
@@ -73,6 +78,7 @@ nonisolated enum StartupControlError: LocalizedError, Equatable {
         case .cancelled: "Cancelled."
         case .failed(let message): message.isEmpty ? "macOS refused the change." : message
         case .unsafe: "Its name has characters CachePop won't pass to the system."
+        case .notLoading: "macOS isn't loading it. \(Self.settingsPointer)"
         }
     }
 }
@@ -84,6 +90,14 @@ nonisolated protocol StartupControlling: Sendable {
     func overrides() async -> LaunchOverrides
     /// The Open at Login apps. Throws `.notAllowed` when the user declined Automation access.
     func openAtLoginApps() async throws -> [OpenAtLoginApp]
-    /// Turns an item on or off now and from the next login or startup on.
+    /// Turns an item on or off now and from the next login or startup on. Throws `.notLoading`
+    /// when it was switched on but macOS still doesn't load it.
     func set(_ item: LoginItem, on: Bool) async throws
+    /// Whether macOS really has the agent or daemon loaded. False only when launchd answered
+    /// that it has no such job; true for apps, and when it couldn't be asked.
+    func isLoaded(_ item: LoginItem) async -> Bool
+}
+
+nonisolated extension StartupControlling {
+    func isLoaded(_ item: LoginItem) async -> Bool { true }
 }

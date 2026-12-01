@@ -14,7 +14,10 @@ nonisolated struct EnergyProcessUsage: Identifiable, Sendable, Equatable {
             if fields.first == "PID", fields.contains("POWER") { rows.removeAll(keepingCapacity: true); continue }
             guard fields.count >= 3, let pid = Int32(fields[0]), pid > 0,
                   let impact = Double(fields.last!), impact.isFinite, impact >= 0 else { continue }
-            rows[pid] = Self(pid: pid, name: fields.dropFirst().dropLast().joined(separator: " "), impact: impact)
+            let name = fields.dropFirst().dropLast().joined(separator: " ")
+            // `top` is the tool taking this measurement, and always scores itself near the top.
+            guard name != "top" else { continue }
+            rows[pid] = Self(pid: pid, name: name, impact: impact)
         }
         return Array(rows.values.sorted { $0.impact == $1.impact ? $0.pid < $1.pid : $0.impact > $1.impact }.prefix(8))
     }

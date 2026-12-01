@@ -134,13 +134,12 @@ struct CleanupEntrySelectionTests {
         #expect(fixture.exists("Library/Caches/com.example.beta/cache"))
     }
 
-    @Test func onlyChosenInstallersMoveToTrashWithRecoveryLocations() async throws {
+    @Test func onlyChosenDownloadsMoveToTrashWithRecoveryLocations() async throws {
         let fixture = try Fixture()
         let original = try fixture.file("Downloads/A.dmg").resolvingSymlinksInPath()
         try fixture.file("Downloads/B.pkg")
         let engine = CleanupEngine(env: fixture.environment())
-        let result = await engine.scan()
-        let item = try #require(result.item("general.installers"))
+        let item = fixture.downloadsItem(["A.dmg", "B.pkg"])
         let entry = try #require(item.entries.first { $0.title == "A.dmg" })
         let selected = item.scopedSelections(entryIDs: [entry.id], actionID: "trash")
         let report = await engine.clean(selected)

@@ -120,6 +120,56 @@ nonisolated enum DirectorySizer {
     }
 }
 
+nonisolated extension FileStamp {
+    private static let keys: Set<URLResourceKey> = [
+        .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey
+    ]
+
+    /// The stamp of a file, or of a folder with everything inside it. Nil when it's gone.
+    static func read(_ url: URL) -> FileStamp? {
+        // Resource values are cached per URL instance; a fresh URL forces a new read.
+        let url = URL(fileURLWithPath: url.path)
+        guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+            return FileStamp(modified: values.contentModificationDate, bytes: Int64(values.fileSize ?? 0))
+        }
+
+        // A folder's own date moves when something is added or removed; the files' dates and
+        // sizes catch an edit in place.
+        var newest = values.contentModificationDate
+        var bytes: Int64 = 0
+        guard let enumerator = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: Array(keys), options: []
+        ) else {
+            return FileStamp(modified: newest, bytes: bytes)
+        }
+        var done = false
+        while !done {
+            autoreleasepool {
+                guard let next = enumerator.nextObject() else {
+                    done = true
+                    return
+                }
+                guard let child = next as? URL, let childValues = try? child.resourceValues(forKeys: keys) else { return }
+                if let modified = childValues.contentModificationDate, modified > (newest ?? .distantPast) {
+                    newest = modified
+                }
+                if childValues.isRegularFile == true { bytes += Int64(childValues.fileSize ?? 0) }
+            }
+        }
+        return FileStamp(modified: newest, bytes: bytes)
+    }
+
+    /// Stamps of the given files and folders, by path. Ones that are gone are left out.
+    static func read(all urls: [URL]) -> [String: FileStamp] {
+        var stamps: [String: FileStamp] = [:]
+        for url in urls {
+            if let stamp = read(url) { stamps[url.path] = stamp }
+        }
+        return stamps
+    }
+}
+
 nonisolated extension FileManager {
     /// Immediate children of a folder, including hidden ones, or empty if unreadable.
     func children(of url: URL) -> [URL] {

@@ -34,11 +34,15 @@ final class PhotosViewModel {
     /// Set when the library was part of the scope but Photos access is off.
     private(set) var libraryAccessDenied = false
 
-    /// The last folder photos moved to the Trash, so they can be put back.
-    private(set) var lastMove: (trashed: [TrashedItem], previous: PhotoScanResult)?
+    /// The last folder photos moved to the Trash, so they can be put back: where they went,
+    /// every photo that left the lists with them, and the lists as they were.
+    private(set) var lastMove: (trashed: [TrashedItem], removed: Set<String>, previous: PhotoScanResult)?
 
     /// Called after files are moved, so the app can refresh its free-space figure.
     var onSpaceChanged: () -> Void = {}
+
+    /// The folders on the Never Clean list. They are not looked in, and no photo in them is moved.
+    var neverCleanFolders: () -> [URL] = { [] }
 
     private let scanner: any PhotoScanning
     private let library: any PhotoLibraryManaging
@@ -89,6 +93,7 @@ final class PhotosViewModel {
         libraryAccessDenied = false
         let scope = scope
         let folders = scope.includesFolders ? scanner.folders(home: home) : []
+        let skipped = neverCleanFolders()
         withAnimation(.easeOut(duration: 0.2)) { phase = .scanning }
 
         let allowsLibrary = allowsLibrary
@@ -100,7 +105,7 @@ final class PhotosViewModel {
                 self.libraryAccessDenied = !includeLibrary
             }
             guard !Task.isCancelled else { return }
-            let result = await scanner.scan(folders: folders, includeLibrary: includeLibrary) { [weak self] done, total in
+            let result = await scanner.scan(folders: folders, includeLibrary: includeLibrary, skipping: skipped) { [weak self] done, total in
                 Task { @MainActor [weak self] in
                     guard let self, self.scanRevision == revision else { return }
                     self.measured = done
@@ -208,13 +213,18 @@ final class PhotosViewModel {
         isRemoving = true
         lastMove = nil
         let previous = result
+        // Read now, not at the scan: a folder may have been added to the list since.
+        let neverClean = NeverCleanList(folders: neverCleanFolders())
 
         Task {
             defer { finishRemoval() }
             var removed = Set<String>()
+            var trashed: [TrashedItem] = []
             var lines: [String] = []
 
-            let files = photos.compactMap { photo in photo.fileURL.map { (photo.id, $0) } }
+            let selectedFiles = photos.compactMap { photo in photo.fileURL.map { (photo.id, $0) } }
+            let protected = Set(selectedFiles.filter { neverClean.protects($0.1) }.map(\.0))
+            let files = selectedFiles.filter { !protected.contains($0.0) }
             if !files.isEmpty {
                 let reviewed = Dictionary(photos.compactMap { photo -> (String, FileReviewIdentity)? in
                     guard let url = photo.fileURL, let identity = photo.identity else { return nil }
@@ -223,13 +233,17 @@ final class PhotosViewModel {
                 let outcome = await fileActions.moveToTrash(paths: files.map(\.1.path), reviewed: reviewed)
                 let failed = Set(outcome.errors.map(\.path))
                 removed.formUnion(files.filter { !failed.contains($0.1.path) }.map(\.0))
-                lastMove = outcome.trashed.isEmpty ? nil : (outcome.trashed, previous)
+                trashed = outcome.trashed
                 lines.append(outcome.hasErrors
                     ? "Moved \(outcome.itemsRemoved) of \(files.count) photos to the Trash. Some couldn't be moved."
                     : "Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "photo" : "photos") (\(ByteSize.string(outcome.bytesFreed))) to the Trash.")
                 if outcome.errors.contains(where: \.changedSinceScan) {
                     lines.append("Photos changed since the scan were kept. Check Photos again before removing them.")
                 }
+            }
+            if !protected.isEmpty {
+                let one = protected.count == 1
+                lines.append("\(protected.count) \(one ? "photo is" : "photos are") in a Never Clean folder and \(one ? "was" : "were") kept.")
             }
 
             let library = photos.filter(\.isInLibrary)
@@ -249,6 +263,7 @@ final class PhotosViewModel {
 
             result.remove(removed)
             selectedIDs.subtract(removed)
+            lastMove = trashed.isEmpty ? nil : (trashed, removed, previous)
             message = lines.joined(separator: " ")
             if !files.isEmpty { onSpaceChanged() }
         }
@@ -268,8 +283,9 @@ final class PhotosViewModel {
             self.lastMove = nil
             let restored = Set(outcome.restored.map { "file:" + $0.original.path })
             var previous = lastMove.previous
-            let gone = Set(previous.allPhotos.map(\.id)).subtracting(Set(result.allPhotos.map(\.id))).subtracting(restored)
-            previous.remove(gone)
+            // Everything shown before the removal comes back, except what is still gone. A
+            // group's kept shot left the list with its extras, and returns with them.
+            previous.remove(lastMove.removed.subtracting(restored))
             previous.refreshRestoredIdentities(outcome.identities)
             result = previous
             message = outcome.failures.isEmpty

@@ -105,6 +105,11 @@ final class AppSettings: LargeFilePreferencesProviding {
     }
 
     func neverClean(item: CleanupItem) {
+        // An open app's caches join the App caches row once it quits, so they're kept by folder.
+        if case .openAppCaches = item.inUseCheck, case .deleteContents(let folders) = item.defaultAction.operation {
+            folders.forEach { neverClean(folder: $0) }
+            return
+        }
         let entry = NeverCleanEntry(kind: .item, value: item.id, title: item.title)
         if !neverClean.contains(where: { $0.kind == .item && $0.value == item.id }) { neverClean.append(entry) }
     }
@@ -126,7 +131,18 @@ final class AppSettings: LargeFilePreferencesProviding {
         )
     }
 
-    var largeFileThreshold: Int64 { Int64(largeFileMinimumMB) * 1_048_576 }
+    /// Decimal megabytes, the way sizes are shown: 100 MB is 100,000,000 bytes. The "1 GB"
+    /// choice is saved as 1024 and means 1,000,000,000 bytes.
+    var largeFileThreshold: Int64 {
+        let megabytes = Int64(largeFileMinimumMB)
+        return megabytes >= 1024 ? megabytes * 1_000_000_000 / 1024 : megabytes * 1_000_000
+    }
+
+    /// The folders on the Never Clean list, for Large Files and Photos, which look through
+    /// personal folders.
+    var neverCleanFolders: [URL] {
+        neverClean.filter { $0.kind == .folder }.map { URL(fileURLWithPath: $0.value, isDirectory: true) }
+    }
 
     /// Live readings stay available when ⌘Q dismisses the main app into the menu bar.
     var showsMenuBarReadings: Bool {
@@ -142,10 +158,8 @@ final class AppSettings: LargeFilePreferencesProviding {
 
     // MARK: Open at login
 
-    /// Opened at login, CachePop starts hidden, so its menu bar item stays on: it's the way back
-    /// in. (Never in tests or demo mode, which can't change the login item.)
-    var menuBarItemIsRequired: Bool { canChangeLoginItem && opensAtLogin }
-
+    /// Opened at login, CachePop starts hidden. Its menu bar item is a separate choice: without
+    /// it, CachePop opens from the Dock.
     var opensAtLogin: Bool {
         get {
             _ = loginItemRevision
@@ -155,8 +169,6 @@ final class AppSettings: LargeFilePreferencesProviding {
             guard canChangeLoginItem else { return }
             // An earlier failure mustn't stay on screen after this attempt.
             loginItemError = nil
-            // Starting hidden needs CachePop's menu bar item to open it from.
-            if newValue { showMenuBarItem = true }
             do {
                 try loginItem.setEnabled(newValue)
                 // Registered, but switched off in System Settings: the switch would just flip back.

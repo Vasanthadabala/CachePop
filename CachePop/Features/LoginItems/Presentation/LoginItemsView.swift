@@ -236,12 +236,23 @@ private struct StartupRow: View {
             StartupIcon(path: item.iconPath, isApp: item.appPath != nil, size: 28)
                 .opacity(item.isOn ? 1 : 0.55)
 
-            Text(item.title)
-                .font(AppTheme.Typography.headline)
-                .foregroundStyle(item.isOn ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(detail)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(AppTheme.Typography.headline)
+                    .foregroundStyle(item.isOn ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                if item.isBlocked {
+                    Text(LoginItem.blockedNote)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.Status.warning)
+                        // The note says where to go, so it wraps rather than being cut off.
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(LoginItem.blockedNote)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(detail)
 
             Text(item.typeLabel)
                 .font(AppTheme.Typography.callout)

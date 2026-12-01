@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import Photos
@@ -11,6 +12,8 @@ nonisolated enum PhotoScanner {
     static let imageExtensions: Set<String> = [
         "jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"
     ]
+    /// The camera's own unprocessed formats among them.
+    static let rawExtensions: Set<String> = ["dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"]
     /// Smaller images are icons, stickers and thumbnails, not photos.
     static let minimumSide = 600
     /// Photos measured at once.
@@ -33,6 +36,8 @@ nonisolated enum PhotoScanner {
         var identity: FileReviewIdentity? = nil
         /// Display fallback only. Files can be copied together long after capture.
         var fileCreationDate: Date? = nil
+        /// True for the JPEG or HEIC a camera saved beside a RAW file of the same shot.
+        var hasRawSibling = false
     }
 
     /// A Photos fetch, read from the analysis tasks. Fetch results are immutable.
@@ -53,9 +58,10 @@ nonisolated enum PhotoScanner {
     static func scan(
         folders: [URL],
         includeLibrary: Bool,
+        skipping: [URL] = [],
         progress: @escaping @Sendable (Int, Int) -> Void
     ) async -> PhotoScanResult {
-        var candidates = fileCandidates(in: folders)
+        var candidates = fileCandidates(in: folders, skipping: skipping)
         var library: LibraryAssets?
         if includeLibrary {
             let fetched = libraryCandidates()
@@ -148,7 +154,10 @@ nonisolated enum PhotoScanner {
         autoreleasepool {
             guard let image = image(for: candidate, library: library, side: PhotoAnalyzer.side),
                   let metrics = PhotoAnalyzer.metrics(of: image) else { return nil }
-            let feature = candidate.date == nil ? nil : PhotoAnalyzer.featurePrint(of: image).map(FeaturePrint.init)
+            // Without a look to compare, a photo is never grouped with others: undated shots, and
+            // the second format of a shot whose RAW file stands for it.
+            let feature = candidate.date == nil || candidate.hasRawSibling
+                ? nil : PhotoAnalyzer.featurePrint(of: image).map(FeaturePrint.init)
             return (candidate, metrics, feature)
         }
     }
@@ -167,12 +176,15 @@ nonisolated enum PhotoScanner {
 
     /// Camera photos in `folders`: image files with a camera's EXIF data, at least
     /// `minimumSide` across. Screenshots, icons and downloaded graphics have none.
-    static func fileCandidates(in folders: [URL]) -> [Candidate] {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey, .creationDateKey]
+    static func fileCandidates(in folders: [URL], skipping: [URL] = []) -> [Candidate] {
+        let keys: Set<URLResourceKey> = [
+            .isRegularFileKey, .isDirectoryKey, .fileSizeKey, .totalFileAllocatedSizeKey, .creationDateKey
+        ]
         var candidates: [Candidate] = []
         var seen = Set<String>()
+        let skipped = SkippedFolders(skipping)
 
-        for folder in folders {
+        for folder in folders where !skipped.covers(folder) {
             guard let enumerator = FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: Array(keys),
                 options: [.skipsHiddenFiles, .skipsPackageDescendants],
@@ -186,12 +198,13 @@ nonisolated enum PhotoScanner {
                     guard var url = enumerator.nextObject() as? URL else { done = true; return }
                     let values = try? url.resourceValues(forKeys: keys)
                     if values?.isDirectory == true {
-                        if LargeFilesScanner.skippedFolderNames.contains(url.lastPathComponent.lowercased()) { enumerator.skipDescendants() }
+                        if LargeFilesScanner.isBuildFolder(url) || skipped.contains(url) { enumerator.skipDescendants() }
                         return
                     }
                     guard values?.isRegularFile == true,
                           imageExtensions.contains(url.pathExtension.lowercased()),
                           !seen.contains(url.standardizedFileURL.path),
+                          isDownloaded(url, allocatedSize: values?.totalFileAllocatedSize),
                           let identity = FileReviewIdentity.read(url),
                           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -211,7 +224,37 @@ nonisolated enum PhotoScanner {
                 }
             }
         }
-        return candidates
+        return markingRawSiblings(candidates)
+    }
+
+    /// False for a file iCloud keeps online only. Opening one downloads it, and a scan meant to
+    /// save space must not fill the disk.
+    static func isDownloaded(_ url: URL, allocatedSize: Int?) -> Bool {
+        if allocatedSize == 0 { return false }
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return false }
+        return info.st_flags & UInt32(SF_DATALESS) == 0
+    }
+
+    /// A camera set to save both formats writes "IMG_1.CR3" and "IMG_1.JPG" for one shot. The
+    /// second is not a retake, so it is marked to stay out of similar-shot grouping.
+    static func markingRawSiblings(_ candidates: [Candidate]) -> [Candidate] {
+        // The folder and the name without its extension, which the two files share.
+        func shot(_ url: URL) -> String { url.deletingPathExtension().path.lowercased() }
+        func isRaw(_ url: URL) -> Bool { rawExtensions.contains(url.pathExtension.lowercased()) }
+        let rawShots = Set(candidates.compactMap { candidate -> String? in
+            guard case .file(let url) = candidate.location, isRaw(url) else { return nil }
+            return shot(url)
+        })
+        guard !rawShots.isEmpty else { return candidates }
+        return candidates.map { candidate in
+            guard case .file(let url) = candidate.location, !isRaw(url), rawShots.contains(shot(url)) else {
+                return candidate
+            }
+            var sibling = candidate
+            sibling.hasRawSibling = true
+            return sibling
+        }
     }
 
     /// True when a camera wrote the file: a make or model, or exposure settings.

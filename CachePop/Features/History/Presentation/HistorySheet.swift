@@ -15,7 +15,7 @@ struct HistorySheet: View {
                         .font(AppTheme.Typography.title)
                     Text(history.records.isEmpty
                          ? "Cleans you run appear here."
-                         : "\(ByteSize.string(history.lifetimeFreedBytes)) freed in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans"), measured from your disk.")
+                         : "\(ByteSize.string(history.lifetimeFreedBytes)) freed in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans")\(history.isAllMeasured ? ", measured from your disk" : "").")
                         .font(AppTheme.Typography.callout)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                 }

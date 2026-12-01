@@ -313,8 +313,11 @@ nonisolated struct LiveAppCatalog: AppCataloging {
         applicationURLs(bundleID: bundleID).contains { FileManager.default.fileExists(atPath: $0.path) && !$0.path.contains("/.Trash/") }
     }
 
+    /// The copies macOS has registered that are still on disk: its list can lag behind a copy
+    /// that was deleted.
     func applicationURLs(bundleID: String) -> [URL] {
-        LSCopyApplicationURLsForBundleIdentifier(bundleID as CFString, nil)?.takeRetainedValue() as? [URL] ?? []
+        let registered = LSCopyApplicationURLsForBundleIdentifier(bundleID as CFString, nil)?.takeRetainedValue() as? [URL] ?? []
+        return registered.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
 

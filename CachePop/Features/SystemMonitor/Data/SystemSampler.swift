@@ -94,6 +94,9 @@ actor SystemSampler: SystemSampling {
             lastTicks = CPUReader.ticks()
             if includeDetails {
                 lastDisk = DiskIOReader.counters()
+                // Each drive's own counters start afresh too: kept from before the pause, they
+                // would turn everything a drive did during it into the next reading's rate.
+                lastDriveCounters = Dictionary(uniqueKeysWithValues: DiskIOReader.devices().map { ($0.id, $0.counters) })
                 lastIOTime = Date()
             }
             if includeDetails || request.network {
@@ -251,7 +254,10 @@ actor SystemSampler: SystemSampling {
             if processStatus == .idle { processStatus = .loading }
             lastProcessRefresh = now
             processTask = Task.detached(priority: .utility) { [weak self, runner] in
-                let command = ToolCommand(executable: URL(fileURLWithPath: "/bin/ps"), arguments: ["-Ao", "pid=,pcpu=,rss=,comm="])
+                // The C locale keeps the decimal point: `ps` prints "1,1" under a comma-decimal
+                // locale, which the parser reads as no number at all.
+                let command = ToolCommand(executable: URL(fileURLWithPath: "/bin/ps"), arguments: ["-Ao", "pid=,pcpu=,rss=,comm="],
+                                          environment: ["LC_ALL": "C"])
                 let output = try? await runner.run(command, timeout: 5)
                 await self?.finishProcessRefresh(output)
             }

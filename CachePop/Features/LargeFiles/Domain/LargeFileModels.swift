@@ -28,6 +28,9 @@ nonisolated struct FoundFile: Identifiable, Sendable, Hashable {
     let size: Int64
     let modified: Date?
     var identity: FileReviewIdentity? = nil
+    /// True when the disk may hold this file's contents once for it and for a copy, as it does
+    /// after duplicating a file in Finder. Removing it can then free less than its size.
+    var sharesStorage = false
 
     var id: String { url.path }
     var name: String { url.lastPathComponent }
@@ -42,6 +45,15 @@ nonisolated struct DuplicateSet: Identifiable, Sendable, Equatable {
     var fileSize: Int64 { files.first?.size ?? 0 }
     /// Space taken by every copy beyond the first.
     var extraBytes: Int64 { fileSize * Int64(max(files.count - 1, 0)) }
+    /// False when another copy has the same modification date. The first is then the one kept
+    /// because of its name and place, not because it is newer.
+    var firstIsNewest: Bool {
+        guard files.count > 1 else { return true }
+        return (files[0].modified ?? .distantPast) > (files[1].modified ?? .distantPast)
+    }
+    /// True when a copy may share its storage with another file, so removing the extra copies
+    /// can free less than `extraBytes`.
+    var mayShareStorage: Bool { files.contains(where: \.sharesStorage) }
 }
 
 

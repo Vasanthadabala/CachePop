@@ -114,7 +114,7 @@ private struct AppRow: View {
                 Text(app.name)
                     .font(AppTheme.Typography.body.weight(.medium))
                     .lineLimit(1)
-                Text(app.isUnused ? "Not opened for \(app.lastUsedText.replacingOccurrences(of: " ago", with: ""))" : "Version \(app.version)")
+                Text(app.isUnused ? app.unusedText : "Version \(app.version)")
                     .font(AppTheme.Typography.caption)
                     .foregroundStyle(app.isUnused ? AppTheme.Status.warning : AppTheme.Colors.textSecondary)
                     .lineLimit(1)
@@ -226,7 +226,7 @@ private struct AppDetailPane: View {
                     Text(app.name)
                         .font(.system(size: 16, weight: .semibold))
                         .lineLimit(1)
-                    Text("Version \(app.version) · Opened \(app.lastUsedText.lowercased())")
+                    Text("Version \(app.version) · \(app.openedText)")
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                         .lineLimit(1)
@@ -284,6 +284,14 @@ private struct AppDetailPane: View {
 
             if model.selectedAppHasAnotherCopy && !model.relatedFiles.isEmpty && !app.isProtected {
                 InlineNote(text: "Another copy of this app is installed and uses these files, so they start unticked.",
+                           symbolName: "exclamationmark.triangle", tone: .warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, AppTheme.Spacing.s)
+            }
+
+            if model.selectedAppSharesFiles && !model.selectedAppHasAnotherCopy && !app.isProtected {
+                InlineNote(text: "Another installed app keeps its data in some of these files, so those start unticked.",
                            symbolName: "exclamationmark.triangle", tone: .warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.m)

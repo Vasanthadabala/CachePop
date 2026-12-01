@@ -115,8 +115,9 @@ struct LeftoversScannerTests {
             canonical(fixture.url("Library/Preferences/com.gone.app.plist"))
         ]))
 
-        let small = try #require(group.item("leftovers.small"))
-        #expect(small.defaultAction.operation.paths == [canonical(fixture.url("Library/Preferences/org.small.tool.plist"))])
+        // A preference file with nothing else left behind is too weak a sign that its app is
+        // gone (macOS and command-line tools keep such files too), so it isn't offered.
+        #expect(group.item("leftovers.small") == nil)
 
         let offered = group.items.flatMap(\.defaultAction.operation.paths).joined(separator: "\n")
         for kept in ["com.kept", "com.recent", "com.apple", "AddressBook", "com.elsewhere"] {
@@ -431,9 +432,6 @@ struct CleanupSettingsTests {
             #expect(reloaded.showsMenuBarReadings)
             #expect(readings.allSatisfy { reloaded[keyPath: $0] == ($0 == enabled) })
         }
-
-        // Tests can't change the login item, so CachePop's item is never locked on here.
-        #expect(!settings.menuBarItemIsRequired)
     }
 }
 
@@ -456,7 +454,7 @@ struct PutBackHistoryAlertTests {
         let fixture = try Fixture()
         try fixture.file("Downloads/Installer.dmg", bytes: 70_000)
         let engine = CleanupEngine(env: fixture.environment())
-        let item = try #require(await engine.scan().item("general.installers"))
+        let item = try #require(await engine.scan().item("downloads.file.Installer.dmg"))
         let report = await engine.clean([CleanupEngine.Selection(item: item, action: item.defaultAction)])
         #expect(!fixture.exists("Downloads/Installer.dmg"))
         #expect(PutBack.restore(report.trashedItems).restored.count == 1)

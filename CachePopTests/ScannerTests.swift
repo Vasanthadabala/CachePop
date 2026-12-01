@@ -201,7 +201,7 @@ struct ScannerTests {
         #expect(command.environment["HOMEBREW_NO_AUTO_UPDATE"] == "1")
     }
 
-    // MARK: App caches, logs, installers, Trash
+    // MARK: App caches, logs, downloads, Trash
 
     @Test func appCachesSkipAppleDeveloperAndOpenApps() async throws {
         let fixture = try Fixture()
@@ -237,12 +237,12 @@ struct ScannerTests {
         let dmg = try fixture.file("Downloads/Tool.dmg", bytes: 40_000)
         try fixture.file("Downloads/notes.txt", bytes: 40_000)
 
-        let group = GeneralScanner.scan(await fixture.context(fixture.environment()))
+        let group = DownloadsScanner.scan(await fixture.context(fixture.environment()))
 
-        let installers = try #require(group.item("general.installers"))
-        #expect(!installers.isRecommended)
-        #expect(installers.defaultAction.operation.paths == [canonical(dmg)])
-        guard case .moveToTrash = installers.defaultAction.operation else { Issue.record("Installers must go to the Trash"); return }
+        let installer = try #require(group.item("downloads.file.Tool.dmg"))
+        #expect(!installer.isRecommended)
+        #expect(installer.defaultAction.operation.paths == [canonical(dmg)])
+        guard case .moveToTrash = installer.defaultAction.operation else { Issue.record("Installers must go to the Trash"); return }
     }
 
     @Test func trashIsOfferedButNeverPreselected() async throws {
@@ -304,6 +304,37 @@ struct RecommendationPolicyTests {
             #expect(!RecommendationPolicy.apply(to: candidate).isRecommended)
             #expect(!RecommendationPolicy.apply(to: candidate, threshold: nil).isRecommended)
         }
+    }
+
+    @Test func onlyTheChosenDeveloperCachesStartTickedWhateverTheirSize() {
+        for id in ["dev.clangModules", "dev.swiftpm", "dev.pip"] {
+            let candidate = item(id, bytes: 900_000_000, regeneration: .redownloaded, group: .developerCaches, recommended: false)
+            let ticked = RecommendationPolicy.apply(to: candidate)
+            #expect(ticked.isRecommended && ticked.note == nil, "\(id)")
+        }
+        // Not their neighbours, nor the separate pip folder in ~/.cache.
+        for id in ["dev.npm", "dev.gradleCaches", "dev.cocoapods", "dev.xdg.pip"] {
+            let candidate = item(id, bytes: 1_000, regeneration: .automatic, group: .developerCaches)
+            #expect(!RecommendationPolicy.apply(to: candidate).isRecommended, "\(id)")
+        }
+    }
+
+    @MainActor
+    @Test func tickedDeveloperCachesWaitForARunningBuild() async throws {
+        let fixture = try Fixture()
+        try fixture.file("Library/Caches/org.swift.swiftpm/repositories/pkg", bytes: 20_000)
+        try fixture.file("Library/Caches/pip/http/wheel", bytes: 20_000)
+        let processes = FakeProcessInspector(ProcessSnapshot(executableNames: ["swift-frontend"]))
+        let engine = CleanupEngine(env: fixture.environment(processes: processes))
+        let model = CleanUpViewModel(engine: engine)
+
+        model.apply(await engine.scan())
+        #expect(!model.selectedIDs.contains("dev.swiftpm"), "A build may be using it")
+        #expect(model.selectedIDs.contains("dev.pip"))
+
+        processes.set(.empty)
+        model.apply(await engine.scan())
+        #expect(model.selectedIDs.isSuperset(of: ["dev.swiftpm", "dev.pip"]))
     }
 
     @Test func largeRedownloadsStartUnticked() {

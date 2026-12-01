@@ -183,7 +183,7 @@ private struct GeneralSettings: View {
                 SettingsSwitch(title: "Open CachePop at login", isOn: $settings.opensAtLogin)
                     .disabled(!settings.canChangeLoginItem)
             }
-            .help("Start hidden in the menu bar.")
+            .help("Starts hidden. Open it from the Dock, or from the menu bar if CachePop is shown there.")
         }
 
         if let error = settings.loginItemError {
@@ -263,9 +263,8 @@ private struct MenuBarSettings: View {
         SettingsCard("Menu Bar") {
             SettingsRow(title: "Show CachePop in the menu bar") {
                 SettingsSwitch(title: "Show CachePop in the menu bar", isOn: $settings.showMenuBarItem)
-                    .disabled(settings.menuBarItemIsRequired)
             }
-            .help(settings.menuBarItemIsRequired ? "Required while Open at login is on." : "Hold ⌘ and drag to rearrange menu bar items.")
+            .help("Hold ⌘ and drag to rearrange menu bar items.")
         }
 
         SettingsCard("Readings") {

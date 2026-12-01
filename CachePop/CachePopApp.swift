@@ -84,10 +84,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !Self.isRunningTests {
             UNUserNotificationCenter.current().delegate = self
             Self.model?.settings.appearance.apply()
-            // Turned on at login before the menu bar item was required: bring it back.
-            if let settings = Self.model?.settings, settings.menuBarItemIsRequired, !settings.showMenuBarItem {
-                settings.showMenuBarItem = true
-            }
             if Self.wasLaunchedAtLogin {
                 startHidden()
             }

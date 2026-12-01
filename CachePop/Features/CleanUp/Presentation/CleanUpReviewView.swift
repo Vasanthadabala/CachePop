@@ -116,7 +116,7 @@ private struct ReviewSummary: View {
 
     private var segments: [BreakdownSegment] {
         // Favor the primary colors, then gray, and keep the extra purple category last.
-        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .general, .devices, .browsers, .leftovers]
+        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .general, .downloads, .devices, .browsers, .leftovers]
         return order.compactMap { kind in model.result.groups.first { $0.kind == kind } }.map { group in
             BreakdownSegment(id: group.kind.id, title: group.kind.title, color: group.kind.hue.solid,
                              total: group.totalBytes, selected: model.selectedBytes(in: group))
@@ -202,11 +202,13 @@ private struct CleanupGroupSection: View {
             if !isCollapsed {
                 if !group.items.isEmpty {
                     RowDivider(leadingInset: 0)
-                    VStack(spacing: 0) {
-                        ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                            if index > 0 { RowDivider(leadingInset: 90) }
-                            CleanupItemRow(model: model, item: item) { onViewAll(item) }
-                        }
+                    if group.kind == .downloads {
+                        DownloadColumns()
+                        RowDivider(leadingInset: 0)
+                        // One row per file, so only the rows on screen are built.
+                        LazyVStack(spacing: 0) { rows }
+                    } else {
+                        VStack(spacing: 0) { rows }
                     }
                 }
                 if !group.notes.isEmpty {
@@ -225,6 +227,19 @@ private struct CleanupGroupSection: View {
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
     }
 
+    private var rows: some View {
+        ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+            VStack(spacing: 0) {
+                if index > 0 { RowDivider(leadingInset: 90) }
+                if let download = item.download {
+                    DownloadRow(model: model, item: item, url: download)
+                } else {
+                    CleanupItemRow(model: model, item: item) { onViewAll(item) }
+                }
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             SelectionBox(state: model.selectionState(in: group), isDisabled: selectableCount == 0) {
@@ -238,9 +253,14 @@ private struct CleanupGroupSection: View {
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(group.kind.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 6) {
+                    Text(group.kind.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if group.kind == .downloads, !group.items.isEmpty {
+                        RegenerationTag(regeneration: .movedToTrash)
+                    }
+                }
                 Text(subtitle)
                     .font(AppTheme.Typography.caption)
                     .foregroundStyle(AppTheme.Colors.textSecondary)

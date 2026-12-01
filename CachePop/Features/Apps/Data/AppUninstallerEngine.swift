@@ -7,10 +7,15 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
 
     private let home: URL
     private let appDirectories: [String]
+    private let processes: any ProcessInspecting
+    private let fileActions: any FileActionPerforming
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, appDirectories: [String]? = nil) {
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser, appDirectories: [String]? = nil,
+         processes: any ProcessInspecting = LiveProcessInspector(), fileActions: (any FileActionPerforming)? = nil) {
         self.home = home
         self.appDirectories = appDirectories ?? ["/Applications", "/Applications/Utilities", home.appendingPathComponent("Applications").path]
+        self.processes = processes
+        self.fileActions = fileActions ?? FileActionService.shared
     }
 
     func scanApplications(onProgress: @escaping @MainActor @Sendable (Double) -> Void) async -> [ApplicationDetails] {
@@ -24,9 +29,19 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
             for directory in self.appDirectories {
                 guard !Task.isCancelled else { return [ApplicationDetails]() }
                 guard let entries = try? fileManager.contentsOfDirectory(atPath: directory) else { continue }
-                for entry in entries where entry.hasSuffix(".app") {
+                for entry in entries {
                     let fullPath = "\(directory)/\(entry)"
-                    if seen.insert(fullPath).inserted { paths.append(fullPath) }
+                    if entry.hasSuffix(".app") {
+                        if seen.insert(fullPath).inserted { paths.append(fullPath) }
+                    } else if fileManager.isDirectory(URL(fileURLWithPath: fullPath)) {
+                        // One level of subfolders, as the app catalog reads them: "Setapp",
+                        // "Adobe Photoshop 2026", "Chrome Apps".
+                        let nested = (try? fileManager.contentsOfDirectory(atPath: fullPath)) ?? []
+                        for name in nested where name.hasSuffix(".app") {
+                            let nestedPath = "\(fullPath)/\(name)"
+                            if seen.insert(nestedPath).inserted { paths.append(nestedPath) }
+                        }
+                    }
                 }
             }
 
@@ -93,24 +108,27 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
                 bundleIdentifier: bundleIdentifier,
                 version: version,
                 sizeBytes: sizeBytes,
-                lastUsedDate: lastUsedDate
+                lastUsedDate: lastUsedDate,
+                addedDate: Self.addedDate(of: url)
             )
         }
     }
 
-    /// Spotlight's "last opened" date, which is what Finder shows. File access dates are often
-    /// missing or zero (1970), so they're only a fallback, and implausible dates are dropped.
+    /// Spotlight's "last opened" date, which is what Finder shows; nil when it has none or an
+    /// implausible one. A bundle's access date is no substitute: it changes whenever anything
+    /// reads the folder, so it would pass an app nobody opened off as used.
     nonisolated static func lastUsedDate(of url: URL) -> Date? {
         let earliestPlausible = Date(timeIntervalSince1970: 978_307_200) // 2001
-        if let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL),
-           let date = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date,
-           date > earliestPlausible {
-            return date
-        }
-        let values = try? url.resourceValues(forKeys: [.contentAccessDateKey, .contentModificationDateKey])
-        return [values?.contentAccessDate, values?.contentModificationDate]
-            .compactMap { $0 }
-            .first { $0 > earliestPlausible }
+        guard let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL),
+              let date = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date,
+              date > earliestPlausible else { return nil }
+        return date
+    }
+
+    /// When the app arrived in its folder (Finder's "Date Added"), else when it was created.
+    nonisolated static func addedDate(of url: URL) -> Date? {
+        let values = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
+        return values?.addedToDirectoryDate ?? values?.creationDate
     }
 
     /// The app's files in ~/Library, measured. `installedBundleIDs` (lowercased) keeps files of
@@ -133,7 +151,8 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
                     category: candidate.category,
                     // Browser profiles and other apps' data can be closed to CachePop without
                     // Full Disk Access; say so rather than show 0 KB.
-                    isReadable: !(size.hasUnreadableParts && size.bytes == 0)
+                    isReadable: !(size.hasUnreadableParts && size.bytes == 0),
+                    isSharedWithAnotherApp: candidate.isSharedWithAnotherApp
                 )
             }
             .sorted { $0.sizeBytes > $1.sizeBytes }
@@ -167,6 +186,50 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
         return !app.isRunning
     }
 
+    /// Whether this account may move the bundle: it has to be able to change the bundle itself
+    /// (a folder that moves is rewritten) and the folder it sits in. An app installed for all
+    /// users belongs to the administrator and fails this. A bundle that has gone passes, so
+    /// the move can report that instead.
+    @MainActor
+    func canMoveToTrash(_ app: ApplicationDetails) -> Bool {
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: app.path) else { return true }
+        let folder = URL(fileURLWithPath: app.path).deletingLastPathComponent().path
+        return fileManager.isWritableFile(atPath: app.path) && fileManager.isWritableFile(atPath: folder)
+    }
+
+    /// Whether any running program was started from inside the bundle: a helper, a background
+    /// service, or a copy the system started again. App extensions (widgets, share and
+    /// notification extensions) don't count: macOS starts and ends those itself, and they go
+    /// when their app does. Read-only.
+    nonisolated static func hasProcess(inside bundlePath: String, in snapshot: ProcessSnapshot) -> Bool {
+        let resolved = URL(fileURLWithPath: bundlePath).resolvingSymlinksInPath().path
+        let bundles = Set([bundlePath, resolved]).map { $0.lowercased() }
+        func isInside(_ path: String) -> Bool {
+            bundles.contains { bundle in
+                guard path.hasPrefix(bundle + "/") else { return false }
+                let inside = path.dropFirst(bundle.count)
+                return !inside.contains(".appex/") && !inside.hasSuffix(".appex")
+            }
+        }
+        // A command line starts with the program's own path.
+        return snapshot.commandLines.contains { isInside($0.lowercased()) }
+            || snapshot.runningAppPaths.values.contains { paths in paths.contains { isInside($0.lowercased()) } }
+    }
+
+    /// Throws while something still runs from inside the bundle. Helpers take a moment to go
+    /// after their app quits, so this looks a few times before refusing. Nothing is stopped.
+    private func refuseWhileBundleIsInUse(_ app: ApplicationDetails) async throws {
+        let looks = 4
+        for look in 1...looks {
+            let snapshot = await processes.snapshot()
+            guard snapshot.commandLinesAvailable else { throw UninstallError.runningCheckFailed(app.name) }
+            guard Self.hasProcess(inside: app.path, in: snapshot) else { return }
+            if look < looks { try? await Task.sleep(for: .milliseconds(300)) }
+        }
+        throw UninstallError.stillRunningInBackground(app.name)
+    }
+
     /// Moves the app bundle and the chosen leftover files to the Trash.
     ///
     /// Nothing is permanently deleted — everything goes to the Trash so the user can restore it.
@@ -180,11 +243,17 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
             throw UninstallError.appIsProtected(app.name)
         }
 
+        guard canMoveToTrash(app) else {
+            throw UninstallError.needsAdministrator(app.name)
+        }
+
         guard !app.isRunning else {
             throw UninstallError.appIsRunning(app.name)
         }
 
-        let bundleResult = await FileActionService.shared.moveToTrash(paths: [app.path])
+        try await refuseWhileBundleIsInUse(app)
+
+        let bundleResult = await fileActions.moveToTrash(paths: [app.path], reviewed: [:])
         if let error = bundleResult.errors.first {
             let detail: String
             if case .failed(_, let message) = error {
@@ -198,7 +267,7 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
         }
 
         let leftoverPaths = relatedFiles.map(\.path)
-        let leftoverResult = await FileActionService.shared.moveToTrash(paths: leftoverPaths)
+        let leftoverResult = await fileActions.moveToTrash(paths: leftoverPaths, reviewed: [:])
 
         // Quitting an app often tidies its own caches and saved state away: already gone
         // isn't a failure.

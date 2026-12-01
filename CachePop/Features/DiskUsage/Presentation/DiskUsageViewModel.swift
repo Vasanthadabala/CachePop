@@ -77,6 +77,11 @@ final class DiskUsageViewModel {
             listings[url.path] = nil
         }
         withAnimation(AppTheme.Motion.quick) { path = kept }
+        // A listing released to save memory while its folder was still in the path is measured
+        // again, instead of showing that folder as empty.
+        if let shown = kept.last, listings[shown.path] == nil, !measuringFolders.contains(shown.path) {
+            measure(shown, key: shown.path)
+        }
     }
 
     func cancel() {

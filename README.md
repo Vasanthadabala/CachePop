@@ -44,19 +44,47 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 
 | Group | Examples |
 |---|---|
-| **Xcode** | Derived data, extra app builds and UI-test runners, iOS device support, old device crash logs, Xcode caches, archives older than 3 months |
+| **Xcode** | Derived data, extra app builds and UI-test runners, iOS device support, device install files, old device crash logs, Xcode caches, archives older than 3 months |
 | **Simulators & emulators** | Parallel-testing clones, SwiftUI preview simulators, broken simulators, unused runtimes, every simulator and Android emulator (erase or delete), unused Android system images |
-| **Developer caches** | npm, Yarn, Bun, Gradle, SwiftPM, CocoaPods, pip, Go, Cargo, Maven, Flutter, Android SDK, Playwright, Deno, Codex, Docker, Homebrew, `~/.cache`, and local AI models from Ollama and LM Studio. Never ticked for you |
+| **Developer caches** | npm, Yarn, Bun, Gradle, SwiftPM, clang, CocoaPods, Carthage, pip, Poetry, Go, Cargo, Maven, Flutter, Android SDK, Playwright, Cypress, Deno, Codex, Docker, Colima, Lima, Homebrew, `~/.cache`, and local AI models from Ollama, LM Studio and llama.cpp. Only the clang, SwiftPM and pip caches start ticked, whatever their size |
 | **iPhone & iPad** | Device backups Finder made, and iOS update files |
 | **Deleted apps & projects** | Data left by apps you've removed, broken login items, and Claude Code, Codex and editor data for project folders that no longer exist |
-| **App caches, logs & Trash** | App caches, Android Studio and JetBrains indexes, installed sandboxed-app caches, Safari's cache, web caches inside apps (Claude, VS Code, Slack…), Mail attachments, old logs and crash reports, installers in Downloads, Time Machine local snapshots, the Trash |
+| **App caches, logs & Trash** | App caches (an open app's caches stay locked until you quit it), Android Studio and JetBrains indexes, installed sandboxed-app caches, macOS caches that are safe to clear, Safari's cache, web caches inside apps (Claude, VS Code, Slack…), Mail attachments, old logs and crash reports, Time Machine local snapshots, the Trash |
+| **Downloads** | Every download on its own line, installers included, with its size and date, largest first. Never ticked for you, and only ever moved to the Trash |
 | **Browser history & cookies** | History and cookies in Safari, Chrome, Firefox, Brave, Edge, Arc and Vivaldi. Never ticked for you; bookmarks and passwords are never touched |
 
 Extra app builds are copies registered with macOS under Xcode build-product folders or a project's `build` folder, including custom locations on other disks. These can cause repeated app results in search. Each starts unticked, shows its path, and offers **Show in Finder** from its context menu. Selected copies move to Trash with Put Back support; installed applications, running copies and release archives are kept. Space is freed when the Trash is emptied.
 
-App cache discovery covers standard Library/Caches folders, known Android Studio and JetBrains index/cache folders, and readable cache directories of installed third-party sandboxed apps. Web caches also include persistent GPU caches and positively identified Chromium browser profiles, including profiles below shared vendor folders. Local History, plugins, settings, chats, credentials, IndexedDB and Service Worker offline storage are kept. Each folder's actual app is checked again before cleaning, so one open app does not hide another app's eligible caches. Unknown cache layouts are left alone. IDE re-indexing can take a while afterwards.
+App cache discovery covers standard Library/Caches folders, known Android Studio and JetBrains index/cache folders, readable cache directories of installed third-party sandboxed apps, and third-party apps' folders in the account's cache folder under `/var/folders`. Of Apple's own caches, only a short list is cleaned: photo analysis, Maps, Memoji, Help, Siri suggestions, Python and Tips. Caches for accounts, Wallet, iCloud, fonts and icons are left alone. Web caches also include persistent GPU caches and positively identified Chromium browser profiles, including profiles below shared vendor folders. Local History, plugins, settings, chats, credentials, IndexedDB and Service Worker offline storage are kept. Each folder's actual app is checked again before cleaning, so one open app does not hide another app's eligible caches. Unknown cache layouts are left alone. IDE re-indexing can take a while afterwards.
+
+Some items have rules of their own:
+
+- **Downloads:** files, folders and installers are listed one per line. Hidden files, symbolic links and unfinished browser downloads are left out. Past the 200 largest, the rest share a **Smaller downloads** row.
+- **Open apps:** an open app with at least 10 MB of caches gets a locked row. The row unlocks when the app quits, but isn't ticked for you. Smaller caches are only mentioned in a note. **Always Skip** on one of these rows also protects the app's caches after it quits.
+- **clang and SwiftPM:** these caches are locked while a build is using them. Scan again when the build finishes.
+- **Unavailable simulators:** these start ticked only when their runtime is really gone. If the runtime could come back, or the list of runtimes can't be read, they start unticked. Runtimes are offered as unused only when the simulators could be listed.
+- **Deleted apps:** a lone preference file or group container isn't treated as a leftover. A group container that an installed app is signed to use belongs to that app.
+- **Old logs and Mail attachments:** anything that changed after the scan is kept.
+- **Time Machine snapshots:** macOS doesn't report their size, so none is shown or added to the totals.
 
 The cache rules follow [Apple's cache-directory guidance](https://developer.apple.com/documentation/foundation/url/cachesdirectory), [JetBrains' system-directory layout](https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html), and [Electron's separation of caches from persistent app storage](https://www.electronjs.org/docs/latest/api/app/).
+
+### Large Files and Photos
+
+- **Duplicates:** files count as duplicates only when their contents match exactly. Empty files and files with a resource fork are never matched. The newest copy is kept. If the dates match, the copy without a Finder-style name such as "Report copy" or "Report (1)" is kept.
+- **Space freed:** a file with two names (hard links) counts as one large file. When copies may share storage on disk, sizes are shown as "up to".
+- **At least one copy stays:** before moving a duplicate to the Trash, CachePop checks that a copy you're keeping hasn't changed. If you tick every copy, the confirmation says so first.
+- **Left alone:** folders on your Never Clean list, the media folders of the Music and TV apps (unless you choose one yourself), source-code projects (folders with a marker such as `.git` or `package.json`), and dependency folders such as `node_modules`. The Never Clean list is checked again before files move, for photos in folders too.
+- **Photos in folders:** a RAW file and the JPEG or HEIC saved with it count as one shot. Files stored only in iCloud aren't opened, so checking a folder doesn't download them.
+- **Put Back:** files and folder photos you restore return to the lists, with their duplicate sets and similar groups.
+
+### Applications, Login Items and Disk Usage
+
+- **Last opened:** the date comes from Spotlight, as in Finder. Apps with no record show "Not opened yet". An app counts as unused after 60 days without being opened, or 60 days after it was added if it was never opened. Large apps are 1 GB or more.
+- **Shared files:** Library files used by another installed app or another copy of the same app start unticked. For example, all Firefox editions share one profile folder.
+- **Before an uninstall:** if your account can't move an app, CachePop doesn't quit it or touch its files. If something inside the app is still running, or CachePop can't check, nothing is moved.
+- **Login Items:** an item that's switched on but not loaded by macOS shows as off and points you to System Settings › General › Login Items. Turned-off apps on a disk that isn't connected are remembered.
+- **Disk Usage:** Applications, Home folder, macOS & other and Free always add up to the size of the disk, even when files share storage.
 
 ### In the menu bar
 
@@ -73,6 +101,7 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Sensors popup:** grouped live temperatures, fan RPM, power, voltage and current readings where supported. Its taller scrolling list expands to fit the screen, keeping the action buttons accessible. Other temperature sensors can be expanded separately. This item is independent of Temperature.
 - **Network popup:** balanced upload/download rate cards, a filled two-minute traffic graph with upload above the baseline and download below, saved Today and This month upload/download totals, the tracking start date, primary interface and local IP. Usage counts observed deltas from 64-bit physical Wi-Fi/Ethernet counters without double-counting VPN tunnels. Interface resets, new interfaces and unobserved gaps establish fresh baselines; lifetime counters are never attributed to today. Daily totals use local calendar dates, with month totals resetting at the calendar-month boundary. Short observations across midnight are split proportionally. Tracking starts with the first reading, runs while Network or another network-reading view is enabled, and does not reconstruct earlier usage. Totals survive relaunch; IP addresses and interface identities are not saved. Pending totals are saved at most every 30 seconds and flushed when sampling stops or the app exits. Readings continue with the main window closed. No public-IP lookup or connectivity probe runs. Layouts take [Stats' network popup](https://github.com/exelban/stats/blob/master/Modules/Net/popup.swift) and [sensor grouping](https://github.com/exelban/stats/blob/master/Modules/Sensors/popup.swift) as references.
 - **Keyboard access:** while CachePop is active, Control–Command–C/G/M/D/B/S/N opens an enabled CPU/GPU/Memory/Drive/Battery/Sensors/Network panel. Control–Command–T opens Temperature and Control–Command–P opens CachePop. These are ordinary app shortcuts and need no global keyboard permissions.
+- **Open at login:** CachePop starts hidden, with no window. Open it from the Dock, or from the menu bar if you show CachePop there. Turning this on doesn't change your menu bar settings.
 - **Low-space alerts:** one notification when free space drops below the level you pick, at most once a day.
 
 ---
@@ -81,10 +110,10 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 
 - **Page order:** CPU → GPU → Memory → Drive → Battery → Sensors.
 - **CPU:** usage breakdown and history, per-core efficiency/performance bars, 1/5/15-minute load averages, reported cluster frequencies and top processes with PIDs. CPU and memory process lists reserve a separate final Quit column so their values stay aligned. Frequencies use active-state residency and require supported Apple Silicon IOReport channels.
-- **GPU:** usage, renderer and tiler histories, memory, temperature, available power and busy GPU clients. Display activity counts compositor swaps across displays; it is not an individual game's frame rate. Neural Engine power appears only when available; utilisation is not guessed from power.
+- **GPU:** usage, renderer and tiler histories, memory, temperature, available power and busy GPU clients. Display activity counts compositor swaps across displays; it is not an individual game's frame rate. GPU power counts the whole GPU once, without adding its parts again. Neural Engine power appears only when available; utilisation is not guessed from power.
 - **Memory:** used/total, app/wired/compressed/free breakdown, pressure and swap histories, with top processes and PIDs.
-- **Drive:** volume selection, per-device read/write rates and filled mirrored histories (red writes above the baseline, blue reads below), capacity, filesystem, BSD name, writable/encrypted flags and busy I/O processes. Supported NVMe drives expose read-only SMART temperature, remaining life, lifetime transfers, spare, power cycles/hours and error counters. USB bridges and other unsupported devices show unavailable health data. SMART reads are cached for one minute.
-- **Battery:** a rolling 24-hour charge history, plus time remaining, health, cycles, temperature, raw capacities, voltage, current, calculated battery power, charging-paused state and connected adapter limits. Charge readings are saved at minute resolution and survive relaunch. CachePop also recovers available charge observations from macOS's power-event log in the background; these sparse observations are separate from System Settings' battery database. Unrecorded periods remain blank. Other live history charts retain their two-minute view. Busy apps show macOS's relative energy impact, not watts.
+- **Drive:** volume selection, per-device read/write rates and filled mirrored histories (red writes above the baseline, blue reads below), capacity, filesystem, BSD name, writable/encrypted flags and busy I/O processes. Where macOS reports it, free space matches Finder's, including purgeable space. The startup disk's flags, BSD name and encryption come from its data volume, not the sealed system volume. Supported NVMe drives expose read-only SMART temperature, remaining life, lifetime transfers, spare, power cycles/hours and error counters. USB bridges and other unsupported devices show unavailable health data. SMART reads are cached for one minute.
+- **Battery:** a rolling 24-hour charge history, plus time remaining, health, cycles, temperature, raw capacities, voltage, current, calculated battery power, charging-paused state and connected adapter limits. Charge readings are saved at minute resolution and survive relaunch. CachePop also recovers available charge observations from macOS's power-event log in the background; these sparse observations are separate from System Settings' battery database. Unrecorded periods remain blank. Other live history charts retain their two-minute view and start again after a pause, so old readings never look recent. Busy apps show macOS's relative energy impact, not watts.
 - **Sensors & Status:** individual temperature readings grouped by CPU/chip, GPU, memory, Drive, battery and other sensors, with session peaks and Reset Peaks. Availability depends on the Mac.
 - **Status checks:** macOS thermal pressure, memory pressure and swap, available Drive space, fan readings, network activity and battery capacity health. These checks do not run hardware self-tests. Read-only SMART details live on the Drive page when supported.
 - **Auto Boost:** saved temperature rules boost all fans when thresholds are reached. The strongest matching rule wins; a 3°C release margin prevents rapid switching. Speeds stay within reported fan limits, and heat protection returns control to macOS.
@@ -93,8 +122,8 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 ### Interface
 
 - **Neutral navigation:** selected sidebar rows use a background highlight without a leading vertical line. Settings uses compact groups, and the downloads threshold dropdown keeps its native blue appearance.
-- **Clean Up groups:** each category uses one rounded card containing its header and item rows, separated by subtle dividers. Neutral circular icons, aligned counts and sizes, and a compact results header keep the list easy to scan. Xcode rows omit detail subtext, extra-build reminders, item disclosure arrows, View All controls and entry counts; its section heading retains the expand/collapse arrow. Simulator and Developer caches rows also omit View All and item disclosure arrows; Developer caches rows hide entry counts. Test clones, SwiftUI previews and unavailable simulators each get an individual row and an exact deletion target; device identifiers are omitted from subtext. App caches, logs & Trash rows omit the detail summary and View All button; their disclosure arrow opens the complete searchable entry list. Browser history & cookies also uses its row arrows to open entry lists without View All buttons. Other categories retain selectable previews and **View All**. Browser availability refreshes when apps launch, quit or CachePop becomes active; identifier components distinguish Safari from its system support services, and genuine browser helper processes remain protected. Recovery chips sit beside item titles, followed by the Erase/Delete menu when available. A compact single-line action bar pairs the selected size and count with Clean. Partial choices update the summary and confirmation; only the chosen entries are cleaned. Confirmation rows show each selected category heading and total size, without project lists, file lists or command text; the dialog shrinks to fit short selections. Database companion files and model files stay together. Homebrew and Docker's tool-managed cleanup operations remain atomic. Individual snapshot sizes are shown as unavailable rather than invented.
-- **Category colors:** cleanup and disk summaries favor blue, red, orange, green and gray, with purple reserved for additional cleanup categories. Cleanup's bar and legend put the extra purple category last. Solid color shows selected cleanup space; muted color shows the rest.
+- **Clean Up groups:** each category uses one rounded card containing its header and item rows, separated by subtle dividers. Neutral circular icons, aligned counts and sizes, and a compact results header keep the list easy to scan. Xcode rows omit detail subtext, extra-build reminders, item disclosure arrows, View All controls and entry counts; its section heading retains the expand/collapse arrow. Simulator and Developer caches rows also omit View All and item disclosure arrows; Developer caches rows hide entry counts. Test clones, SwiftUI previews and unavailable simulators each get an individual row and an exact deletion target; device identifiers are omitted from subtext. App caches, logs & Trash rows omit the detail summary and View All button; their disclosure arrow opens the complete searchable entry list. Browser history & cookies also uses its row arrows to open entry lists without View All buttons. Other categories retain selectable previews and **View All**. Browser availability refreshes when apps launch, quit or CachePop becomes active; identifier components distinguish Safari from its system support services, and genuine browser helper processes remain protected. Recovery chips sit beside item titles, followed by the Erase/Delete menu when available. Downloads is a plain list with Name, Date modified and Size columns: each row has a Finder icon and a Show in Finder button, and long names are shortened in the middle. Its one "Moved to the Trash" chip sits beside the section title. A compact single-line action bar pairs the selected size and count with Clean. Partial choices update the summary and confirmation; only the chosen entries are cleaned. Confirmation rows show each selected item's name and size, without project lists, command text or the files inside an item. Each selected download appears by name; the dialog shrinks to fit short selections. Database companion files and model files stay together. Homebrew and Docker's tool-managed cleanup operations remain atomic. Individual snapshot sizes are shown as unavailable rather than invented.
+- **Category colors:** cleanup and disk summaries favor blue, red, orange, green and gray. Downloads is turquoise, and Deleted apps & projects is violet-blue and comes last in Clean Up's bar and legend. Solid color shows selected cleanup space; muted color shows the rest.
 - **Monitor colors:** efficiency cores use turquoise and performance cores use violet-blue. GPU charts use violet-blue; memory and fans use turquoise; temperature and power charts use orange. Status colors identify normal readings, warnings and low battery charge inside popups.
 - **Disk Usage:** the capacity summary distinguishes Applications, Home folder, macOS & other, and Free. Size bars beneath individual folders stay blue. The compact folder-list heading avoids repeating the measurement status shown above.
 - **Progress and labels:** Photos, Applications and Login Items share circular loading indicators. Applications shows the percentage of app candidates measured, including candidates it cannot read. The photo source label remains fully visible beside or below **Check Photos**.
@@ -113,17 +142,18 @@ flowchart LR
 ```
 
 1. **Scan.** All scanners run at the same time and each group appears as soon as it's ready.
-2. **Review.** Developer caches, browser history and cookies always start unticked. Other safe items may start ticked; anything permanent, like erasing a simulator or emptying the Trash, starts unticked.
+2. **Review.** Downloads, browser history and cookies always start unticked. So do developer caches, except clang, SwiftPM and pip. Other safe items may start ticked; anything permanent, like erasing a simulator or emptying the Trash, starts unticked.
 3. **Confirm.** A sheet lists exactly what will happen, grouped by whether it comes back.
-4. **Clean.** Every path is checked again by `PathSafety`, and booted simulators, running builds and open apps are skipped.
-5. **Measure.** CachePop reads the free space on the disk before and after, and saves the result in **History** (⌘Y). **Done** appears at the top-right of the completion summary.
+4. **Clean.** Every path is checked again by `PathSafety`, and booted simulators, running builds and open apps are skipped. Old logs and Mail attachments that changed since the scan are kept. If you open another section during a clean, its result and **Put Back** are waiting when you return.
+5. **Measure.** CachePop reads the free space on the disk before and after, and saves the result in **History** (⌘Y). If nothing was deleted, freed space is zero; moves to the Trash are counted separately. Failed items aren't counted, and a clean that removed nothing isn't saved. **Done** appears at the top-right of the completion summary.
 
 ### Safety rules
 
-- Files are only ever removed from a short list of known cache locations in your home folder.
-- Protected places (Documents, Mail, Photos, keychains…) are never touched, and symlinks or `..` can't sneak a path out of a cache folder.
-- Folders on your **Never Clean** list are skipped both when scanning and again during the clean.
-- Leftovers, installers, backups and large files go to the **Trash**, so you can put them back.
+- The files Clean Up deletes itself are only ever in known locations: cache, log, tool and browser-data locations in your home folder, the Trash, and your account's cache folder under `/var/folders`. In that last one, only clang's module cache and third-party apps' own folders qualify, never Apple's. Tools such as `simctl`, Homebrew and Docker do their own cleanup.
+- Protected places (Documents, Mail messages, Photos, keychains…) are never touched by Clean Up, and symlinks or `..` can't sneak a path out of an allowed folder. Inside Apple's app containers, only specific items are allowed, such as Safari's cache, history and cookies, opened Mail attachments, Xcode's device install files and the macOS caches listed above.
+- Emptying the Trash deletes everything in it, including any photo library or project you put there.
+- Folders on your **Never Clean** list are skipped both when scanning and again during the clean. If a tool such as Homebrew, Docker or `simctl` would change one of them, that whole item is left out.
+- Leftovers, downloads, backups and large files go to the **Trash**, so you can put them back.
 
 ---
 
@@ -164,8 +194,12 @@ Then pick the **CachePop** scheme and press **⌘R**.
 | ⌘1 – ⌘7 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items |
 | ⌘, | Settings |
 | ⌘R | Scan again |
-| ⇧⌘⌫ | Clean selected |
+| ⇧⌘⌫ | Clean what's selected in Clean Up (asks you to confirm first) |
 | ⌘Y | History |
+| ⌘[ | Go back a folder in Disk Usage |
+| Return or Space | Open the focused folder in Disk Usage |
+| Space | Open or close Quick Look in the Large Files list |
+| ⌃⌘ and a letter | Open an enabled menu bar panel: P (CachePop), T (Temperature), C (CPU), G (GPU), M (Memory), D (Drive), B (Battery), S (Sensors) or N (Network) |
 | ⌘Q | Switch to menu-bar-only mode when a menu bar item is enabled; otherwise quit |
 | ⌥⌘Q | Quit completely, including menu bar readings (while a menu bar item is enabled) |
 
@@ -215,9 +249,23 @@ compile the complete domain without any app, UI or data-adapter sources. See
 
 ### Run the tests
 
+Run the unit tests. They use temporary folders and stand-in services, and never clean your files:
+
 ```bash
-xcodebuild test -project CachePop.xcodeproj -scheme CachePop -destination 'platform=macOS' -parallel-testing-enabled NO
+xcodebuild test -project CachePop.xcodeproj -scheme CachePop -destination 'platform=macOS' \
+  -only-testing:CachePopTests \
+  -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
 ```
+
+The UI tests open the app and control your mouse and keyboard, so leave the Mac alone until they finish. Most use demo data, but the template launch tests in `CachePopUITests.swift` and `CachePopUITestsLaunchTests.swift` open the app normally. This command runs only the main flows, with demo data:
+
+```bash
+xcodebuild test -project CachePop.xcodeproj -scheme CachePop -destination 'platform=macOS' \
+  -only-testing:CachePopUITests/AppFlowUITests \
+  -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
+```
+
+Keep the tests serial. When a test checks that slow work doesn't block something, check what finished first rather than setting a time limit: a busy Mac can miss the limit even when the code is right.
 
 ### Try it without touching your Mac
 
@@ -227,9 +275,9 @@ Add `-CachePopDemo` under **Product › Scheme › Edit Scheme › Run › Argum
 
 ### Make a release DMG
 
-Public builds contain a universal app for Apple silicon and Intel, signed with Developer ID and notarized by Apple. The installer uses a branded drag-to-install window with an Applications shortcut. Generated installers live in `build/`, which is excluded from Git; the current local public installer is `build/CachePop-1.0-public.dmg`.
+Public builds contain a universal app for Apple silicon and Intel, signed with Developer ID and notarized by Apple. The installer uses a branded drag-to-install window with an Applications shortcut.
 
-The latest UI changes are also packaged in `build/CachePop-1.0-unnotarized.dmg`. This local development build has not been notarized. The previous notarized public installer remains unchanged.
+Installers are saved in `build/`, which is excluded from Git. A DMG only includes the code from when it was built, so build a new one after changing the app. `build/CachePop-1.0-unnotarized.dmg` is a local development build that hasn't been notarized, so don't share it. The notarized public installer is kept separately as `build/CachePop-1.0-public.dmg`.
 
 Run the commands below from the repository root. Install the Finder layout tool once:
 
@@ -238,91 +286,38 @@ python3 -m venv build/dmg-tools
 build/dmg-tools/bin/python -m pip install -r scripts/dmg-requirements.txt
 ```
 
-**With a local Developer ID certificate**
+`scripts/make-dmg.sh` can sign the app in two ways. Both need an active Apple Developer Program membership for the project's team. The script chooses one automatically:
 
-`scripts/make-dmg.sh` archives the app, exports it with Developer ID, packages and signs the DMG, submits it to Apple, and staples its notarization ticket. Set up:
+| | Local certificate | Xcode cloud signing |
+|---|---|---|
+| **Used when** | A **Developer ID Application** certificate for the team is in this Mac's keychain | There isn't one |
+| **Set up** | Create the certificate in **Xcode › Settings › Accounts › Manage Certificates**, then save your notary credentials (below) | In **Xcode › Settings › Accounts**, sign in with an Apple ID that can use the team's cloud-managed Developer ID certificate |
+| **Notarized and stapled** | The DMG | The app inside the DMG |
+| **DMG signed** | Yes | No; only a local certificate can sign it |
 
-1. A **Developer ID Application** certificate. Create it in **Xcode › Settings › Accounts › Manage Certificates › + › Developer ID Application**.
-2. Notary credentials saved in your keychain. The command asks for an app-specific password, which you can create at account.apple.com under **Sign-In and Security**:
+For a local certificate, save the notary credentials in your keychain once. The command asks for an app-specific password, which you can create at account.apple.com under **Sign-In and Security**:
 
-   ```bash
-   xcrun notarytool store-credentials CachePop --apple-id 'you@example.com' --team-id 4R2U97FG78
-   ```
+```bash
+xcrun notarytool store-credentials CachePop --apple-id 'you@example.com' --team-id 4R2U97FG78
+```
 
-Then build the release:
+Once signing is set up, build the release:
 
 ```bash
 scripts/make-dmg.sh
 ```
 
-The signed, notarized DMG lands at `build/CachePop-1.0.dmg`. `scripts/make-dmg.sh --dev` creates `build/CachePop-1.0-dev.dmg` for local testing with a development certificate. `--help` lists the other options.
+The script archives the app, signs it, has Apple notarize it, checks the result and saves `build/CachePop-1.0.dmg`. With cloud signing, the script waits up to 40 minutes for Apple to notarize the app. If Apple says the team's membership isn't eligible, renew it at developer.apple.com/account and run the script again.
 
-After changing only the installer artwork or layout, `scripts/make-dmg.sh --dev --repackage` rebuilds the development DMG using the existing exported app. Rebuild the archive after app code changes.
+| Option | What it does |
+|---|---|
+| `--dev` | Makes `build/CachePop-1.0-dev.dmg` with a development certificate, for testing on this Mac |
+| `--skip-notarize` | Signs with Developer ID but doesn't notarize, so other Macs refuse the app. It also saves to `build/CachePop-1.0.dmg` |
+| `--repackage` | Rebuilds only the DMG from the app already exported. Use it with the same mode, such as `--dev --repackage`, after changing only the installer's artwork or layout |
+| `--profile NAME` | Uses a different saved notary profile |
+| `--output DIR` | Saves the DMG and archive in another folder. Set `CACHEPOP_DMG_PYTHON` to the full path of `build/dmg-tools/bin/python` |
 
-**With Xcode cloud-managed signing**
-
-The public builds produced for this project use Xcode's cloud-managed Developer ID certificate and the signed-in Xcode account. This route submits the app and its embedded fan helper to Apple through Xcode, exports the notarized app with its ticket stapled, and packages that app into a DMG. The ticket belongs to the app; the DMG is its installation container.
-
-<details>
-<summary>Cloud signing, notarization and packaging commands</summary>
-
-Use a fresh `build/public-release` output directory and an Xcode account authorized for the project's team. Forks must configure their own signing team and the matching fan-helper team ID.
-
-```bash
-mkdir -p build/public-release
-
-python3 - <<'PY'
-import plistlib
-from pathlib import Path
-
-options = {
-    "method": "developer-id",
-    "teamID": "4R2U97FG78",
-    "signingStyle": "automatic",
-    "destination": "upload",
-}
-Path("build/public-release/ExportOptions.plist").write_bytes(plistlib.dumps(options))
-PY
-
-xcodebuild archive -project CachePop.xcodeproj -scheme CachePop \
-  -configuration Release -destination 'generic/platform=macOS' \
-  -archivePath build/public-release/CachePop.xcarchive \
-  -derivedDataPath build/public-release/DerivedData
-
-xcodebuild -exportArchive \
-  -archivePath build/public-release/CachePop.xcarchive \
-  -exportOptionsPlist build/public-release/ExportOptions.plist \
-  -exportPath build/public-release/submission -allowProvisioningUpdates
-
-xcodebuild -exportNotarizedApp \
-  -archivePath build/public-release/CachePop.xcarchive \
-  -exportPath build/public-release/notarized -allowProvisioningUpdates
-```
-
-If Apple is still processing the submission, repeat `-exportNotarizedApp` after processing finishes. Verify the exported app, then build the installer:
-
-```bash
-codesign --verify --deep --strict --all-architectures \
-  build/public-release/notarized/CachePop.app
-xcrun stapler validate -q build/public-release/notarized/CachePop.app
-spctl --assess --type execute --verbose=4 \
-  build/public-release/notarized/CachePop.app
-
-xcrun swift -module-cache-path build/public-release/SwiftModuleCache \
-  scripts/dmg-background.swift build/public-release/installer-background.tiff \
-  CachePop/Assets.xcassets/BrandGlyph.imageset/BrandGlyph.png
-
-build/dmg-tools/bin/python -m dmgbuild -s scripts/dmg-settings.py \
-  -D app=build/public-release/notarized/CachePop.app \
-  -D background=build/public-release/installer-background.tiff \
-  'Install CachePop' build/public-release/CachePop-1.0-public.dmg
-
-hdiutil verify -quiet build/public-release/CachePop-1.0-public.dmg
-```
-
-Before sharing, mount the finished DMG read-only and repeat the signature, ticket and Gatekeeper checks against the enclosed `CachePop.app`. Preserve the archive and its debug symbols for crash reports. Copy the verified installer to `build/CachePop-1.0-public.dmg` when ready.
-
-</details>
+Use the same `--output` folder when repackaging. The archive and its debug symbols stay in that folder's `work/` (`build/work/` by default) for reading crash reports. The next full build replaces that folder, so copy the archive somewhere else for every version you share. Forks need their own signing team, with the same team ID in the Xcode project, `TEAM_ID` in `scripts/make-dmg.sh` and `teamID` in `CachePopShared/FanHelperProtocol.swift`.
 
 ---
 

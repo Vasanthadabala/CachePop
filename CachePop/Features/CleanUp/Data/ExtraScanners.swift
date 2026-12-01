@@ -43,22 +43,30 @@ extension GeneralScanner {
     nonisolated static let safariCheck = BrowserDataScanner.safariCheck
     nonisolated static let mailCheck = InUseCheck.runningApp(bundleIDPrefixes: ["com.apple.mail"], name: "Mail")
 
+    /// Where Safari keeps its cache: the folder beside other apps' caches, and the Caches
+    /// folder of its own container, which it uses now that it runs sandboxed.
+    nonisolated static let safariCacheFolders = [
+        "Library/Caches/com.apple.Safari",
+        "Library/Containers/com.apple.Safari/Data/Library/Caches"
+    ]
+
     /// Safari's page cache. macOS hides it without Full Disk Access, so then it's listed
     /// blocked with a way to grant it, like the Trash.
     nonisolated static func safariCache(_ context: ScanContext) -> CleanupItem? {
-        let folder = context.env.path("Library/Caches/com.apple.Safari")
-        guard context.exists(folder) else { return nil }
+        let folders = safariCacheFolders.map(context.env.path).filter(context.exists)
+        guard !folders.isEmpty else { return nil }
 
         let explanation = "Pages, images and scripts Safari saved so sites load faster. Your history, bookmarks, passwords and open tabs aren't touched."
         let action = CleanupAction(
             id: "delete",
             title: "Delete",
-            operation: .deleteContents([folder]),
+            operation: .deleteContents(folders),
             regeneration: .automatic,
             explanation: "Deleted. Safari saves pages again as you browse."
         )
 
-        guard (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) != nil else {
+        let readable = folders.allSatisfy { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) != nil }
+        guard readable else {
             return CleanupItem(
                 id: "general.safariCache",
                 group: .general,
@@ -72,7 +80,7 @@ extension GeneralScanner {
             )
         }
 
-        let size = DirectorySizer.size(of: folder)
+        let size = DirectorySizer.size(ofAll: folders)
         guard size.bytes > 0 else { return nil }
         return CleanupItem(
             id: "general.safariCache",
@@ -142,7 +150,7 @@ extension GeneralScanner {
             )],
             isRecommended: true,
             blockedReason: inUseReason(for: mailCheck, processes: context.processes),
-            inUseCheck: mailCheck
+            inUseCheck: mailCheck, changeStamps: FileStamp.read(all: eligible)
         )
     }
 
@@ -201,7 +209,7 @@ extension XcodeScanner {
                 regeneration: .automatic,
                 explanation: "Deleted. Reports from the last \(period.replacingOccurrences(of: "a ", with: "")) stay."
             )],
-            isRecommended: true
+            isRecommended: true, changeStamps: FileStamp.read(all: files)
         )
     }
 }
@@ -326,8 +334,18 @@ nonisolated enum LocalModelsScanner {
                 .map { blobs.appendingPathComponent($0) }
                 .filter { context.exists($0) }
             let size = DirectorySizer.size(ofAll: own)
-            guard size.bytes > 0 else { return nil }
+            // A model that shares every file with another one (the same model under two tags)
+            // has nothing of its own to delete. It's still listed: its files only become free
+            // to remove once every model sharing them is gone.
+            let sharesEverything = model.blobNames.allSatisfy { (users[$0] ?? 0) > 1 }
+            guard size.bytes > 0 || sharesEverything else { return nil }
             let shares = own.count < model.blobNames.count
+            let sharedWith = sharesEverything
+                ? models.filter { $0.manifest != model.manifest && !$0.blobNames.isDisjoint(with: model.blobNames) }.map(\.name).sorted()
+                : []
+            let sharingNote = sharedWith.isEmpty ? nil
+                : "Shares all its files with \(sharedWith.prefix(2).joined(separator: ", "))\(sharedWith.count > 2 ? " and \(sharedWith.count - 2) more" : ""). "
+                    + "Remove \(sharedWith.count == 1 ? "both" : "them all"), then scan again to free the space."
             return CleanupItem(
                 id: "dev.ollama.\(model.name)",
                 group: .developerCaches,
@@ -345,6 +363,7 @@ nonisolated enum LocalModelsScanner {
                     explanation: "Deleted. Download it again with ollama pull \(model.name)."
                 )],
                 isRecommended: false,
+                note: sharingNote,
                 blockedReason: blocked,
                 inUseCheck: ollamaCheck
             )
@@ -470,11 +489,12 @@ nonisolated enum TimeMachineScanner {
             title: "Time Machine local snapshots",
             explanation: "Restore points Time Machine keeps on this Mac between backups. Your backups on the backup disk aren't touched. macOS already counts this space as free and reclaims it when something needs room; removing them frees it right away.",
             detail: [ScanFormatting.count(dates.count, "snapshot"),
-                     ScanFormatting.relative(oldest, now: context.env.now()).map { "oldest from \($0)" }]
+                     ScanFormatting.relative(oldest, now: context.env.now()).map { "oldest from \($0)" },
+                     "macOS doesn't report their size"]
                 .compactMap { $0 }.joined(separator: " · "),
-            // Snapshots only report their size as part of the purgeable space.
-            sizeBytes: context.env.space.purgeableBytes() ?? 0,
-            sizeIsUpperBound: true,
+            // macOS only reports snapshots as part of all the space it can reclaim, which also
+            // covers other things. That figure isn't theirs, so no size is shown or added to totals.
+            sizeBytes: 0,
             actions: [CleanupAction(
                 id: "delete",
                 title: "Delete",

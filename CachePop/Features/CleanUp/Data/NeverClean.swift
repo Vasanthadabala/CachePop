@@ -18,6 +18,12 @@ nonisolated extension NeverCleanList {
         return zip(folders, folderKeys).filter { $0.1.hasPrefix(parent + "/") }.map(\.0)
     }
 
+    /// True when a tool working in `folder` would touch the list: the folder is listed, is
+    /// inside a listed folder, or holds one.
+    func covers(_ folder: URL) -> Bool {
+        protects(folder) || !protectedFolders(inside: folder).isEmpty
+    }
+
     /// Lowercased canonical path. Follows symlinks in the parent but not the last component,
     /// like `PathSafety`, and still works for paths that no longer exist.
     static func key(_ url: URL) -> String {
@@ -68,6 +74,9 @@ nonisolated extension NeverCleanList {
     }
 
     private func adjusted(_ item: CleanupItem) -> Adjustment {
+        // A tool can't be told to leave one folder alone, so its item is left out as a whole.
+        if item.affectedFolders.contains(where: covers) { return .removed }
+
         var excludedBytes: Int64 = 0
         var touched = false
         var actions: [CleanupAction] = []
@@ -131,6 +140,8 @@ nonisolated extension NeverCleanList {
             blockedReason: item.blockedReason, needsFullDiskAccess: item.needsFullDiskAccess,
             inUseCheck: item.inUseCheck
         )
+        updated.affectedFolders = item.affectedFolders
+        updated.changeStamps = item.changeStamps
         let skipping = "Folders on your Never Clean list are left out."
         updated.note = updated.note.map { "\($0) \(skipping)" } ?? skipping
         return .changed(updated)
