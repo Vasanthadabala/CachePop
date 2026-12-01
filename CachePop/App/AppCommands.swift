@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// Menu bar commands: sections in the View menu (⌘1–⌘5), and a Clean menu.

@@ -169,7 +169,12 @@ nonisolated enum ProjectLeftoversScanner {
     // MARK: Items
 
     static func makeItem(id: String, tool: String, what: String, orphans: [Orphan]) -> CleanupItem? {
-        let sized = orphans.map { orphan in
+        // A tool can keep more than one folder for a project, for example when it was deleted,
+        // cloned again and deleted again. They're one entry, as the project is the entry's ID.
+        let projects = Dictionary(grouping: orphans, by: \.project).map { project, orphans in
+            Orphan(project: project, urls: orphans.flatMap(\.urls))
+        }
+        let sized = projects.map { orphan in
             (orphan, orphan.urls.map(DirectorySizer.size(of:)).reduce(SizeInfo.zero, +).bytes)
         }
         .filter { $0.1 > 0 }

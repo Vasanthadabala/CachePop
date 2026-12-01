@@ -83,32 +83,6 @@ struct CleanupEntrySelectionTests {
         #expect(model.selectedEntryIDs.isEmpty && model.selectedIDs.isEmpty)
     }
 
-    @Test func browserDatabaseAndItsCompanionFilesAreSelectedTogether() async throws {
-        let fixture = try Fixture()
-        let base = "Library/Application Support/Google/Chrome"
-        for profile in ["Default", "Profile 1"] {
-            try fixture.file("\(base)/\(profile)/Preferences")
-            for file in ["History", "History-wal", "History-shm"] { try fixture.file("\(base)/\(profile)/\(file)") }
-        }
-        let engine = CleanupEngine(env: fixture.environment())
-        let result = await engine.scan()
-        let item = try #require(result.item("browsers.chrome.history"))
-        #expect(item.entries.count == 2)
-        let entry = try #require(item.entries.first { $0.title == "Profile 1" })
-        guard case .delete(let urls) = entry.operations["delete"] else { Issue.record("Expected a profile delete operation"); return }
-        #expect(Set(urls.map(\.lastPathComponent)) == ["History", "History-wal", "History-shm"])
-        let model = CleanUpViewModel(engine: engine)
-        model.apply(result)
-        model.setSelected(entry, in: item, true)
-        let report = await engine.clean(model.selections)
-        #expect(report.failed.isEmpty)
-        #expect(fixture.exists("\(base)/Default/History"))
-        #expect(!fixture.exists("\(base)/Profile 1/History"))
-        #expect(!fixture.exists("\(base)/Profile 1/History-wal"))
-        #expect(!fixture.exists("\(base)/Profile 1/History-shm"))
-        #expect(fixture.exists("\(base)/Profile 1/Preferences"))
-    }
-
     @Test func appCachesListEachAppAndRecheckItsOwnerBeforeCleaning() async throws {
         let fixture = try Fixture()
         try fixture.file("Library/Caches/com.example.alpha/cache")
@@ -236,31 +210,5 @@ struct CleanupEntrySelectionTests {
         model.setSelected(item.inspectionEntries[0], in: item, true)
         model.setSelected(item, true)
         #expect(model.selections.isEmpty)
-    }
-
-    @Test func protectingADatabaseCompanionKeepsTheWholeProfile() async throws {
-        let fixture = try Fixture()
-        let base = "Library/Application Support/Google/Chrome"
-        for profile in ["Default", "Profile 1"] {
-            try fixture.file("\(base)/\(profile)/Preferences")
-            for file in ["History", "History-wal", "History-shm"] { try fixture.file("\(base)/\(profile)/\(file)") }
-        }
-        let engine = CleanupEngine(env: fixture.environment())
-        var never = NeverCleanList()
-        never.folders = [fixture.url("\(base)/Profile 1/History-wal")]
-        let filtered = await engine.scan(settings: CleanupSettings(neverClean: never))
-        let filteredItem = try #require(filtered.item("browsers.chrome.history"))
-        #expect(filteredItem.entries.map(\.title) == ["Default"])
-        let original = await engine.scan()
-        let item = try #require(original.item("browsers.chrome.history"))
-        let entry = try #require(item.entries.first { $0.title == "Default" })
-        never.folders = [fixture.url("\(base)/Default/History-wal")]
-        let report = await engine.clean(item.scopedSelections(entryIDs: [entry.id], actionID: "delete"), neverClean: never)
-        #expect(report.skipped.count == 1)
-        for profile in ["Default", "Profile 1"] {
-            for file in ["History", "History-wal", "History-shm"] {
-                #expect(fixture.exists("\(base)/\(profile)/\(file)"))
-            }
-        }
     }
 }

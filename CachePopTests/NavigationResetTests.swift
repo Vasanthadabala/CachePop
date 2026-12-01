@@ -39,7 +39,7 @@ struct NavigationResetTests {
         model.cleanUp.apply(await CleanupEngine(env: h.fixture.environment()).scan())
         try #require(!model.cleanUp.result.allItems.isEmpty)
         let selection = model.cleanUp.selectedIDs
-        model.cleanUp.collapsedGroups = Set(CleanupGroupKind.allCases)
+        model.cleanUp.openedGroup = .general
         model.cleanUp.isConfirming = true
         model.isShowingHistory = true
         model.section = .cleanUp
@@ -52,7 +52,7 @@ struct NavigationResetTests {
         #expect(model.cleanUp.finishedGroups.isEmpty)
         #expect(model.cleanUp.selectedIDs.isEmpty)
         #expect(model.cleanUp.chosenActionIDs.isEmpty)
-        #expect(model.cleanUp.collapsedGroups.isEmpty)
+        #expect(model.cleanUp.openedGroup == nil)
         #expect(!model.cleanUp.isConfirming && !model.isShowingHistory)
         model.section = .cleanUp
         #expect(model.cleanUp.phase == .start)

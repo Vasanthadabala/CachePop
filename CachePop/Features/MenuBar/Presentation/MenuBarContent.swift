@@ -16,26 +16,30 @@ enum MenuBarLabel {
     }()
 }
 
-struct TemperatureStatusReading: View {
-    let value: String
-    var body: some View {
-        HStack(spacing: 2) {
-            Image(systemName: "thermometer.medium").font(.system(size: 13)).frame(width: 9)
-            Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.25)
-        }.frame(width: MenuBarItemLayout.contentWidth(for: MenuBarItemLayout.compactWidth))
+@MainActor
+enum TemperatureMenuBarLabel {
+    private static let thermometer = MenuBarCanvas.Symbol("thermometer.medium", size: 13)
+
+    static func image(_ value: String) -> NSImage {
+        MenuBarCanvas.image(width: MenuBarItemLayout.compactWidth) { canvas in
+            let symbolWidth: CGFloat = 9, spacing: CGFloat = 2
+            let available = canvas.size.width - symbolWidth - spacing
+            let textWidth = min(MenuBarCanvas.width(of: value, size: 13, weight: .medium), available)
+            let x = (available - textWidth) / 2
+            canvas.symbol(thermometer, at: CGPoint(x: x + symbolWidth / 2, y: canvas.center.y))
+            canvas.text(value, size: 13, weight: .medium,
+                        in: CGRect(x: x + symbolWidth + spacing, y: canvas.center.y - 11, width: textWidth, height: 22),
+                        alignment: .leading)
+        }
     }
 }
 
+@MainActor
 enum UsageMenuBarLabel {
     static func image(title: String, value: String, width: CGFloat = MenuBarItemLayout.width) -> NSImage {
-        let image = MenuBarItemLayout.image(width: width) {
-            VStack(spacing: 0) {
-                Text(title).font(.system(size: 7, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.5).frame(height: 8)
-                Text(value).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.2).frame(width: MenuBarItemLayout.contentWidth(for: width), height: 14)
-            }
+        let image = MenuBarCanvas.image(width: width) { canvas in
+            canvas.text(title, size: 7, weight: .medium, in: CGRect(x: 0, y: 14, width: canvas.size.width, height: 8))
+            canvas.text(value, size: 12, weight: .semibold, in: CGRect(x: 0, y: 0, width: canvas.size.width, height: 14))
         }
         image.accessibilityDescription = "\(title) usage, \(value)"
         return image

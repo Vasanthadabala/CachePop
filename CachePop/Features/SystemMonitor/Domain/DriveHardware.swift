@@ -37,6 +37,5 @@ nonisolated struct DriveHardware: Sendable, Equatable, Identifiable {
     let id: String
     let model: String
     let connection: String
-    let isRemovable: Bool
     let health: DriveHealth?
 }

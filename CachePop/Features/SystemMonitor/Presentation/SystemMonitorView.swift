@@ -9,6 +9,9 @@ struct SystemMonitorView: View {
     let onOpenMenuBarSettings: () -> Void
     let onOpenSection: (AppSection) -> Void
     @State private var showsDetails = false
+    /// Whether this copy of the view asked for the process list. It can't go by the page when it
+    /// disappears: leaving the section resets the page first, and by then a newer copy may be up.
+    @State private var readsProcesses = false
     private var page: MonitorPage {
         get { model.activePage }
         nonmutating set { model.activePage = newValue }
@@ -50,28 +53,13 @@ struct SystemMonitorView: View {
                 }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("monitorPages")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if let snapshot = model.snapshot {
-                            switch page {
-                            case .cpu: CPUOverview(model: model, snapshot: snapshot)
-                            case .gpu: GPUOverview(model: model, snapshot: snapshot)
-                            case .drive: DriveOverview(model: model, snapshot: snapshot, disk: disk, onOpenSection: onOpenSection)
-                            case .memory: MemoryOverview(model: model, snapshot: snapshot)
-                            case .sensors: SensorsOverview(model: model, snapshot: snapshot, fanControl: fanControl)
-                            case .battery: BatteryOverview(model: model, snapshot: snapshot)
-                            }
-                        } else {
-                            ProgressView("Reading sensors…").frame(maxWidth: .infinity, minHeight: 180)
-                        }
+                        MonitorPageContent(model: model, fanControl: fanControl, disk: disk, onOpenSection: onOpenSection)
                     }.frame(maxWidth: .infinity).padding(.bottom, 12).id("monitorPageTop")
                 }.accessibilityIdentifier("monitorPageContent")
             }
             .padding(.horizontal, AppTheme.Layout.pageGutter).padding(.top, 12)
-            .onChange(of: page) { old, new in
-                let wasProcesses = old == .cpu || old == .memory
-                let wantsProcesses = new == .cpu || new == .memory
-                if wasProcesses != wantsProcesses {
-                    if wantsProcesses { model.begin("section") } else { model.end("section") }
-                }
+            .onChange(of: page) { _, new in
+                setReadsProcesses(new.showsProcesses)
                 if new == .cpu { model.processSort = .cpu }
                 if new == .memory { model.processSort = .memory }
                 proxy.scrollTo("monitorPageTop", anchor: .top)
@@ -84,8 +72,8 @@ struct SystemMonitorView: View {
                 model.scrollToProcesses = false
             }
         }
-        .onAppear { model.begin("monitorDetails"); if page == .cpu || page == .memory { model.begin("section") } }
-        .onDisappear { if page == .cpu || page == .memory { model.end("section") }; model.end("monitorDetails") }
+        .onAppear { model.begin("monitorDetails"); setReadsProcesses(page.showsProcesses) }
+        .onDisappear { setReadsProcesses(false); model.end("monitorDetails") }
         .sheet(isPresented: $showsDetails) { MonitorDetailsView(model: model, disk: disk) }
         .confirmationDialog("Quit \(model.processToQuit?.name ?? "")?",
                             isPresented: Binding(get: { model.processToQuit != nil }, set: { if !$0 { model.processToQuit = nil } }),
@@ -95,12 +83,42 @@ struct SystemMonitorView: View {
         } message: { _ in Text("It quits the same way as choosing Quit in the app. If something isn't saved, the app asks first.") }
     }
 
+    private func setReadsProcesses(_ reads: Bool) {
+        guard reads != readsProcesses else { return }
+        readsProcesses = reads
+        if reads { model.begin("section") } else { model.end("section") }
+    }
+
     private func exportLog() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "CachePop-monitor.csv"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try MonitorLogRecord.csv(model.logRecords).write(to: url, atomically: true, encoding: .utf8); exportError = nil }
         catch { exportError = "The recording couldn't be saved: \(error.localizedDescription)" }
+    }
+}
+
+/// The open page. It reads the live snapshot itself, so a new reading every second redraws only
+/// the page, not the toolbar and its menu above it.
+private struct MonitorPageContent: View {
+    let model: SystemMonitorViewModel
+    let fanControl: FanControlViewModel
+    let disk: DiskInfo
+    let onOpenSection: (AppSection) -> Void
+
+    var body: some View {
+        if let snapshot = model.snapshot {
+            switch model.activePage {
+            case .cpu: CPUOverview(model: model, snapshot: snapshot)
+            case .gpu: GPUOverview(model: model, snapshot: snapshot)
+            case .drive: DriveOverview(model: model, snapshot: snapshot, disk: disk, onOpenSection: onOpenSection)
+            case .memory: MemoryOverview(model: model, snapshot: snapshot)
+            case .sensors: SensorsOverview(model: model, snapshot: snapshot, fanControl: fanControl)
+            case .battery: BatteryOverview(model: model, snapshot: snapshot)
+            }
+        } else {
+            ProgressView("Reading sensors…").frame(maxWidth: .infinity, minHeight: 180)
+        }
     }
 }
 

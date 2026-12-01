@@ -1,20 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// A compact item row with aligned totals and an optional preview of its entries.
+/// An item in a category's dialog: what it is, what happens to it afterwards, and its size.
+/// When its entries can be chosen one by one, an arrow lists them under it.
 struct CleanupItemRow: View {
     let model: CleanUpViewModel
     let item: CleanupItem
-    let onViewAll: () -> Void
-    @State private var isExpanded = false
+    let isExpanded: Bool
+    /// Keeps sizes lined up with rows that have an arrow.
+    let reservesArrow: Bool
+    let onToggleEntries: () -> Void
 
-    private var entries: [CleanupEntry] { item.inspectionEntries }
     private var state: SelectionState { model.selectionState(for: item) }
-    private var showsEntryControls: Bool {
-        item.group != .xcode && item.group != .simulators && item.group != .developerCaches
-    }
-    private var opensEntrySheet: Bool { item.group == .general || item.group == .downloads || item.group == .browsers }
-    private var showsEntryCount: Bool { item.group != .xcode && item.group != .developerCaches }
     private var visibleNote: String? {
         if item.group == .xcode, case .appBuild = item.inUseCheck { return nil }
         return item.note
@@ -45,27 +42,6 @@ struct CleanupItemRow: View {
                 .padding(.leading, 90)
                 .padding(.trailing, 16)
                 .padding(.bottom, 12)
-            }
-
-            if showsEntryControls && isExpanded {
-                RowDivider(leadingInset: 58)
-                VStack(spacing: 0) {
-                    ForEach(Array(entries.prefix(4).enumerated()), id: \.element.id) { index, entry in
-                        if index > 0 { RowDivider(leadingInset: 90) }
-                        previewRow(entry)
-                    }
-                    HStack {
-                        Text(entries.count > 4 ? "Showing 4 of \(entries.count) entries" : "\(entries.count) \(entries.count == 1 ? "entry" : "entries")")
-                            .font(AppTheme.Typography.caption)
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                        Spacer()
-                        viewAllButton
-                    }
-                    .padding(.leading, 90)
-                    .padding(.trailing, 16)
-                    .padding(.vertical, 10)
-                }
-                .background(AppTheme.Colors.hover)
             }
         }
         .opacity(item.isBlocked ? 0.6 : 1)
@@ -102,7 +78,7 @@ struct CleanupItemRow: View {
                         .font(AppTheme.Typography.headline)
                         .lineLimit(1)
                         .help(item.title)
-                    // The Downloads heading says it once, for every row.
+                    // The dialog says it once for every download.
                     if item.group != .downloads {
                         RegenerationTag(regeneration: model.action(for: item).regeneration)
                             .layoutPriority(1)
@@ -128,91 +104,56 @@ struct CleanupItemRow: View {
                         .help(detail)
                 }
                 if state == .mixed {
-                    Text("\(model.selectedEntries(for: item).count) of \(entries.count) selected")
+                    Text("\(model.selectedEntries(for: item).count) of \(item.entries.count) selected")
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.accent)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { discloseEntries() }
+            .onTapGesture { if item.listsEntries { onToggleEntries() } }
 
-            VStack(alignment: .trailing, spacing: 8) {
-                HStack(spacing: 8) {
-                    if showsEntryCount {
-                        Text(item.needsFullDiskAccess ? "—" : "\(entries.count) \(entries.count == 1 ? "entry" : "entries")")
-                            .font(AppTheme.Typography.caption)
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                            .monospacedDigit()
-                            .frame(width: 58, alignment: .trailing)
-                    }
-                    SizeText(bytes: item.sizeBytes, isUpperBound: item.sizeIsUpperBound, emphasized: state != .off)
-                        .frame(width: 78, alignment: .trailing)
-                    if showsEntryControls {
-                        Button(action: discloseEntries) {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                                .frame(width: 22, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                if item.listsEntries {
+                    Text("\(item.entries.count.formatted()) \(item.entries.count == 1 ? "entry" : "entries")")
+                        .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .accessibilityIdentifier("cleanupExpand.\(item.id)")
-                        .accessibilityLabel(opensEntrySheet ? "View \(item.title) entries" : isExpanded ? "Hide \(item.title) entries" : "Preview \(item.title) entries")
-                        .accessibilityValue(opensEntrySheet ? "" : isExpanded ? "Expanded" : "Collapsed")
-                    }
+                        .monospacedDigit()
                 }
-                if showsEntryControls && !opensEntrySheet && !isExpanded { viewAllButton }
+                if item.needsFullDiskAccess {
+                    Text("No access")
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                } else if item.sizeBytes > 0 || item.entries.allSatisfy({ $0.sizeBytes != nil }) {
+                    SizeText(bytes: item.sizeBytes, isUpperBound: item.sizeIsUpperBound, emphasized: state != .off)
+                        .frame(minWidth: 78, alignment: .trailing)
+                } else {
+                    Text("—")
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .frame(minWidth: 78, alignment: .trailing)
+                        .help("Size unavailable")
+                        .accessibilityLabel("Size unavailable")
+                }
+                if item.listsEntries {
+                    Button(action: onToggleEntries) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .frame(width: 22, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(AppTheme.Colors.textSecondary)
+                    .accessibilityIdentifier("cleanupExpand.\(item.id)")
+                    .accessibilityLabel("\(isExpanded ? "Hide" : "Show") \(item.title) entries")
+                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                } else if reservesArrow {
+                    Color.clear.frame(width: 22, height: 24)
+                }
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 14)
-    }
-
-    private var viewAllButton: some View {
-        Button(action: onViewAll) {
-            Pill(text: "View All", symbolName: "list.bullet")
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("cleanupViewAll.\(item.id)")
-        .accessibilityLabel("View all \(item.title)")
-    }
-
-    private func previewRow(_ entry: CleanupEntry) -> some View {
-        HStack(spacing: 12) {
-            SelectionBox(state: model.isSelected(entry, in: item) ? .on : .off, isDisabled: item.isBlocked) {
-                model.setSelected(entry, in: item, !model.isSelected(entry, in: item))
-            }
-            .frame(width: 20, height: 22)
-            .accessibilityLabel("Select \(entry.title)")
-            .accessibilityIdentifier("cleanupPreviewEntry.\(entry.id)")
-            Text(entry.title)
-                .font(AppTheme.Typography.callout)
-                .lineLimit(1)
-                .help(entry.detail ?? entry.title)
-            Spacer(minLength: 8)
-            if let bytes = entry.sizeBytes {
-                SizeText(bytes: bytes, isUpperBound: item.sizeIsUpperBound)
-            } else {
-                Text("—")
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .help("Size unavailable")
-            }
-        }
-        .padding(.leading, 58)
-        .padding(.trailing, 44)
-        .padding(.vertical, 10)
-        .hoverHighlight()
-    }
-
-    private func discloseEntries() {
-        guard showsEntryControls else { return }
-        if opensEntrySheet {
-            onViewAll()
-            return
-        }
-        withAnimation(AppTheme.Motion.quick) { isExpanded.toggle() }
+        .padding(.vertical, 11)
     }
 
     private var symbolName: String {
@@ -227,5 +168,75 @@ struct CleanupItemRow: View {
         if item.id.contains("Updates") { return "arrow.down.circle" }
         if item.id.contains("Snapshots") { return "clock.arrow.circlepath" }
         return item.group.symbolName
+    }
+}
+
+/// One of an open item's entries: ticked or unticked on its own.
+struct CleanupEntryRow: View {
+    let model: CleanUpViewModel
+    let entry: CleanupEntry
+    let item: CleanupItem
+
+    private var isSelected: Bool { model.isSelected(entry, in: item) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SelectionBox(state: isSelected ? .on : .off, isDisabled: item.isBlocked, action: toggle)
+                .frame(width: 20, height: 22)
+                .accessibilityLabel("Select \(entry.title)")
+                .accessibilityIdentifier("cleanupEntry.\(entry.id)")
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(AppTheme.Typography.callout)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                // App caches are named after their app, which says more than their folder.
+                if item.id != "general.appCaches", let location {
+                    Text(location)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .help(entry.detail ?? entry.title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { if !item.isBlocked { toggle() } }
+
+            HStack(spacing: 8) {
+                if let bytes = entry.sizeBytes {
+                    SizeText(bytes: bytes, isUpperBound: item.sizeIsUpperBound, emphasized: isSelected)
+                } else {
+                    Text("—")
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .help("Size unavailable")
+                        .accessibilityLabel("Size unavailable")
+                }
+                // Under the item's arrow, so sizes line up.
+                if let location = entry.location {
+                    RevealButton(path: location.path)
+                        .frame(width: 22)
+                } else {
+                    Color.clear.frame(width: 22, height: 20)
+                }
+            }
+        }
+        .padding(.leading, 90)
+        .padding(.trailing, 14)
+        .padding(.vertical, 7)
+        .hoverHighlight()
+        .opacity(item.isBlocked ? 0.6 : 1)
+    }
+
+    /// Where it is, with the home folder as "~". Several places are separated by dots.
+    private var location: String? {
+        guard let detail = entry.detail, !detail.isEmpty else { return nil }
+        return detail.split(separator: "\n").map { (String($0) as NSString).abbreviatingWithTildeInPath }.joined(separator: " · ")
+    }
+
+    private func toggle() {
+        model.setSelected(entry, in: item, !isSelected)
     }
 }

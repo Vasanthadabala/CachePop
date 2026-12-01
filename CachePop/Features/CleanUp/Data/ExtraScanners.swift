@@ -40,7 +40,7 @@ nonisolated enum OldFiles {
 // MARK: - Safari and Mail
 
 extension GeneralScanner {
-    nonisolated static let safariCheck = BrowserDataScanner.safariCheck
+    nonisolated static let safariCheck = InUseCheck.runningApp(bundleIDPrefixes: ["com.apple.safari"], executableNames: ["Safari"], name: "Safari")
     nonisolated static let mailCheck = InUseCheck.runningApp(bundleIDPrefixes: ["com.apple.mail"], name: "Mail")
 
     /// Where Safari keeps its cache: the folder beside other apps' caches, and the Caches

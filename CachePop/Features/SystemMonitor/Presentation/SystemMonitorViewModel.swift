@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import Observation
-import SwiftUI
 
 /// Native popup clients explicitly describe visibility; AppKit's window occlusion flags
 /// do not reliably include popovers in a menu-bar-only app.
@@ -30,10 +29,8 @@ nonisolated struct MonitorDemand {
 }
 
 
-enum ProcessSort: String, CaseIterable, Identifiable {
+enum ProcessSort {
     case cpu, memory
-    var id: String { rawValue }
-    var title: String { self == .cpu ? "CPU" : "Memory" }
 }
 
 
@@ -105,6 +102,9 @@ final class SystemMonitorViewModel {
     @ObservationIgnored private var networkUsageNeedsSave = false
     @ObservationIgnored private var batteryHistoryTask: Task<Void, Never>?
     @ObservationIgnored private var lastBatteryHistoryRefresh: Date?
+    @ObservationIgnored private var lastBatteryReading: Date?
+    /// Whether charge readings may be missing: before this launch, or while none were taken.
+    @ObservationIgnored private var batteryHistoryHasGap = true
     /// When the charts last got a reading of each kind, to tell a pause from the next reading.
     @ObservationIgnored private var lastReading: Date?
     @ObservationIgnored private var lastNetworkRate: Date?
@@ -143,11 +143,13 @@ final class SystemMonitorViewModel {
         for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
     }
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Counts the reading loops started, so one that's ending knows whether another replaced it.
+    @ObservationIgnored private var loopRevision = 0
     @ObservationIgnored private var isSamplingDetails = false
     @ObservationIgnored private var isSamplingProcesses = false
 
     /// Starts sampling for `client` ("window", "section", "menu", `menuBarClient`, or "fans" while
-    /// fans are on a fixed speed). CPU/memory items preload processes while enabled.
+    /// fans are on a fixed speed). CPU/memory items preload processes, less often, while enabled.
     func begin(_ client: String) {
         clients[client, default: 0] += 1
         watchWindows()
@@ -178,10 +180,11 @@ final class SystemMonitorViewModel {
         previous?.cancel()
         isSamplingDetails = details
         isSamplingProcesses = demand.processes
+        loopRevision += 1
+        let revision = loopRevision
         task = Task(priority: .userInitiated) { [weak self, sampler] in
-            // Let the old loop cancel its commands before a new loop starts them again.
+            // Never two loops reading at once.
             await previous?.value
-            guard !Task.isCancelled else { return }
             let clock = ContinuousClock()
             var deadline = clock.now
             while !Task.isCancelled {
@@ -194,6 +197,9 @@ final class SystemMonitorViewModel {
                 do { try await clock.sleep(until: deadline, tolerance: .milliseconds(20)) }
                 catch { break }
             }
+            // A loop that replaced this one goes on using the sampler's commands and baselines.
+            // Cancelling them would empty the process lists every time a popup or page opens.
+            if let self, self.loopRevision != revision { return }
             await sampler.cancelPendingReadings()
         }
     }
@@ -255,15 +261,27 @@ final class SystemMonitorViewModel {
     }
 
     private func tick(includeDetails: Bool) async {
-        let visible = Self.hasVisibleMainWindow && clients["monitorDetails"] != nil
-        let request = MonitorReadRequest(processes: readingDemand.processes, details: includeDetails,
-                                         gpuProcesses: clients["gpuMenu"] != nil || clients["gpuMenuBar"] != nil || (visible && activePage == .gpu),
-                                         driveProcesses: clients["driveMenu"] != nil || clients["driveMenuBar"] != nil || (visible && activePage == .drive),
-                                         energyProcesses: clients["batteryMenu"] != nil || clients["batteryMenuBar"] != nil || (visible && activePage == .battery),
-                                         network: readingDemand.network)
-        let snapshot = await sampler.sample(request: request)
+        let snapshot = await sampler.sample(request: readRequest(
+            includeDetails: includeDetails, visibleMainWindow: Self.hasVisibleMainWindow))
         guard !Task.isCancelled else { return }
         apply(snapshot)
+    }
+
+    /// What the next reading should include, and how often to start the commands it needs.
+    func readRequest(includeDetails: Bool, visibleMainWindow: Bool) -> MonitorReadRequest {
+        let demand = readingDemand
+        let visible = visibleMainWindow && clients["monitorDetails"] != nil
+        let showsEnergy = clients["batteryMenu"] != nil || (visible && activePage == .battery)
+        return MonitorReadRequest(
+            processes: demand.processes, details: includeDetails,
+            gpuProcesses: clients["gpuMenu"] != nil || clients["gpuMenuBar"] != nil || (visible && activePage == .gpu),
+            // Only the Drive page lists these, and reading them means asking about every process.
+            driveProcesses: visible && activePage == .drive,
+            energyProcesses: showsEnergy || clients["batteryMenuBar"] != nil,
+            network: demand.network,
+            processInterval: demand.processView ? MonitorReadRequest.visibleProcessInterval : MonitorReadRequest.backgroundProcessInterval,
+            energyInterval: showsEnergy ? MonitorReadRequest.visibleEnergyInterval : MonitorReadRequest.backgroundEnergyInterval
+        )
     }
 
     func apply(_ snapshot: SystemSnapshot) {
@@ -365,12 +383,18 @@ final class SystemMonitorViewModel {
         lastNetworkUsageSave = historyNow()
     }
 
-    /// One background import per hour, including after wake. Never slows the live sampler.
+    /// Imports macOS's readings after launch, and after a gap in our own (such as sleep), at most
+    /// once an hour. While CachePop records every minute the log has nothing to add, and reading
+    /// it takes seconds of CPU time. Never slows the live sampler.
     private func refreshBatteryHistoryIfNeeded() {
         let now = historyNow()
-        guard let batteryHistoryReader, batteryHistoryTask == nil,
+        // The same gap that splits the chart.
+        if let last = lastBatteryReading, abs(now.timeIntervalSince(last)) > 90 { batteryHistoryHasGap = true }
+        lastBatteryReading = now
+        guard let batteryHistoryReader, batteryHistoryHasGap, batteryHistoryTask == nil,
               lastBatteryHistoryRefresh.map({ now.timeIntervalSince($0) >= 3_600 }) ?? true else { return }
         lastBatteryHistoryRefresh = now
+        batteryHistoryHasGap = false
         let interval = DateInterval(start: now.addingTimeInterval(-86_400), end: now)
         batteryHistoryTask = Task { [weak self] in
             let readings = await batteryHistoryReader.readings(in: interval)
@@ -468,16 +492,6 @@ final class SystemMonitorViewModel {
         case .serious: "Hot"
         case .critical: "Very hot"
         @unknown default: "Unknown"
-        }
-    }
-
-    var thermalExplanation: String {
-        switch thermalState {
-        case .nominal: "Running cool. Nothing is being slowed down."
-        case .fair: "A little warm. macOS may run fans faster or ease off background work."
-        case .serious: "Hot. macOS is slowing the chip to cool it down."
-        case .critical: "Very hot. macOS is slowing the chip a lot. Close heavy apps and let it cool."
-        @unknown default: ""
         }
     }
 

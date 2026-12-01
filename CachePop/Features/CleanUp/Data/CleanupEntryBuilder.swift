@@ -3,48 +3,40 @@ import Foundation
 /// Uses only paths already offered by a scanner. It never discovers additional cleanup roots.
 nonisolated enum CleanupEntryBuilder {
     static func populate(_ group: CleanupGroup, neverClean: NeverCleanList) -> CleanupGroup {
+        let folders = NeverCleanFolders(neverClean)
         var group = group
         group.items = group.items.map { item in
             guard item.entries.isEmpty, !item.isBlocked, !Task.isCancelled else { return item }
             var updated = item
-            updated.entries = entries(for: item, neverClean: neverClean)
+            updated.entries = entries(for: item, neverClean: folders)
             return updated
         }
         return group
     }
 
-    static func entries(for item: CleanupItem, neverClean: NeverCleanList) -> [CleanupEntry] {
+    static func entries(for item: CleanupItem, neverClean: NeverCleanFolders) -> [CleanupEntry] {
         // Erase/Delete choices and model manifests with shared blobs are atomic.
         guard item.actions.count == 1,
               !(item.id.hasPrefix("dev.ollama.") && item.id != "dev.ollama.unused") else { return [] }
         let action = item.defaultAction
+        // A single file or folder is the whole item, which the scan has already measured.
+        func measured(_ urls: [URL]) -> Int64? { urls.count == 1 ? item.sizeBytes : nil }
         switch action.operation {
         case .command:
             // Tool scanners supply entries when the tool supports individual targets.
             return []
         case .delete(let urls):
-            if item.group == .browsers {
-                // Keep SQLite databases, WAL/SHM/journal files and the same profile together.
-                let profiles = Dictionary(grouping: urls) { url in
-                    let parent = url.deletingLastPathComponent()
-                    return parent.lastPathComponent == "Network" ? parent.deletingLastPathComponent() : parent
-                }
-                return sorted(profiles.compactMap { profile, files in
-                    make(title: profile.lastPathComponent, urls: files, operation: .delete(files),
-                         actionID: action.id, neverClean: neverClean, location: profile)
-                })
-            }
             return sorted(urls.compactMap { url in
                 // The stamp travels with its entry, so it's still checked when only some are chosen.
                 make(title: name(url, item: item), urls: [url], operation: .delete([url]),
-                     actionID: action.id, neverClean: neverClean, location: url,
+                     actionID: action.id, neverClean: neverClean, location: url, measured: measured(urls),
                      changeStamps: item.changeStamps[url.path].map { [url.path: $0] } ?? [:])
             })
         case .moveToTrash(let urls):
             return sorted(urls.compactMap { url in
                 guard neverClean.protectedFolders(inside: url).isEmpty else { return nil }
                 return make(title: name(url, item: item), urls: [url], operation: .moveToTrash([url]),
-                            actionID: action.id, neverClean: neverClean, location: url)
+                            actionID: action.id, neverClean: neverClean, location: url, measured: measured(urls))
             })
         case .deleteContents(let folders):
             if item.inUseCheck == .appCacheOwners {
@@ -67,16 +59,17 @@ nonisolated enum CleanupEntryBuilder {
     }
 
     private static func make(title: String, urls: [URL], operation: CleanupOperation,
-                             actionID: String, neverClean: NeverCleanList, location: URL?,
+                             actionID: String, neverClean: NeverCleanFolders, location: URL?,
+                             measured: Int64? = nil,
                              changeStamps: [String: FileStamp] = [:]) -> CleanupEntry? {
         guard !Task.isCancelled else { return nil }
         let kept = urls.filter { !neverClean.protects($0) }
         guard kept.count == urls.count, !kept.isEmpty else { return nil }
-        let bytes = kept.reduce(Int64(0)) { total, url in
+        let bytes = measured ?? kept.reduce(Int64(0)) { total, url in
             let protected = DirectorySizer.size(ofAll: neverClean.protectedFolders(inside: url)).bytes
             return total + max(DirectorySizer.size(of: url).bytes - protected, 0)
         }
-        // Empty files can still belong to a meaningful database or a selected cache folder.
+        // Empty files can still belong to a selected cache folder.
         let paths = kept.map(\.path).sorted()
         return CleanupEntry(id: paths.joined(separator: "\n"), title: title,
                             detail: paths.joined(separator: "\n"), sizeBytes: bytes,

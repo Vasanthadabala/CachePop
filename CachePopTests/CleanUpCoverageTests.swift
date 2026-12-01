@@ -300,8 +300,12 @@ struct DownloadsSectionTests {
         let fixture = try Fixture()
         try fixture.file("Downloads/A.dmg")
         try fixture.file("Downloads/B.pkg")
-        #expect(fixture.downloadsItem(["A.dmg"]).download == fixture.url("Downloads/A.dmg"))
-        #expect(fixture.downloadsItem(["A.dmg", "B.pkg"]).download == nil)
+        let smallest = fixture.downloadsItem(["A.dmg", "B.pkg"])
+        let single = CleanupItem(id: "downloads.file.A.dmg", group: .downloads, title: "A.dmg", explanation: "", sizeBytes: 1,
+                                 actions: fixture.downloadsItem(["A.dmg"]).actions, isRecommended: false)
+        #expect(single.download == fixture.url("Downloads/A.dmg"))
+        #expect(smallest.download == nil)
+        #expect(fixture.downloadsItem(["A.dmg"]).download == nil, "The row for the smallest downloads can hold just one")
 
         let backup = CleanupItem(id: "devices.backup", group: .devices, title: "Backup", explanation: "", sizeBytes: 1,
                                  actions: [CleanupAction(id: "trash", title: "", operation: .moveToTrash([fixture.url("Backup")]),

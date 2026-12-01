@@ -111,15 +111,17 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         guard let button = items[kind]?.button else { return }
         switch kind {
         case .cachePop:
-            if values[kind] == nil { button.image = MenuBarLabel.glyph; values[kind] = "CachePop" }
+            guard values[kind] == nil else { return }
+            values[kind] = "CachePop"
+            button.image = MenuBarLabel.glyph
             button.setAccessibilityLabel("CachePop")
             button.toolTip = "CachePop. Click to open."
         case .temperature:
             let value = SystemMonitorViewModel.menuBarTemperature(model.monitor.snapshot) ?? "—"
-            if values[kind] != value {
-                values[kind] = value
-                button.image = MenuBarItemLayout.image(width: kind.width) { TemperatureStatusReading(value: value) }
-            }
+            // Only on a change: setting a tooltip again also hides the one on screen.
+            guard values[kind] != value else { return }
+            values[kind] = value
+            button.image = TemperatureMenuBarLabel.image(value)
             button.setAccessibilityLabel("Chip temperature, \(value)")
             button.setAccessibilityValue(value)
             button.toolTip = "Temperature: \(value). Click for details."

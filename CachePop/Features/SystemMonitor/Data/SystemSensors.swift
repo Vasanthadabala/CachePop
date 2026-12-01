@@ -238,7 +238,6 @@ nonisolated enum BatteryReader {
             adapterWatts: capacity(adapter["Watts"] as? Int),
             adapterVoltage: (adapter["AdapterVoltage"] as? Int).flatMap { BatterySample.electrical(voltageMillivolts: $0, milliamps: nil).voltage },
             adapterAmperage: (adapter["Current"] as? Int).flatMap { BatterySample.electrical(voltageMillivolts: nil, milliamps: $0).current },
-            isFullyCharged: properties["FullyCharged"] as? Bool ?? false,
             isChargingPaused: pluggedIn && !charging && current < maximum && (charger["NotChargingReason"] as? Int ?? 0) != 0
         )
     }

@@ -1,5 +1,3 @@
-import AppKit
-import Darwin
 import Foundation
 
 /// Everything a scan or clean touches. `.live` is the real Mac; tests build their own.

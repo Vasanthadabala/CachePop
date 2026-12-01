@@ -406,7 +406,11 @@ struct FunctionalAuditUninstallTests {
         #expect(!model.isConfirming, "there is nothing to confirm")
         #expect(model.errorMessage?.contains("administrator") == true)
 
-        model.errorMessage = nil
+        // It can also stop being movable while the confirmation is open.
+        manager.movable = true
+        model.requestUninstall()
+        #expect(model.isConfirming)
+        manager.movable = false
         model.confirmUninstall()
         try await Task.sleep(for: .milliseconds(50))
         try await waitFor { !model.isUninstalling }

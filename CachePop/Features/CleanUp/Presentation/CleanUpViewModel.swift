@@ -13,17 +13,30 @@ final class CleanUpViewModel {
     }
 
     private(set) var phase: Phase = .start
-    private(set) var result: CleanupScanResult = .empty
+    private(set) var result: CleanupScanResult = .empty {
+        didSet { savedSelections = nil }
+    }
     /// Groups that have finished scanning, for the live scanning list.
     private(set) var finishedGroups: [CleanupGroupKind: CleanupGroup] = [:]
 
-    private(set) var selectedIDs: Set<String> = []
+    private(set) var selectedIDs: Set<String> = [] {
+        didSet { savedSelections = nil }
+    }
     /// Remembered per item even while unticked, so switching Erase/Delete isn't lost.
-    private(set) var chosenActionIDs: [String: String] = [:]
+    private(set) var chosenActionIDs: [String: String] = [:] {
+        didSet { savedSelections = nil }
+    }
     /// Missing means all entries when the parent is selected; an empty set selects none.
-    private(set) var selectedEntryIDs: [String: Set<String>] = [:]
+    private(set) var selectedEntryIDs: [String: Set<String>] = [:] {
+        didSet { savedSelections = nil }
+    }
+    /// `selections`, until something it depends on changes. The page reads it over a dozen times
+    /// per tick, and with thousands of old logs ticked, building it each time took 100 ms.
+    @ObservationIgnored private var savedSelections: [CleanupSelection]?
 
     var isConfirming = false
+    /// The category whose dialog is open.
+    var openedGroup: CleanupGroupKind?
 
     private(set) var cleaningIndex = 0
     private(set) var cleaningTotal = 0
@@ -46,6 +59,8 @@ final class CleanUpViewModel {
     @ObservationIgnored private var scanRevision = UUID()
     @ObservationIgnored private var resetWhenIdle = false
     @ObservationIgnored private var isRefreshingRunningApps = false
+    /// An app opened or quit during a refresh, which may have missed it.
+    @ObservationIgnored private var needsAnotherRefresh = false
 
     isolated deinit { task?.cancel() }
 
@@ -64,8 +79,9 @@ final class CleanUpViewModel {
         finishedGroups = [:]
         result = .empty
         report = nil
-        // A confirmation left open (⌘R while it shows) must not reappear over the new results.
+        // A dialog left open (⌘R while it shows) must not reappear over the new results.
         isConfirming = false
+        openedGroup = nil
         withAnimation(.easeOut(duration: 0.2)) { phase = .scanning }
 
         let settings = settingsProvider()
@@ -102,9 +118,20 @@ final class CleanUpViewModel {
     }
 
     func refreshRunningApps() async {
-        guard phase == .review, !isRefreshingRunningApps else { return }
+        guard phase == .review else { return }
+        guard !isRefreshingRunningApps else {
+            needsAnotherRefresh = true
+            return
+        }
         isRefreshingRunningApps = true
         defer { isRefreshingRunningApps = false }
+        repeat {
+            needsAnotherRefresh = false
+            await refreshRunningAppsOnce()
+        } while needsAnotherRefresh && phase == .review && !Task.isCancelled
+    }
+
+    private func refreshRunningAppsOnce() async {
         let revision = scanRevision
         let before = result
         let updated = await engine.refreshRunningApps(in: before)
@@ -118,8 +145,15 @@ final class CleanUpViewModel {
 
     // MARK: Selection
 
-    var visibleGroups: [CleanupGroup] {
-        result.groups.filter { !$0.items.isEmpty || !$0.notes.isEmpty }
+    /// The categories with something in them, one row each.
+    var listedGroups: [CleanupGroup] {
+        result.groups.filter { !$0.items.isEmpty }
+    }
+
+    /// What the scan has to say about categories with nothing to list, such as Xcode not being
+    /// installed.
+    var unlistedNotes: [String] {
+        result.groups.filter(\.items.isEmpty).flatMap(\.notes)
     }
 
     func isSelected(_ item: CleanupItem) -> Bool {
@@ -206,19 +240,17 @@ final class CleanUpViewModel {
         selectableItems(in: group).reduce(0) { $0 + selectedBytes(for: $1) }
     }
 
-    /// Groups the user folded away in the review list.
-    var collapsedGroups: Set<CleanupGroupKind> = []
-
-    func toggleCollapsed(_ kind: CleanupGroupKind) {
-        if collapsedGroups.contains(kind) { collapsedGroups.remove(kind) } else { collapsedGroups.insert(kind) }
-    }
-
     var selections: [CleanupSelection] {
-        result.allItems
+        // Read even when the answer is saved, so the views that show it still follow them.
+        _ = (result, selectedIDs, chosenActionIDs, selectedEntryIDs)
+        if let savedSelections { return savedSelections }
+        let selections = result.allItems
             .filter { selectedIDs.contains($0.id) && !$0.isBlocked }
             .flatMap { item in
                 item.scopedSelections(entryIDs: Set(selectedEntries(for: item).map(\.id)), actionID: action(for: item).id)
             }
+        savedSelections = selections
+        return selections
     }
 
     var selectedBytes: Int64 {
@@ -249,6 +281,8 @@ final class CleanUpViewModel {
 
     func requestClean() {
         guard !selections.isEmpty else { return }
+        // ⇧⌘⌫ works while a category's dialog is open: the confirmation takes its place.
+        openedGroup = nil
         isConfirming = true
     }
 
@@ -300,6 +334,8 @@ final class CleanUpViewModel {
             for index in result.groups.indices {
                 result.groups[index].items.removeAll { $0.id == item.id }
             }
+            // Nothing is left to show in its dialog.
+            if !listedGroups.contains(where: { $0.kind == openedGroup }) { openedGroup = nil }
         }
     }
 
@@ -345,7 +381,7 @@ final class CleanUpViewModel {
         selectedIDs = []
         chosenActionIDs = [:]
         selectedEntryIDs = [:]
-        collapsedGroups = []
+        openedGroup = nil
         isConfirming = false
         cleaningIndex = 0
         cleaningTotal = 0
@@ -362,6 +398,7 @@ final class CleanUpViewModel {
     /// A clean or restoration must finish before its report and recovery data are released.
     func resetForNavigation() {
         isConfirming = false
+        openedGroup = nil
         guard phase != .cleaning, !isPuttingBack else {
             resetWhenIdle = true
             return

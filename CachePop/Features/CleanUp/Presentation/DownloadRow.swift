@@ -95,9 +95,10 @@ struct DownloadColumns: View {
 }
 
 extension CleanupItem {
-    /// The file or folder, when this is a single download.
+    /// The file or folder, when this is a row for one download. The row for the smallest ones
+    /// isn't, even with only one in it.
     var download: URL? {
-        guard group == .downloads, case .moveToTrash(let urls) = defaultAction.operation, urls.count == 1 else { return nil }
+        guard id.hasPrefix(DownloadsScanner.fileIDPrefix), case .moveToTrash(let urls) = defaultAction.operation, urls.count == 1 else { return nil }
         return urls.first
     }
 }

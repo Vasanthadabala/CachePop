@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import XCTest
 
 /// Repeatable fixture workload; samples the app, not the XCTest runner.

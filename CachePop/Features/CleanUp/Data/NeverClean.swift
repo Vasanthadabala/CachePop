@@ -1,27 +1,52 @@
 import Foundation
 
-nonisolated extension NeverCleanList {
-    private var folderKeys: [String] { folders.map(Self.key) }
+/// The Never Clean folders, looked up once to check many files. Looking them up again for every
+/// file made a scan with one listed folder take many times longer. Make a new one for each group
+/// scanned and each item cleaned. The file being checked is always looked up at that moment.
+nonisolated struct NeverCleanFolders: Sendable {
+    private let folders: [(url: URL, key: String, prefix: String)]
+
+    init(_ list: NeverCleanList) {
+        folders = list.folders.map { url in
+            let key = Self.key(url)
+            return (url, key, key + "/")
+        }
+    }
+
+    /// Whether `url` is one of the folders or inside one and, if it isn't, which of them are
+    /// strictly inside it.
+    func relation(to url: URL) -> (isProtected: Bool, inside: [URL]) {
+        // Called for every file a clean removes; skip the `realpath` when there's nothing to match.
+        guard !folders.isEmpty else { return (false, []) }
+        let target = Self.key(url)
+        if protects(key: target) { return (true, []) }
+        return (false, folders(insideKey: target))
+    }
 
     /// True when `url` is one of the folders, or inside one.
     func protects(_ url: URL) -> Bool {
-        // Called for every file a clean removes; skip the `realpath` when there's nothing to match.
-        guard !folders.isEmpty else { return false }
-        let target = Self.key(url)
-        return folderKeys.contains { target == $0 || target.hasPrefix($0 + "/") }
+        !folders.isEmpty && protects(key: Self.key(url))
     }
 
     /// Listed folders strictly inside `url`.
     func protectedFolders(inside url: URL) -> [URL] {
-        guard !folders.isEmpty else { return [] }
-        let parent = Self.key(url)
-        return zip(folders, folderKeys).filter { $0.1.hasPrefix(parent + "/") }.map(\.0)
+        folders.isEmpty ? [] : folders(insideKey: Self.key(url))
     }
 
     /// True when a tool working in `folder` would touch the list: the folder is listed, is
     /// inside a listed folder, or holds one.
     func covers(_ folder: URL) -> Bool {
-        protects(folder) || !protectedFolders(inside: folder).isEmpty
+        let relation = relation(to: folder)
+        return relation.isProtected || !relation.inside.isEmpty
+    }
+
+    private func protects(key: String) -> Bool {
+        folders.contains { key == $0.key || key.hasPrefix($0.prefix) }
+    }
+
+    private func folders(insideKey key: String) -> [URL] {
+        let prefix = key + "/"
+        return folders.filter { $0.key.hasPrefix(prefix) }.map(\.url)
     }
 
     /// Lowercased canonical path. Follows symlinks in the parent but not the last component,
@@ -34,17 +59,41 @@ nonisolated extension NeverCleanList {
         let path = parent.hasSuffix("/") ? parent + name : parent + "/" + name
         return path.lowercased()
     }
+}
+
+nonisolated extension NeverCleanList {
+    // For one path. To check many, make one `NeverCleanFolders` and use it for all of them.
+    func protects(_ url: URL) -> Bool { NeverCleanFolders(self).protects(url) }
+    func covers(_ folder: URL) -> Bool { NeverCleanFolders(self).covers(folder) }
+
+    /// Which of `urls` are one of the folders, or inside one. Off the caller's actor.
+    @concurrent
+    func protected(among urls: [URL]) async -> Set<URL> {
+        let folders = NeverCleanFolders(self)
+        return Set(urls.filter(folders.protects))
+    }
+
+    /// True when `item` was skipped by ID: its own, its parent row's, or the other ID its
+    /// simulator goes by.
+    func skips(_ item: CleanupItem) -> Bool {
+        itemIDs.contains(item.id)
+            || item.parentID.map(itemIDs.contains) == true
+            || SimulatorScanner.otherID(of: item.id).map(itemIDs.contains) == true
+    }
 
     // MARK: Scan results
 
     /// Hides listed items, and takes listed folders out of every item that touches them.
     func apply(to group: CleanupGroup) -> CleanupGroup {
         guard !isEmpty else { return group }
+        let listed = NeverCleanFolders(self)
         var kept: [CleanupItem] = []
         var hidden = 0
 
         for item in group.items {
-            if itemIDs.contains(item.id) || item.parentID.map(itemIDs.contains) == true {
+            // A stopped scan's results are thrown away. Nothing unchecked may get through.
+            guard !Task.isCancelled else { break }
+            if skips(item) {
                 hidden += 1
                 continue
             }
@@ -52,7 +101,7 @@ nonisolated extension NeverCleanList {
                 kept.append(item)
                 continue
             }
-            switch adjusted(item) {
+            switch adjusted(item, listed: listed) {
             case .unchanged: kept.append(item)
             case .changed(let updated): kept.append(updated)
             case .removed: hidden += 1
@@ -73,50 +122,41 @@ nonisolated extension NeverCleanList {
         case removed
     }
 
-    private func adjusted(_ item: CleanupItem) -> Adjustment {
+    private func adjusted(_ item: CleanupItem, listed: NeverCleanFolders) -> Adjustment {
         // A tool can't be told to leave one folder alone, so its item is left out as a whole.
-        if item.affectedFolders.contains(where: covers) { return .removed }
+        if item.affectedFolders.contains(where: listed.covers) { return .removed }
 
         var excludedBytes: Int64 = 0
         var touched = false
         var actions: [CleanupAction] = []
-        // Companion files captured in one entry (for example a browser profile's SQLite
-        // databases) must stay together when any one of them is protected.
-        let protectedEntryPaths = Set(item.entries.flatMap { entry -> [URL] in
-            guard case .delete(let urls) = entry.operations[item.defaultAction.id], urls.count > 1,
-                  urls.contains(where: protects) else { return [] }
-            return urls
-        })
 
         for action in item.actions {
-            var operation = action.operation
-            switch action.operation {
-            case .delete(let urls):
-                let kept = urls.filter { !protects($0) && !protectedEntryPaths.contains($0) }
-                if action.id == item.defaultAction.id {
-                    excludedBytes += DirectorySizer.size(ofAll: urls.filter { !kept.contains($0) }).bytes
-                    excludedBytes += kept.flatMap(protectedFolders(inside:)).reduce(0) { $0 + DirectorySizer.size(of: $1).bytes }
+            // In one pass: an item can hold thousands of files, such as old logs.
+            func split(_ urls: [URL], keepsFoldersInside: Bool) -> [URL] {
+                var kept: [URL] = []
+                var excluded: [URL] = []
+                for url in urls {
+                    let relation = listed.relation(to: url)
+                    if relation.isProtected || (!keepsFoldersInside && !relation.inside.isEmpty) {
+                        excluded.append(url)
+                    } else {
+                        kept.append(url)
+                        excluded += relation.inside
+                    }
                 }
-                touched = touched || kept.count != urls.count || kept.contains { !protectedFolders(inside: $0).isEmpty }
-                operation = .delete(kept)
-            case .deleteContents(let folders):
-                let kept = folders.filter { !protects($0) }
+                touched = touched || !excluded.isEmpty
                 if action.id == item.defaultAction.id {
-                    excludedBytes += DirectorySizer.size(ofAll: folders.filter(protects)).bytes
-                    excludedBytes += kept.flatMap(protectedFolders(inside:)).reduce(0) { $0 + DirectorySizer.size(of: $1).bytes }
+                    excludedBytes += excluded.reduce(0) { $0 + DirectorySizer.size(of: $1).bytes }
                 }
-                touched = touched || kept.count != folders.count || kept.contains { !protectedFolders(inside: $0).isEmpty }
-                operation = .deleteContents(kept)
-            case .moveToTrash(let urls):
-                // A folder can't be half moved to the Trash, so one holding a listed folder stays.
-                let kept = urls.filter { !protects($0) && protectedFolders(inside: $0).isEmpty }
-                if action.id == item.defaultAction.id {
-                    excludedBytes += DirectorySizer.size(ofAll: urls.filter { !kept.contains($0) }).bytes
-                }
-                touched = touched || kept.count != urls.count
-                operation = .moveToTrash(kept)
-            case .command:
-                break
+                return kept
+            }
+
+            let operation: CleanupOperation = switch action.operation {
+            case .delete(let urls): .delete(split(urls, keepsFoldersInside: true))
+            case .deleteContents(let folders): .deleteContents(split(folders, keepsFoldersInside: true))
+            // A folder can't be half moved to the Trash, so one holding a listed folder stays.
+            case .moveToTrash(let urls): .moveToTrash(split(urls, keepsFoldersInside: false))
+            case .command: action.operation
             }
             actions.append(CleanupAction(id: action.id, title: action.title, operation: operation,
                                          regeneration: action.regeneration, explanation: action.explanation))

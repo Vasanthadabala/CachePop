@@ -51,12 +51,10 @@ nonisolated struct MonitorStatus: Identifiable, Equatable {
 
 /// Only numeric monitoring fields are retained; process names and file paths are never logged.
 nonisolated struct MonitorLogRecord: Sendable {
-    let date: Date
     let values: [String]
     static let header = ["time", "cpu_percent", "memory_used_bytes", "memory_total_bytes", "memory_pressure", "swap_bytes", "drive_read_bytes_per_second", "drive_write_bytes_per_second", "network_download_bytes_per_second", "network_upload_bytes_per_second", "chip_celsius", "memory_celsius", "drive_celsius", "battery_celsius", "battery_percent", "battery_health_percent", "fan_rpm"]
 
     init(snapshot: SystemSnapshot, date: Date = Date()) {
-        self.date = date
         func number(_ value: Double?) -> String {
             value.map { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? ""
         }

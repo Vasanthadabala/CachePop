@@ -3,9 +3,15 @@ import Foundation
 /// Best-effort recovery of charge observations in macOS's power-event log.
 /// This log is sparse: it is not System Settings' private, continuous battery database.
 nonisolated struct PowerLogBatteryHistoryReader: BatteryChargeHistoryReading {
+    private static let chargeLabel = "Charge:"
     let runner: any CommandRunning
 
-    init(runner: any CommandRunning = ProcessCommandRunner(stopsWhenCancelled: true, maximumOutputBytes: 33_554_432)) {
+    /// `pmset` takes about 5 seconds of CPU time to print a log of 10 MB or more, with only a
+    /// few hundred lines that mention the charge. Keep just those, at a low priority.
+    init(runner: any CommandRunning = ProcessCommandRunner(
+        stopsWhenCancelled: true, maximumOutputBytes: 4_194_304,
+        keepsLinesContaining: Self.chargeLabel, qualityOfService: .utility
+    )) {
         self.runner = runner
     }
 
@@ -13,7 +19,7 @@ nonisolated struct PowerLogBatteryHistoryReader: BatteryChargeHistoryReading {
     func readings(in interval: DateInterval) async -> [BatteryChargeReading] {
         let command = ToolCommand(executable: URL(fileURLWithPath: "/usr/bin/pmset"), arguments: ["-g", "log"],
                                   environment: ["LC_ALL": "C"])
-        guard let output = try? await runner.run(command, timeout: 20), output.succeeded,
+        guard let output = try? await runner.run(command, timeout: 60), output.succeeded,
               !Task.isCancelled else { return [] }
         return Self.parse(output.stdout, in: interval)
     }
@@ -26,12 +32,13 @@ nonisolated struct PowerLogBatteryHistoryReader: BatteryChargeHistoryReading {
         formatter.isLenient = false
         var values: [BatteryChargeReading] = []
         for line in output.split(separator: "\n") {
-            guard let charge = line.range(of: "Charge:"), line.count >= 25,
+            guard let charge = line.range(of: chargeLabel), line.count >= 25,
                   let date = formatter.date(from: String(line.prefix(25))),
                   date >= interval.start, date <= interval.end else { continue }
             let suffix = line[charge.upperBound...].drop(while: { $0.isWhitespace })
             let digits = suffix.prefix(while: { $0.isASCII && $0.isNumber })
-            guard suffix.dropFirst(digits.count).first == "%",
+            // "(Charge:80%)" when the Mac sleeps or wakes, "(Charge: 80)" in summaries.
+            guard let end = suffix.dropFirst(digits.count).first, end == "%" || end == ")",
                   let percent = Int(digits), (0...100).contains(percent) else { continue }
             values.append(BatteryChargeReading(date: date, percent: percent))
         }

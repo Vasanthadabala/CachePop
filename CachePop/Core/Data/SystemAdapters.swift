@@ -10,6 +10,11 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
     var stopsWhenCancelled = false
     /// A malformed or noisy tool must not grow the app without bound.
     var maximumOutputBytes = 16 * 1_024 * 1_024
+    /// Keeps only the output lines containing this text, as they arrive, so a tool that prints
+    /// megabytes to find a few lines never fills memory. The limit above then covers what's kept.
+    var keepsLinesContaining: String?
+    /// Below `.default`, the tool gives way to whatever the user is doing.
+    var qualityOfService: QualityOfService = .default
 
     func run(_ command: ToolCommand, timeout: TimeInterval) async throws -> CommandOutput {
         let running = RunningProcess()
@@ -23,6 +28,8 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
 
     private func launch(_ command: ToolCommand, timeout: TimeInterval, running: RunningProcess) async throws -> CommandOutput {
         let outputLimit = max(1, maximumOutputBytes)
+        let lineText = keepsLinesContaining
+        let qualityOfService = qualityOfService
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 func execute() throws -> CommandOutput {
@@ -31,6 +38,7 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
                     let deadline = DispatchTime.now() + timeout
                     process.executableURL = command.executable
                     process.arguments = command.arguments
+                    process.qualityOfService = qualityOfService
                     if !command.environment.isEmpty {
                         process.environment = ProcessInfo.processInfo.environment
                             .merging(command.environment) { _, new in new }
@@ -67,7 +75,8 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
                     return try Self.collect(
                         process: process, stdout: outPipe.fileHandleForReading.fileDescriptor,
                         stderr: errPipe.fileHandleForReading.fileDescriptor, deadline: deadline,
-                        finished: finished, running: running, outputLimit: outputLimit
+                        finished: finished, running: running, outputLimit: outputLimit,
+                        filter: lineText.flatMap(LineFilter.init)
                     )
                 }
                 // Finish closing pipes and reaping the child before callers can launch another.
@@ -80,8 +89,9 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
     /// releases all reader resources even if a grandchild keeps its pipe ends open.
     private static func collect(
         process: Process, stdout: Int32, stderr: Int32, deadline: DispatchTime,
-        finished: DispatchSemaphore, running: RunningProcess, outputLimit: Int
+        finished: DispatchSemaphore, running: RunningProcess, outputLimit: Int, filter: LineFilter?
     ) throws -> CommandOutput {
+        var filter = filter
         var streams = [pollfd(fd: stdout, events: Int16(POLLIN), revents: 0),
                        pollfd(fd: stderr, events: Int16(POLLIN), revents: 0)]
         for stream in streams {
@@ -112,10 +122,17 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
                     Darwin.read(streams[index].fd, bytes.baseAddress!, bytes.count)
                 }
                 if count > 0 {
-                    guard count <= outputLimit - output[0].count - output[1].count else {
-                        throw CommandError.outputLimitExceeded
+                    if index == 0, filter != nil {
+                        filter?.append(buffer.prefix(count))
+                        guard (filter?.count ?? 0) <= outputLimit - output[1].count else {
+                            throw CommandError.outputLimitExceeded
+                        }
+                    } else {
+                        guard count <= outputLimit - output[0].count - output[1].count - (filter?.count ?? 0) else {
+                            throw CommandError.outputLimitExceeded
+                        }
+                        output[index].append(contentsOf: buffer.prefix(count))
                     }
-                    output[index].append(contentsOf: buffer.prefix(count))
                 } else if count == 0 {
                     streams[index].fd = -1
                 } else if errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
@@ -123,9 +140,46 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
                 }
             }
         }
+        if var filter { output[0] = filter.finish() }
         return CommandOutput(status: process.terminationStatus,
                              stdout: String(decoding: output[0], as: UTF8.self),
                              stderr: String(decoding: output[1], as: UTF8.self))
+    }
+
+    /// Keeps the lines that contain some text. Holds those and the line still arriving.
+    struct LineFilter {
+        private static let newline = UInt8(ascii: "\n")
+        private let text: Data
+        private var kept = Data()
+        private var partial = Data()
+
+        /// nil for empty text, which every line would contain.
+        init?(_ text: String) {
+            guard !text.isEmpty else { return nil }
+            self.text = Data(text.utf8)
+        }
+
+        /// How many bytes it's holding.
+        var count: Int { kept.count + partial.count }
+
+        mutating func append(_ bytes: some Collection<UInt8>) {
+            partial.append(contentsOf: bytes)
+            guard let end = partial.lastIndex(of: Self.newline) else { return }
+            var lines = partial[...end]
+            while let match = lines.range(of: text) {
+                let start = lines[..<match.lowerBound].lastIndex(of: Self.newline).map { $0 + 1 } ?? lines.startIndex
+                let stop = lines[match.upperBound...].firstIndex(of: Self.newline).map { $0 + 1 } ?? lines.endIndex
+                kept.append(lines[start..<stop])
+                lines = lines[stop...]
+            }
+            partial = Data(partial[(end + 1)...])
+        }
+
+        /// Everything kept, including a last line with no newline after it.
+        mutating func finish() -> Data {
+            if !partial.isEmpty { append(CollectionOfOne(Self.newline)) }
+            return kept
+        }
     }
 
     /// The launched tool, so cancellation (from another thread) can stop it. Lock-protected.
@@ -215,15 +269,6 @@ nonisolated struct VolumeSpaceMeter: SpaceMeasuring {
         let url = URL(fileURLWithPath: volumeURL.path)
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage
-    }
-
-    /// Available for important usage minus what's free outright.
-    func purgeableBytes() -> Int64? {
-        let url = URL(fileURLWithPath: volumeURL.path)
-        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
-              let important = values.volumeAvailableCapacityForImportantUsage,
-              let free = values.volumeAvailableCapacity else { return nil }
-        return max(important - Int64(free), 0)
     }
 }
 
@@ -320,5 +365,3 @@ nonisolated struct LiveAppCatalog: AppCataloging {
         return registered.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 }
-
-// MARK: - Environment

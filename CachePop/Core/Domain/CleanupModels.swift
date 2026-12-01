@@ -11,7 +11,6 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
     case leftovers
     case general
     case downloads
-    case browsers
 
     var id: String { rawValue }
 
@@ -24,7 +23,6 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .leftovers:       "Deleted apps & projects"
         case .general:         "App caches, logs & Trash"
         case .downloads:       "Downloads"
-        case .browsers:        "Browser history & cookies"
         }
     }
 
@@ -37,7 +35,6 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .leftovers:       "app.dashed"
         case .general:         "archivebox"
         case .downloads:       "arrow.down.circle"
-        case .browsers:        "safari"
         }
     }
 
@@ -51,7 +48,6 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .leftovers:       "Data and broken login items left by apps you've deleted, and coding tools' data for projects you've removed"
         case .general:         "App and macOS caches, Safari's cache, Mail attachments, old logs, Time Machine snapshots and the Trash"
         case .downloads:       "Every file and folder in your Downloads folder, largest first. Never ticked for you"
-        case .browsers:        "History and cookies in Safari, Chrome, Firefox, Brave, Edge, Arc and Vivaldi. Never ticked for you"
         }
     }
 }
@@ -178,6 +174,24 @@ nonisolated enum InUseCheck: Sendable, Equatable {
         }
     }
 
+    /// Whether its answer depends on which apps and tools are running.
+    var readsProcesses: Bool {
+        switch self {
+        case .none, .simulator, .simulatorSet, .anySimulator: false
+        case .buildTools, .appBuild, .gradleDaemon, .runningApp, .appCacheOwners, .openAppCaches, .androidEmulator: true
+        }
+    }
+
+    /// The simulator sets its answer depends on.
+    var simulatorSets: [SimulatorDeviceSet] {
+        switch self {
+        case .simulator: [.standard]
+        case .simulatorSet(let set): [set]
+        case .anySimulator: [.standard, .testing, .previews]
+        default: []
+        }
+    }
+
     /// Each cache folder's app is checked again right before that folder is emptied.
     var checksCacheOwners: Bool {
         switch self {
@@ -207,7 +221,6 @@ nonisolated struct CleanupEntry: Identifiable, Sendable, Equatable {
     /// Scoped versions of the parent item's actions, keyed by the same action IDs.
     let operations: [String: CleanupOperation]
     var location: URL? = nil
-    var inUseCheck: InUseCheck? = nil
     /// The parent item's `changeStamps` for this entry's files, by path.
     var changeStamps: [String: FileStamp] = [:]
 }
@@ -318,15 +331,15 @@ nonisolated enum RecommendationPolicy {
     /// again, and SwiftPM and pip download theirs again.
     static let tickedDeveloperCaches: Set<String> = ["dev.clangModules", "dev.swiftpm", "dev.pip"]
 
-    /// `threshold` comes from Settings; nil skips the size rule. The other developer caches,
-    /// downloads and browser history and cookies always require manual selection.
+    /// `threshold` comes from Settings; nil skips the size rule. The other developer caches
+    /// and downloads always require manual selection.
     static func apply(to item: CleanupItem, threshold: Int64? = largeDownloadThreshold) -> CleanupItem {
         var item = item
         if tickedDeveloperCaches.contains(item.id) {
             item.isRecommended = true
             return item
         }
-        if item.group == .developerCaches || item.group == .downloads || item.group == .browsers {
+        if item.group == .developerCaches || item.group == .downloads {
             item.isRecommended = false
             return item
         }

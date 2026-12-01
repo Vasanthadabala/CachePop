@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// Status buttons reserve their entire width, including the native side insets.
 /// Values can change their font size, but never the position of neighboring buttons.
@@ -10,22 +9,10 @@ enum MenuBarItemLayout {
     nonisolated static let batteryScale: CGFloat = 0.8 * 1.05 * 1.05
     nonisolated static let batteryWidth: CGFloat = width * 0.6 * batteryScale * 1.05
     nonisolated static let brandWidth: CGFloat = width / 2
-    nonisolated static let contentWidth: CGFloat = width - 8
     nonisolated static let height: CGFloat = 22
     nonisolated static func contentWidth(for width: CGFloat) -> CGFloat { width - 8 }
     /// AppKit adds a one-point outer inset on either side of the status item's length.
     nonisolated static func nativeLength(for width: CGFloat) -> CGFloat { width - 2 }
-
-    static func image<Content: View>(width: CGFloat = MenuBarItemLayout.width, @ViewBuilder content: () -> Content) -> NSImage {
-        let contentWidth = Self.contentWidth(for: width)
-        let renderer = ImageRenderer(content: content()
-            .foregroundStyle(.white)
-            .frame(width: contentWidth, height: height))
-        renderer.scale = 2
-        let image = renderer.nsImage ?? NSImage(size: NSSize(width: contentWidth, height: height))
-        image.isTemplate = false
-        return image
-    }
 
     /// The fan uses AppKit text alongside its animated rotor.
     static func fittedFontSize(_ value: String, preferred: CGFloat, width: CGFloat) -> CGFloat {
@@ -70,7 +57,6 @@ enum StatusMenuKind: Hashable {
         case .cachePop: MenuBarItemLayout.brandWidth
         case .temperature, .usage(.cpu), .usage(.gpu), .usage(.memory), .usage(.drive), .usage(.sensors), .usage(.network): MenuBarItemLayout.compactWidth
         case .usage(.battery): MenuBarItemLayout.batteryWidth
-        default: MenuBarItemLayout.width
         }
     }
 }

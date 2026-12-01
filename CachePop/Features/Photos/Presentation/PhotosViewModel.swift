@@ -24,15 +24,37 @@ final class PhotosViewModel {
     private(set) var phase: Phase = .start
     var scope: PhotoScope = .both
     var tab: Tab = .similar
-    private(set) var result: PhotoScanResult = .empty
+    private(set) var result: PhotoScanResult = .empty {
+        didSet {
+            photosByID = Dictionary(result.allPhotos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            updateSelection()
+        }
+    }
     private(set) var measured = 0
     private(set) var total = 0
-    var selectedIDs: Set<String> = []
+    var selectedIDs: Set<String> = [] {
+        didSet { updateSelection() }
+    }
+    /// The ticked photos, added up when the ticks or results change. The page reads this many
+    /// times per tick, and going through a large library each time made ticking slow.
+    private(set) var selection = Selection()
+    @ObservationIgnored private var photosByID: [String: AnalyzedPhoto] = [:]
+
+    /// The ticked photos that are still listed.
+    struct Selection: Equatable {
+        var libraryCount = 0
+        var fileCount = 0
+        /// The size of the files; the Photos library doesn't say.
+        var bytes: Int64 = 0
+        var count: Int { libraryCount + fileCount }
+    }
     var isConfirming = false
     private(set) var isRemoving = false
     var message: String?
     /// Set when the library was part of the scope but Photos access is off.
     private(set) var libraryAccessDenied = false
+    /// The library was the only place to look, and Photos access is off: nothing was checked.
+    var nothingWasChecked: Bool { libraryAccessDenied && !scope.includesFolders }
 
     /// The last folder photos moved to the Trash, so they can be put back: where they went,
     /// every photo that left the lists with them, and the lists as they were.
@@ -176,7 +198,17 @@ final class PhotosViewModel {
         result.allPhotos.filter { selectedIDs.contains($0.id) }
     }
 
-    var selectedBytes: Int64 { selectedPhotos.compactMap(\.bytes).reduce(0, +) }
+    private func updateSelection() {
+        var updated = Selection()
+        for id in selectedIDs {
+            guard let photo = photosByID[id] else { continue }
+            if photo.isInLibrary { updated.libraryCount += 1 } else { updated.fileCount += 1 }
+            updated.bytes += photo.bytes ?? 0
+        }
+        selection = updated
+    }
+
+    var selectedBytes: Int64 { selection.bytes }
 
     func toggle(_ photo: AnalyzedPhoto) {
         if selectedIDs.contains(photo.id) { selectedIDs.remove(photo.id) } else { selectedIDs.insert(photo.id) }
@@ -184,9 +216,8 @@ final class PhotosViewModel {
 
     /// Ticks every shot but the best in each similar group. Favourites stay unticked.
     func selectAllButBest() {
-        for group in result.similar {
-            selectedIDs.formUnion(group.suggestedExtras.map(\.id))
-        }
+        // As one change, so the selection is added up once.
+        selectedIDs.formUnion(result.similar.flatMap(\.suggestedExtras).map(\.id))
     }
 
     func selectAll(_ issue: PhotoIssue) {
@@ -202,8 +233,8 @@ final class PhotosViewModel {
 
     // MARK: Remove
 
-    var selectedLibraryCount: Int { selectedPhotos.filter(\.isInLibrary).count }
-    var selectedFileCount: Int { selectedPhotos.count - selectedLibraryCount }
+    var selectedLibraryCount: Int { selection.libraryCount }
+    var selectedFileCount: Int { selection.fileCount }
 
     /// Files go to the Trash; library photos go to Photos' Recently Deleted after Photos asks.
     func removeSelected() {
@@ -223,7 +254,8 @@ final class PhotosViewModel {
             var lines: [String] = []
 
             let selectedFiles = photos.compactMap { photo in photo.fileURL.map { (photo.id, $0) } }
-            let protected = Set(selectedFiles.filter { neverClean.protects($0.1) }.map(\.0))
+            let protectedURLs = await neverClean.protected(among: selectedFiles.map(\.1))
+            let protected = Set(selectedFiles.filter { protectedURLs.contains($0.1) }.map(\.0))
             let files = selectedFiles.filter { !protected.contains($0.0) }
             if !files.isEmpty {
                 let reviewed = Dictionary(photos.compactMap { photo -> (String, FileReviewIdentity)? in

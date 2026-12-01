@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// Lists third-party startup items. Read-only; `StartupControlling` makes the changes.

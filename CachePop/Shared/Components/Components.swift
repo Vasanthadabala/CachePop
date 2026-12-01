@@ -4,8 +4,6 @@ import UniformTypeIdentifiers
 // The small set of building blocks every screen is made from. If a screen needs something
 // that isn't here, add it here rather than styling it inline.
 
-// MARK: - Headers
-
 // MARK: - Motion
 
 /// Cards fade up into place when a screen opens, a beat apart, so the eye follows them in
@@ -756,7 +754,6 @@ struct Sparkline: View {
     var maximum: Double?
     var color: Color
     var capacity = SystemMonitorViewModel.historyLength
-    var showsBackground = true
 
     var body: some View {
         GeometryReader { proxy in
@@ -779,25 +776,9 @@ struct Sparkline: View {
                 }
             }
         }
-        .background(showsBackground ? AppTheme.Colors.tile.opacity(0.5) : .clear)
+        .background(AppTheme.Colors.tile.opacity(0.5))
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .accessibilityHidden(true)
-    }
-}
-
-/// Two series on one shared scale, e.g. read and write.
-struct DualSparkline: View {
-    let first: [Double]
-    let second: [Double]
-    let firstColor: Color
-    let secondColor: Color
-
-    var body: some View {
-        let top = max((first + second).max() ?? 0, 1)
-        ZStack {
-            Sparkline(values: first, maximum: top, color: firstColor)
-            Sparkline(values: second, maximum: top, color: secondColor, showsBackground: false)
-        }
     }
 }
 

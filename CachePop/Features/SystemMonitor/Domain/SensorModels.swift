@@ -217,7 +217,6 @@ nonisolated struct BatterySample: Sendable, Equatable {
     var adapterWatts: Int? = nil
     var adapterVoltage: Double? = nil
     var adapterAmperage: Double? = nil
-    var isFullyCharged = false
     var isChargingPaused = false
     var powerWatts: Double? {
         guard let voltage, let amperage else { return nil }
@@ -260,5 +259,3 @@ nonisolated enum ProcessListParser {
         }
     }
 }
-
-// MARK: - Helpers

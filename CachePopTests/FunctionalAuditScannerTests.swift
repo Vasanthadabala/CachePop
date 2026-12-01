@@ -381,11 +381,7 @@ struct FunctionalAuditScannerTests {
                 ? CommandOutput(status: 0, stdout: "Snapshot dates for disk /:\n2026-11-04-101530\n", stderr: "")
                 : CommandOutput(status: 0, stdout: "", stderr: "")
         }
-        var env = fixture.environment(runner: runner)
-        // 60 GB that macOS can free by itself: iCloud files, caches, and one small snapshot.
-        env.space = ReclaimableSpace(purgeable: 60_000_000_000)
-
-        let group = await TimeMachineScanner.scan(await fixture.context(env))
+        let group = await TimeMachineScanner.scan(await fixture.context(fixture.environment(runner: runner)))
 
         let snapshots = try #require(group.item("general.timeMachineSnapshots"))
         #expect(snapshots.sizeBytes == 0)
@@ -444,12 +440,4 @@ struct FunctionalAuditScannerTests {
         try JSONSerialization.data(withJSONObject: manifest).write(to: url)
         return url
     }
-}
-
-/// Free space with a fixed amount macOS says it can reclaim by itself.
-private struct ReclaimableSpace: SpaceMeasuring {
-    let purgeable: Int64
-
-    func availableBytes() -> Int64? { 100_000_000_000 }
-    func purgeableBytes() -> Int64? { purgeable }
 }

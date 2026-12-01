@@ -1,7 +1,5 @@
 import CryptoKit
 import Foundation
-import Synchronization
-import UniformTypeIdentifiers
 
 /// What kind of file something is, for the Large Files filter.
 /// Finds big files and exact duplicates in user folders. Read-only: the view model moves the
@@ -160,8 +158,10 @@ nonisolated enum LargeFilesScanner {
     }
 
     static func hasProjectMarker(_ directory: URL) -> Bool {
-        let fileManager = FileManager.default
-        return projectMarkers.contains { fileManager.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        // For every folder in the scan, so without making a URL for each name: that more than
+        // doubled the time a scan spends on a folder.
+        let path = directory.path
+        return projectMarkers.contains { access("\(path)/\($0)", F_OK) == 0 }
     }
 
     /// Same size → same first and last 64 KB → same SHA-256. Each step only reads files that
@@ -260,7 +260,7 @@ nonisolated struct SkippedFolders: Sendable {
 
     init(_ folders: [URL]) {
         list = NeverCleanList(folders: folders)
-        keys = Set(folders.map(NeverCleanList.key))
+        keys = Set(folders.map(NeverCleanFolders.key))
         names = Set(folders.map { $0.lastPathComponent.lowercased() })
     }
 
@@ -270,6 +270,6 @@ nonisolated struct SkippedFolders: Sendable {
     /// True when `directory` is one of the folders. A walk never enters a skipped folder, so it
     /// only meets them from outside, and the name check spares a path lookup for every other one.
     func contains(_ directory: URL) -> Bool {
-        names.contains(directory.lastPathComponent.lowercased()) && keys.contains(NeverCleanList.key(directory))
+        names.contains(directory.lastPathComponent.lowercased()) && keys.contains(NeverCleanFolders.key(directory))
     }
 }

@@ -111,16 +111,6 @@ struct Hue: Equatable {
 }
 
 extension Color {
-    init(hex: UInt, alpha: Double = 1) {
-        self.init(
-            .sRGB,
-            red: Double((hex >> 16) & 0xFF) / 255,
-            green: Double((hex >> 8) & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255,
-            opacity: alpha
-        )
-    }
-
     /// A colour with separate light and dark values that follows the window's appearance.
     /// Nonisolated because AppKit resolves dynamic colours on whatever thread is drawing.
     nonisolated static func dynamic(light: UInt, lightAlpha: Double = 1, dark: UInt, darkAlpha: Double = 1) -> Color {
@@ -160,9 +150,14 @@ extension View {
         self
             .padding(padding)
             .background {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(raised ? AppTheme.Colors.raised : AppTheme.Colors.card)
-                    .shadow(color: raised ? AppTheme.Colors.raisedShadow : .clear, radius: 6, y: 1)
+                // Even a clear shadow is blurred, so only raised cards have one.
+                let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                if raised {
+                    shape.fill(AppTheme.Colors.raised)
+                        .shadow(color: AppTheme.Colors.raisedShadow, radius: 6, y: 1)
+                } else {
+                    shape.fill(AppTheme.Colors.card)
+                }
             }
             .overlay {
                 if raised {

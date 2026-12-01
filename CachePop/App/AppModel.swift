@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum AppSection: String, CaseIterable, Identifiable {
+enum AppSection: String, Identifiable {
     case cleanUp
     case largeFiles
     case photos

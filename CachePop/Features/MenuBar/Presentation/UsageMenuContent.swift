@@ -6,17 +6,6 @@ enum UsageMenuKind: String, CaseIterable {
     var title: String {
         switch self { case .cpu: "CPU"; case .gpu: "GPU"; case .memory: "Memory"; case .drive: "Drive"; case .battery: "Battery"; case .sensors: "Sensors"; case .network: "Network" }
     }
-    var hue: Hue {
-        switch self {
-        case .cpu: Metric.cpu
-        case .gpu: Metric.gpu
-        case .memory: Metric.memory
-        case .drive: Metric.drive
-        case .battery: Metric.battery
-        case .sensors: Metric.temperature
-        case .network: Metric.incoming
-        }
-    }
     var client: String { "\(rawValue)Menu" }
     var shortcut: String {
         switch self { case .cpu: "c"; case .gpu: "g"; case .memory: "m"; case .drive: "d"; case .battery: "b"; case .sensors: "s"; case .network: "n" }

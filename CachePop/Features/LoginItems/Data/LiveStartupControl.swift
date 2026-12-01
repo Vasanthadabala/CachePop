@@ -1,10 +1,11 @@
-import AppKit
 import Foundation
 
 /// The real Mac. Agents switch with `launchctl` in your own session (no password); daemons
 /// ask macOS for an administrator password; apps go through System Events.
 nonisolated struct LiveStartupControl: StartupControlling {
     var runner: any CommandRunning = ProcessCommandRunner()
+    /// CachePop's own program, for `DaemonSwitchProcess`.
+    var program: URL? = Bundle.main.executableURL
 
     private static let launchctl = URL(fileURLWithPath: "/bin/launchctl")
     private static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -46,12 +47,9 @@ nonisolated struct LiveStartupControl: StartupControlling {
             if on, !(await isLoaded(item)) { throw StartupControlError.notLoading }
 
         case .daemon:
-            guard let label = item.label, Self.isSafeLabel(label), Self.isSafePath(item.path),
-                  item.path.hasPrefix("/Library/LaunchDaemons/") else { throw StartupControlError.unsafe }
-            let command = on
-                ? "/bin/launchctl enable system/\(label) && (/bin/launchctl bootstrap system '\(item.path)' 2>/dev/null; true)"
-                : "/bin/launchctl disable system/\(label) && (/bin/launchctl bootout system/\(label) 2>/dev/null; true)"
-            _ = try await AppleScriptRunner.run("do shell script \"\(command)\" with administrator privileges")
+            guard let label = item.label,
+                  let change = DaemonSwitch(label: label, path: item.path, on: on) else { throw StartupControlError.unsafe }
+            try await make(change)
             if on, !(await isLoaded(item)) { throw StartupControlError.notLoading }
 
         case .openAtLogin:
@@ -75,6 +73,21 @@ nonisolated struct LiveStartupControl: StartupControlling {
                   result.status == Self.noSuchJob else { return true }
         }
         return false
+    }
+
+    /// Makes the change in a second copy of CachePop, so waiting for the password holds up
+    /// nothing here. The long timeout is for typing it; running out of time closes the prompt.
+    private func make(_ change: DaemonSwitch) async throws {
+        guard let program else { throw StartupControlError.failed("") }
+        let output: CommandOutput
+        do {
+            output = try await runner.run(ToolCommand(executable: program, arguments: change.arguments), timeout: 900)
+        } catch CommandError.timedOut {
+            throw StartupControlError.failed("It took too long. Press ⌘R to see whether it changed.")
+        } catch {
+            throw StartupControlError.failed("CachePop couldn't ask for an administrator password. Quit and reopen it, then try again.")
+        }
+        guard output.succeeded else { throw StartupControlError.fromOsascript(output.stdout) }
     }
 
     private func launchctl(_ arguments: [String]) async -> CommandOutput? {
@@ -102,27 +115,6 @@ nonisolated struct LiveStartupControl: StartupControlling {
     /// quoted strings above unchanged.
     static func isSafePath(_ path: String) -> Bool {
         path.hasPrefix("/") && !path.contains { "\"'\\\n\r`$".contains($0) }
-    }
-}
-
-
-/// Runs AppleScript in CachePop itself, so macOS names CachePop in the administrator password
-/// prompt. NSAppleScript belongs on the main thread; reading Login Items uses `osascript` instead.
-nonisolated enum AppleScriptRunner {
-    @MainActor
-    static func run(_ source: String) async throws -> String {
-        guard let script = NSAppleScript(source: source) else { throw StartupControlError.failed("") }
-        var error: NSDictionary?
-        let result = script.executeAndReturnError(&error)
-        if let error {
-            let code = error[NSAppleScript.errorNumber] as? Int ?? 0
-            switch code {
-            case -128: throw StartupControlError.cancelled
-            case -1743, -10004: throw StartupControlError.notAllowed
-            default: throw StartupControlError.failed(error[NSAppleScript.errorMessage] as? String ?? "")
-            }
-        }
-        return result.stringValue ?? ""
     }
 }
 

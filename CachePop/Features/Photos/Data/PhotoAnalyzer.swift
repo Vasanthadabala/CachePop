@@ -7,7 +7,6 @@ nonisolated enum PhotoAnalyzer {
     static let side = 512
     static let grid = 4
 
-    static let blurrySharpness = PhotoQualityPolicy.blurrySharpness
     static func issue(for metrics: PhotoMetrics) -> PhotoIssue? { PhotoQualityPolicy.issue(for: metrics) }
 
     /// Reads `image` into 8-bit grey at most `side` across and measures it.

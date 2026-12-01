@@ -10,6 +10,7 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
     private var item: NSStatusItem?
     private var visibility: NSKeyValueObservation?
     private let content = FanStatusContent()
+    private var shownReading: String?
     private let popover = NSPopover()
     private var accessibilityObserver: NSObjectProtocol?
 
@@ -84,6 +85,7 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
         visibility = nil
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
+        shownReading = nil
         content.rotor.update(rpm: 0, reduceMotion: true)
         model.monitor.end(SystemMonitorViewModel.menuBarClient)
     }
@@ -93,14 +95,14 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
         let rpm = model.monitor.snapshot?.fans.map(\.rpm).max() ?? 0
         let value = SystemMonitorViewModel.menuBarFanSpeed(model.monitor.snapshot) ?? "—"
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if content.reading.stringValue != value {
-            content.reading.stringValue = value
-            content.needsLayout = true
-        }
-        let tint = NSColor.white
-        content.reading.textColor = tint
-        content.rotor.setTint(tint)
         content.rotor.update(rpm: rpm, reduceMotion: reduceMotion)
+        // The rest only on a change: setting a tooltip again also hides the one on screen.
+        guard shownReading != value else { return }
+        shownReading = value
+        content.reading.stringValue = value
+        content.needsLayout = true
+        content.reading.textColor = .white
+        content.rotor.setTint(.white)
         button.setAccessibilityLabel("Fan speed, \(value)")
         button.setAccessibilityValue(rpm > 0 ? "Spinning" : "Stopped")
         button.toolTip = "Fan speed: \(value). Click for fan controls."
@@ -165,6 +167,13 @@ enum FanRotation {
         // A readable visual indication, rather than a literal thousands of turns per minute.
         return min(max(3_600 / rpm, 0.6), 3)
     }
+
+    /// Whether to change speed. A fan's speed moves by a few rpm every second, and restarting the
+    /// animation for a change nobody can see is wasted work.
+    static func shouldChange(from current: Double?, to next: Double?) -> Bool {
+        guard let current, let next else { return current != next }
+        return abs(next - current) > current * 0.05
+    }
 }
 
 @MainActor
@@ -191,6 +200,7 @@ final class FanRotorImageView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setTint(_ color: NSColor) {
+        guard tint != color else { return }
         tint = color
         updateTint()
     }
@@ -272,7 +282,8 @@ final class FanRotorImageView: NSView {
     }
 
     func update(rpm: Double, reduceMotion: Bool) {
-        desiredDuration = FanRotation.duration(rpm: rpm, reduceMotion: reduceMotion)
+        let next = FanRotation.duration(rpm: rpm, reduceMotion: reduceMotion)
+        if FanRotation.shouldChange(from: desiredDuration, to: next) { desiredDuration = next }
         synchronizeAnimation()
     }
 
@@ -292,6 +303,9 @@ final class FanRotorImageView: NSView {
             animation.duration = next
             animation.repeatCount = .infinity
             animation.timingFunction = CAMediaTimingFunction(name: .linear)
+            // It turns all day in the menu bar, and 30 frames a second is smooth enough for a
+            // 16-point fan. Without a limit it redraws at the display's full rate.
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
             rotor.add(animation, forKey: "fanRotation")
         }
         CATransaction.commit()

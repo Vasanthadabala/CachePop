@@ -29,7 +29,7 @@ struct LoginItemsView: View {
                     NoticeBanner(text: message, tone: .warning, onDismiss: { model.message = nil })
                 }
 
-                if model.items.isEmpty {
+                if model.foundNothing {
                     EmptyStateView(
                         symbolName: "power",
                         title: "Nothing extra starts with your Mac",
@@ -89,6 +89,12 @@ struct LoginItemsView: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.m)
                 .padding(.vertical, AppTheme.Spacing.s)
+            } else if model.appsAccess == .unknown {
+                InlineNote(text: "CachePop couldn't read your Open at Login apps. Press ⌘R to check again.",
+                           symbolName: "exclamationmark.triangle", tone: .warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, AppTheme.Spacing.s)
             }
         }
     }
@@ -205,7 +211,7 @@ private struct StartupSection<Footer: View>: View {
             } else {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     if index > 0 { RowDivider(leadingInset: 48) }
-                    StartupRow(item: item, isBusy: model.busyIDs.contains(item.id), isLocked: model.isScanning,
+                    StartupRow(item: item, isBusy: model.busyIDs.contains(item.id), isLocked: model.isLocked(item),
                                onSet: { model.set(item, on: $0) })
                 }
             }
@@ -226,7 +232,7 @@ private enum StartupColumns {
 private struct StartupRow: View {
     let item: LoginItem
     let isBusy: Bool
-    /// A rescan is reading the system; switches wait for it.
+    /// See `LoginItemsViewModel.isLocked`.
     let isLocked: Bool
     let onSet: (Bool) -> Void
 

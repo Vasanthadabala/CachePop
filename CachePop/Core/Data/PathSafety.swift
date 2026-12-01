@@ -242,11 +242,6 @@ nonisolated enum PathSafety {
             }
         }
 
-        // Exactly the history and cookie files of known browsers, nothing else in their folders.
-        if BrowserDataScanner.isBrowserDataFile(relativeLower: relativeLower) {
-            return nil
-        }
-
         if let exception = protectedFolderExceptions.first(where: { relativeLower.hasPrefix($0.relativePath.lowercased() + "/") }) {
             return mode == .delete && !exception.allowsPermanentDelete ? "\(name) is only ever moved to the Trash." : nil
         }
@@ -317,6 +312,8 @@ nonisolated enum PathSafety {
         "google/chrome", "google/chrome canary", "bravesoftware/brave-browser", "arc/user data"
     ]
 
+    /// Files Chromium leaves in an app's folder. An app folder needs one of these before its
+    /// "Cache" folder counts as a web cache; a folder merely named Cache isn't enough.
     static let chromiumMarkers: Set<String> = [
         "local storage", "local state", "network persistent state", "preferences", "session storage"
     ]

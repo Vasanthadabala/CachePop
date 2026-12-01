@@ -220,5 +220,3 @@ nonisolated final class ResumeOnce<Value>: @unchecked Sendable {
         return pending != nil
     }
 }
-
-// MARK: - View model

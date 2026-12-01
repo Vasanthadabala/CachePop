@@ -2,9 +2,6 @@ import Foundation
 
 /// Lists a folder's contents for Disk Usage. Read-only.
 nonisolated enum DiskUsageScanner {
-    /// Rows smaller than this are folded into one "Other items" row.
-    static let minimumRowBytes = DiskUsagePolicy.minimumRowBytes
-
     static func entries(in folder: URL, adding extra: [UsageEntry] = []) -> [UsageEntry] {
         var seen = Set(extra.map(\.id))
         return extra + FileManager.default.children(of: folder).compactMap { url in
