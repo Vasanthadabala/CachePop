@@ -228,8 +228,17 @@ struct CleanUpResultView: View {
             if case .movedToTrash = $0.outcome { return false }
             // A partly failed item still removed something (its size is in the freed figure).
             if case .failed(_, let removed) = $0.outcome, removed > 0 { return false }
+            // …or moved part of itself to the Trash before the rest failed.
+            if !$0.trashed.isEmpty { return false }
             return true
         }
+    }
+
+    private var caption: String {
+        if nothingRemoved { return "Nothing removed" }
+        // Only Trash moves: nothing is freed until the Trash is emptied, so there's no measurement.
+        if !report.removedSomething { return "Done · moved to the Trash" }
+        return report.measuredFreedBytes != nil ? "Done · measured from your disk" : "Done · estimated from file sizes"
     }
 
     private var cleanedCount: Int {
@@ -286,7 +295,7 @@ struct CleanUpResultView: View {
         let before = report.availableBefore.map { Double(disk.totalBytes - $0) / total }
         let now = Double(disk.usedBytes) / total
         return TapeHeader(
-            caption: nothingRemoved ? "Nothing removed" : (report.measuredFreedBytes != nil ? "Done · measured from your disk" : "Done · estimated from file sizes"),
+            caption: caption,
             value: freed.number,
             unit: "\(freed.unit) freed",
             tape: disk.totalBytes > 0 ? Tape(
@@ -368,7 +377,7 @@ private struct ResultRow: View {
     private var bytes: Int64 {
         switch entry.outcome {
         case .removed(let bytes), .movedToTrash(let bytes): bytes
-        case .failed(_, let removed): removed
+        case .failed(_, let removed): removed + entry.partlyTrashedBytes
         case .skipped: 0
         }
     }
@@ -395,7 +404,7 @@ private struct ResultRow: View {
         case .removed:                entry.action.regeneration.label + "."
         case .movedToTrash:           "Moved to the Trash."
         case .skipped(let reason):    "Skipped. \(reason)"
-        case .failed(let message, _): message
+        case .failed(let message, _): entry.trashed.isEmpty ? message : "Part of it went to the Trash. \(message)"
         }
     }
 }

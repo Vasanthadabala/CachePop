@@ -138,10 +138,12 @@ struct StatsParityTests {
     actor SlowEnergyRunner: CommandRunning {
         private(set) var starts = 0
         private(set) var cancellations = 0
+        private(set) var finishes = 0
         func run(_ command: ToolCommand, timeout: TimeInterval) async throws -> CommandOutput {
             starts += 1
-            do { try await Task.sleep(for: .seconds(10)) }
+            do { try await Task.sleep(for: .seconds(60)) }
             catch { cancellations += 1; throw error }
+            finishes += 1
             return CommandOutput(status: 0, stdout: "PID COMMAND POWER\n1 Fixture 2", stderr: "")
         }
     }
@@ -150,15 +152,15 @@ struct StatsParityTests {
         let runner = SlowEnergyRunner()
         let sampler = SystemSampler(runner: runner)
         _ = await sampler.sample(includeProcesses: false, includeDetails: false)
-        let now = ContinuousClock.now
         let request = MonitorReadRequest(processes: false, details: false, energyProcesses: true)
         _ = await sampler.sample(request: request)
         _ = await sampler.sample(request: request)
-        #expect(now.duration(to: .now) < .milliseconds(500))
-        for _ in 0..<100 where await runner.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        // Not a time limit, which a busy Mac can miss: waiting would have let the query finish.
+        #expect(await runner.finishes == 0)
+        for _ in 0..<1_000 where await runner.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await runner.starts == 1)
         await sampler.cancelPendingReadings()
-        for _ in 0..<100 where await runner.cancellations == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<1_000 where await runner.cancellations == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(await runner.cancellations == 1)
     }
 }

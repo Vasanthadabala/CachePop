@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 // MARK: - Android emulators
 
@@ -189,7 +190,7 @@ nonisolated enum DockerScanner {
                     regeneration: .automatic,
                     explanation: "Runs docker builder prune. Images and containers stay."
                 )],
-                isRecommended: false
+                isRecommended: false, affectedFolders: ["Library/Containers/com.docker.docker", ".orbstack", ".colima"].map(context.env.path)
             ))
         }
 
@@ -198,7 +199,7 @@ nonisolated enum DockerScanner {
                 id: "dev.docker.images",
                 group: .developerCaches,
                 title: "Unused Docker images",
-                explanation: "Images no container uses. Docker pulls them again the next time you run or build with them.",
+                explanation: "Images no container uses. Docker pulls the ones from a registry again when you need them. Images you built yourself aren't downloaded again: you'd have to build them again.",
                 sizeBytes: bytes,
                 actions: [CleanupAction(
                     id: "prune",
@@ -207,7 +208,7 @@ nonisolated enum DockerScanner {
                     regeneration: .redownloaded,
                     explanation: "Runs docker image prune. Images in use stay."
                 )],
-                isRecommended: false
+                isRecommended: false, affectedFolders: ["Library/Containers/com.docker.docker", ".orbstack", ".colima"].map(context.env.path)
             ))
         }
 
@@ -346,7 +347,9 @@ nonisolated enum DeviceFilesScanner {
 ///
 /// Only entries named like an app identifier are considered, never Apple's, and only when no
 /// installed or running app (or another app from the same developer) could own them and
-/// nothing has touched them for a month. Everything goes to the Trash.
+/// nothing has touched them for a month. An app group an installed app is signed to use
+/// counts as owned, and a preference file or group container on its own is never enough.
+/// Everything goes to the Trash.
 nonisolated enum LeftoversScanner {
     /// Leftovers changed more recently than this are probably still used by something.
     static let minimumAge: TimeInterval = 30 * 86_400
@@ -367,11 +370,28 @@ nonisolated enum LeftoversScanner {
         ("Library/WebKit", .folder)
     ]
 
+    /// Places that only hold an app's own data, so an entry there shows the app was here.
+    static let appDataPlaces: Set<String> = [
+        "Library/Application Support", "Library/Containers", "Library/Saved Application State"
+    ]
+    /// Places macOS itself, command-line tools and apps sharing another developer's group write
+    /// to as well. An entry there is only offered when the same identifier also left app data
+    /// or a cache folder.
+    static let sharedPlaces: Set<String> = ["Library/Group Containers", "Library/Preferences"]
+
     nonisolated struct Leftover: Sendable {
         let appID: String
         var urls: [URL] = []
         var bytes: Int64 = 0
         var newest: Date?
+    }
+
+    /// One entry found for an identifier, before deciding whether it's offered.
+    private nonisolated struct Found: Sendable {
+        let url: URL
+        let place: String
+        let bytes: Int64
+        let modified: Date?
     }
 
     static func scan(_ context: ScanContext) async -> CleanupGroup {
@@ -380,8 +400,10 @@ nonisolated enum LeftoversScanner {
         let ownID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let cutoff = env.now().addingTimeInterval(-minimumAge)
 
-        var byApp: [String: Leftover] = [:]
+        var found: [String: [Found]] = [:]
         var knownCache: [String: Bool] = [:]
+        // Read on first need: looking at every installed app's signature takes a moment.
+        var ownedGroups: Set<String>?
 
         for location in locations {
             for url in FileManager.default.children(of: env.path(location.path)) {
@@ -394,19 +416,28 @@ nonisolated enum LeftoversScanner {
                 knownCache[appID] = known
                 guard !known else { continue }
 
-                var leftover = byApp[appID] ?? Leftover(appID: appID)
-                leftover.urls.append(url)
-                leftover.bytes += DirectorySizer.size(of: url).bytes
-                if let modified = newestModification(url), modified > (leftover.newest ?? .distantPast) {
-                    leftover.newest = modified
-                }
-                byApp[appID] = leftover
+                // An installed app can use a group that isn't named after it: WhatsApp's
+                // signature lists "group.com.facebook.family".
+                let groups = ownedGroups ?? installedAppGroups(installed, apps: env.apps)
+                ownedGroups = groups
+                guard !groups.contains(appID) else { continue }
+
+                found[appID, default: []].append(Found(url: url, place: location.path,
+                                                      bytes: DirectorySizer.size(of: url).bytes,
+                                                      modified: newestModification(url)))
             }
         }
 
-        let candidates = byApp.values
-            .filter { ($0.newest ?? .distantPast) < cutoff && $0.bytes > 0 }
-            .sorted { $0.bytes > $1.bytes }
+        let cacheNames = Set(FileManager.default.children(of: env.path("Library/Caches")).map { $0.lastPathComponent.lowercased() })
+        let candidates = found.map { appID, entries -> Leftover in
+            // A preference file or group container on its own doesn't show an app was deleted.
+            let hasAppData = cacheNames.contains(appID) || entries.contains { appDataPlaces.contains($0.place) }
+            let offered = hasAppData ? entries : entries.filter { !sharedPlaces.contains($0.place) }
+            return Leftover(appID: appID, urls: offered.map(\.url), bytes: offered.reduce(0) { $0 + $1.bytes },
+                            newest: offered.compactMap(\.modified).max())
+        }
+        .filter { ($0.newest ?? .distantPast) < cutoff && $0.bytes > 0 }
+        .sorted { $0.bytes > $1.bytes }
 
         var items: [CleanupItem] = []
         let large = candidates.filter { $0.bytes >= individualThreshold }
@@ -502,6 +533,34 @@ nonisolated enum LeftoversScanner {
             id == appID || id.hasPrefix(appID + ".") || appID.hasPrefix(id + ".")
                 || id.split(separator: ".").prefix(2).joined(separator: ".") == vendor
         }
+    }
+
+    /// App-group names from apps' signatures, as the identifiers `appIdentifier` gives their
+    /// group containers: "group.com.facebook.family" → "com.facebook.family".
+    static func ownedGroupIdentifiers(_ groupsPerApp: [[String]]) -> Set<String> {
+        Set(groupsPerApp.joined().compactMap { appIdentifier($0, kind: .groupContainer) })
+    }
+
+    /// The groups every installed or running app may use, wherever macOS knows a copy of it.
+    private static func installedAppGroups(_ bundleIDs: Set<String>, apps: any AppCataloging) -> Set<String> {
+        var groups: [[String]] = []
+        for bundleID in bundleIDs {
+            guard !Task.isCancelled else { break }
+            groups += apps.applicationURLs(bundleID: bundleID).map(declaredGroups(ofAppAt:))
+        }
+        return ownedGroupIdentifiers(groups)
+    }
+
+    /// The app groups an app's code signature lets it use, e.g. "group.net.whatsapp.family".
+    /// Empty when the app isn't signed or declares none. Reads the signature only; nothing runs.
+    static func declaredGroups(ofAppAt url: URL) -> [String] {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return [] }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSRequirementInformation), &information) == errSecSuccess,
+              let entitlements = (information as? [String: Any])?[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
+        else { return [] }
+        return entitlements["com.apple.security.application-groups"] as? [String] ?? []
     }
 
     /// "com.figma.desktop" → "Figma"; "com.github.atom" → "Atom".

@@ -5,6 +5,10 @@ nonisolated struct LivePhotoScanner: PhotoScanning {
     func scan(folders: [URL], includeLibrary: Bool, progress: @escaping @Sendable (Int, Int) -> Void) async -> PhotoScanResult {
         await PhotoScanner.scan(folders: folders, includeLibrary: includeLibrary, progress: progress)
     }
+    func scan(folders: [URL], includeLibrary: Bool, skipping: [URL],
+              progress: @escaping @Sendable (Int, Int) -> Void) async -> PhotoScanResult {
+        await PhotoScanner.scan(folders: folders, includeLibrary: includeLibrary, skipping: skipping, progress: progress)
+    }
 }
 nonisolated struct LivePhotoLibrary: PhotoLibraryManaging {
     func requestAccess() async -> Bool { await PhotosLibraryAccess.request() }

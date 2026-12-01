@@ -50,6 +50,13 @@ nonisolated struct ProcessSnapshot: Sendable, Equatable {
 
     static let empty = ProcessSnapshot()
 
+    /// macOS starts and ends app extensions itself, also while their app is closed. They have
+    /// their own caches, so one that's running doesn't mean its app is.
+    func isAppExtension(_ bundleID: String) -> Bool {
+        guard let paths = runningAppPaths[bundleID], !paths.isEmpty else { return false }
+        return paths.allSatisfy { $0.hasSuffix(".appex") }
+    }
+
     /// Executables that only run while something is being compiled or linked.
     static let buildToolNames: Set<String> = [
         "xcodebuild", "swift-frontend", "swift-build", "swift-driver",

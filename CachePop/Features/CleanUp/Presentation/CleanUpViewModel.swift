@@ -284,7 +284,9 @@ final class CleanUpViewModel {
         putBackMessage = nil
         onCleaned(report)
         withAnimation(.easeOut(duration: 0.25)) { phase = .done }
-        if resetWhenIdle { resetForNavigation() }
+        // In another section the result hasn't been seen yet, so it waits here with its
+        // Put Back instead of being cleared. Leaving Clean Up after that clears it as usual.
+        resetWhenIdle = false
     }
 
     // MARK: Never Clean
@@ -349,6 +351,12 @@ final class CleanUpViewModel {
         cleaningTotal = 0
         cleaningTitle = ""
         withAnimation(.easeOut(duration: 0.2)) { phase = .start }
+    }
+
+    /// Back on Clean Up while a clean or Put Back is still running: what it shows when it
+    /// finishes stays on screen.
+    func cancelPendingReset() {
+        resetWhenIdle = false
     }
 
     /// A clean or restoration must finish before its report and recovery data are released.

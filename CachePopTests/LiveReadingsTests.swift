@@ -10,7 +10,7 @@ struct LiveReadingsTests {
         func sample(includeProcesses: Bool, includeDetails: Bool) async -> SystemSnapshot {
             starts.append(.now)
             let reading = starts.count
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(600))
             return SystemSnapshot(cpu: CPUSample(total: Double(reading) / 100),
                                   memory: MemorySample(total: 1_000, app: Int64(reading)),
                                   temperatures: TemperatureSample(chip: Double(40 + reading)),
@@ -24,14 +24,16 @@ struct LiveReadingsTests {
         let monitor = SystemMonitorViewModel(sampler: sampler)
         monitor.begin(SystemMonitorViewModel.menuBarClient)
         defer { monitor.end(SystemMonitorViewModel.menuBarClient) }
-        for _ in 0..<450 {
+        for _ in 0..<1_000 {
             if await sampler.starts.count >= 4 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         let starts = await sampler.starts
         try #require(starts.count >= 4, "Menu bar readings must keep refreshing without an open window.")
+        // Three one-second intervals. Adding the 600 ms each reading takes would make it about
+        // 4.8 seconds, so the limit can leave a busy Mac over a second to spare.
         #expect(starts[0].duration(to: starts[3]) >= .milliseconds(2_750))
-        #expect(starts[0].duration(to: starts[3]) < .milliseconds(3_350),
+        #expect(starts[0].duration(to: starts[3]) < .milliseconds(4_200),
                 "Sampling work must count toward the refresh interval.")
         let reading = try #require(monitor.snapshot)
         #expect(reading.cpu.total >= 0.02)
@@ -203,22 +205,26 @@ struct LiveReadingsTests {
         await sampler.cancelPendingReadings()
     }
 
+    /// Queries that take far longer than any reading, and count the ones that got to finish.
     actor SlowHelpers: CommandRunning {
         private(set) var processStarts = 0
         private(set) var healthStarts = 0
         private(set) var cancellations = 0
+        private(set) var finishes = 0
 
         func run(_ command: ToolCommand, timeout: TimeInterval) async throws -> CommandOutput {
             processStarts += 1
-            do { try await Task.sleep(for: .seconds(3)) }
+            do { try await Task.sleep(for: .seconds(60)) }
             catch { cancellations += 1; throw error }
+            finishes += 1
             return CommandOutput(status: 0, stdout: "123 5.0 1024 /usr/bin/fixture", stderr: "")
         }
 
         func health() async -> Double? {
             healthStarts += 1
-            do { try await Task.sleep(for: .seconds(3)) }
+            do { try await Task.sleep(for: .seconds(60)) }
             catch { cancellations += 1; return nil }
+            finishes += 1
             return 0.95
         }
     }
@@ -227,23 +233,23 @@ struct LiveReadingsTests {
         let helpers = SlowHelpers()
         let sampler = SystemSampler(runner: helpers, batteryHealthSource: { await helpers.health() })
         _ = await sampler.sample(includeProcesses: false, includeDetails: false)
-        let start = ContinuousClock.now
+        // A reading that waited for a query could only come back once that query had finished.
+        // That holds however busy the Mac is, which a time limit doesn't.
         let first = await sampler.sample(includeProcesses: true, includeDetails: true)
-        #expect(start.duration(to: .now) < .milliseconds(500))
+        #expect(await helpers.finishes == 0)
         #expect(first.memory.total > 0)
-        for _ in 0..<100 {
+        for _ in 0..<1_000 {
             if await helpers.processStarts == 1, await helpers.healthStarts == 1 { break }
             try await Task.sleep(for: .milliseconds(5))
         }
-        let next = ContinuousClock.now
         let second = await sampler.sample(includeProcesses: true, includeDetails: true)
-        #expect(next.duration(to: .now) < .milliseconds(500))
+        #expect(await helpers.finishes == 0)
         #expect(second.memory.total > 0)
         #expect((0...1).contains(second.cpu.total))
         #expect(await helpers.processStarts == 1)
         #expect(await helpers.healthStarts == 1)
         await sampler.cancelPendingReadings()
-        for _ in 0..<100 {
+        for _ in 0..<1_000 {
             if await helpers.cancellations == 2 { break }
             try await Task.sleep(for: .milliseconds(5))
         }

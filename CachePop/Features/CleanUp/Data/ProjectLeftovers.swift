@@ -45,14 +45,23 @@ nonisolated enum ProjectLeftoversScanner {
 
     /// True only when the project is gone from a disk that's connected. A project on an
     /// external drive that isn't plugged in is not counted as deleted.
-    static func isGone(_ path: String, fileManager: FileManager = .default) -> Bool {
+    static func isGone(_ path: String, fileManager: FileManager = .default,
+                       isMountedVolume: (String) -> Bool = ProjectLeftoversScanner.isMountedVolume) -> Bool {
         guard !Task.isCancelled, path.hasPrefix("/"), path != "/", !fileManager.fileExists(atPath: path) else { return false }
         let parts = path.split(separator: "/", omittingEmptySubsequences: true)
         if parts.first == "Volumes" {
             guard parts.count >= 2 else { return false }
-            return fileManager.fileExists(atPath: "/Volumes/\(parts[1])")
+            return isMountedVolume("/Volumes/\(parts[1])")
         }
         return true
+    }
+
+    /// True when a disk is mounted at `path`. A folder there isn't enough: macOS can leave an
+    /// empty one behind after a drive was pulled out, and mount the drive under another name.
+    static func isMountedVolume(_ path: String) -> Bool {
+        // "/Volumes/Macintosh HD" is a link to the startup disk.
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        return (try? url.resourceValues(forKeys: [.isVolumeKey]).isVolume) == true
     }
 
     // MARK: Claude Code

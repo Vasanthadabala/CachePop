@@ -61,9 +61,9 @@ struct CleanupEngineTests {
             "xcode.derivedData", "xcode.deviceSupport.iOS DeviceSupport", "simulators.caches",
             "simulators.testingClones.CLONE", "simulators.unavailable.GONE", "general.appCaches", "general.logs"
         ]))
-        #expect(result.allItems.filter { $0.group == .developerCaches }.allSatisfy { !$0.isRecommended })
+        #expect(result.allItems.filter { $0.group == .developerCaches && $0.isRecommended }.map(\.id) == ["dev.swiftpm"])
         #expect(!recommended.contains("general.trash"))
-        #expect(!recommended.contains("general.installers"))
+        #expect(!result.allItems.contains { $0.group == .downloads && $0.isRecommended })
         #expect(!recommended.contains("simulators.device.IPHONE16"))
 
         let report = await engine.clean(recommendedSelections(result))
@@ -72,8 +72,8 @@ struct CleanupEngineTests {
         #expect(fixture.children("Library/Developer/Xcode/DerivedData").isEmpty)
         #expect(fixture.exists("Library/Developer/Xcode/DerivedData"))
         #expect(fixture.children("Library/Developer/Xcode/iOS DeviceSupport").isEmpty)
-        #expect(fixture.exists(".npm/_cacache/index-v5/aa"), "Developer caches stay untouched unless selected")
-        #expect(fixture.exists("Library/Caches/org.swift.swiftpm/repositories/pkg"))
+        #expect(fixture.exists(".npm/_cacache/index-v5/aa"), "Other developer caches stay untouched unless selected")
+        #expect(fixture.children("Library/Caches/org.swift.swiftpm").isEmpty, "SwiftPM's starts ticked")
         #expect(!fixture.children(".gradle/caches").isEmpty, "unticked, so left alone")
         #expect(fixture.children("Library/Caches/com.example.app").isEmpty)
         #expect(!fixture.exists("Library/Logs/old.log"))
@@ -168,7 +168,7 @@ struct CleanupEngineTests {
         let fixture = try Fixture()
         try fixture.file("Downloads/Big.pkg", bytes: 70_000)
         let engine = CleanupEngine(env: fixture.environment())
-        let item = try #require(await engine.scan().item("general.installers"))
+        let item = try #require(await engine.scan().item("downloads.file.Big.pkg"))
 
         let report = await engine.clean([.init(item: item, action: item.defaultAction)])
 
@@ -248,7 +248,11 @@ struct CleanupEngineTests {
 
         let report = await engine.clean([])
 
-        #expect(report.measuredFreedBytes == 2_500)
+        // The "after" reading is the settled one, not the first.
+        #expect(report.availableBefore == 5_000)
+        #expect(report.availableAfter == 7_500)
+        // Nothing was removed, so space that came back by itself isn't counted as freed.
+        #expect(report.measuredFreedBytes == 0)
     }
 
     @Test func measuredFreedSpaceNeverGoesNegative() {

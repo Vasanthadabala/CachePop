@@ -36,6 +36,9 @@ nonisolated struct LoginItem: Identifiable, Equatable, Sendable {
     var appPath: String?
     var isOn = true
     var role: Role = .startsOnItsOwn
+    /// Switched on as far as its file and launchd's record go, yet macOS isn't loading it:
+    /// it is off in System Settings. Shown as off, with a pointer there.
+    var isBlocked = false
 
     var id: String { path }
     var isAgent: Bool { kind == .userAgent || kind == .sharedAgent || kind == .daemon }
@@ -53,6 +56,9 @@ nonisolated struct LoginItem: Identifiable, Equatable, Sendable {
         case .openAtLogin:   "Opens at login"
         }
     }
+
+    /// Shown under an item macOS isn't loading.
+    static let blockedNote = "macOS isn't loading this. \(StartupControlError.settingsPointer)"
 
     /// The icon to show: the owning app's, else the plist's.
     var iconPath: String { appPath ?? path }

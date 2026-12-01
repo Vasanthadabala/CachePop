@@ -35,8 +35,10 @@ nonisolated enum CleanupEntryBuilder {
                 })
             }
             return sorted(urls.compactMap { url in
+                // The stamp travels with its entry, so it's still checked when only some are chosen.
                 make(title: name(url, item: item), urls: [url], operation: .delete([url]),
-                     actionID: action.id, neverClean: neverClean, location: url)
+                     actionID: action.id, neverClean: neverClean, location: url,
+                     changeStamps: item.changeStamps[url.path].map { [url.path: $0] } ?? [:])
             })
         case .moveToTrash(let urls):
             return sorted(urls.compactMap { url in
@@ -65,7 +67,8 @@ nonisolated enum CleanupEntryBuilder {
     }
 
     private static func make(title: String, urls: [URL], operation: CleanupOperation,
-                             actionID: String, neverClean: NeverCleanList, location: URL?) -> CleanupEntry? {
+                             actionID: String, neverClean: NeverCleanList, location: URL?,
+                             changeStamps: [String: FileStamp] = [:]) -> CleanupEntry? {
         guard !Task.isCancelled else { return nil }
         let kept = urls.filter { !neverClean.protects($0) }
         guard kept.count == urls.count, !kept.isEmpty else { return nil }
@@ -77,7 +80,8 @@ nonisolated enum CleanupEntryBuilder {
         let paths = kept.map(\.path).sorted()
         return CleanupEntry(id: paths.joined(separator: "\n"), title: title,
                             detail: paths.joined(separator: "\n"), sizeBytes: bytes,
-                            operations: [actionID: operation], location: location)
+                            operations: [actionID: operation], location: location,
+                            changeStamps: changeStamps)
     }
 
     private static func name(_ url: URL, item: CleanupItem) -> String {

@@ -8,9 +8,12 @@ nonisolated struct ApplicationDetails: Identifiable, Equatable, Sendable {
     let version: String
     /// The app bundle itself.
     let sizeBytes: Int64
+    /// When the app was last opened, as Spotlight records it; nil when it has no record.
     let lastUsedDate: Date?
     /// Settings, caches and support files the app keeps in ~/Library; nil until measured.
     var librarySizeBytes: Int64?
+    /// When the app arrived on this Mac, for apps with no record of being opened.
+    var addedDate: Date? = nil
 
     /// What the app really takes: the bundle plus its files in your Library.
     var totalSizeBytes: Int64 { sizeBytes + (librarySizeBytes ?? 0) }
@@ -37,9 +40,16 @@ nonisolated struct ApplicationDetails: Identifiable, Equatable, Sendable {
         return visible.isEmpty ? nil : visible
     }
 
+    /// Whole calendar days from `date` to today: yesterday evening is one day ago this morning,
+    /// however few hours have passed.
+    nonisolated static func calendarDays(since date: Date, now: Date = Date()) -> Int {
+        let calendar = Calendar.current
+        return calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+    }
+
     var lastUsedText: String {
         guard let lastUsedDate else { return "Unknown" }
-        let days = Calendar.current.dateComponents([.day], from: lastUsedDate, to: Date()).day ?? 0
+        let days = Self.calendarDays(since: lastUsedDate)
         switch days {
         case ..<1:   return "Today"
         case 1:      return "Yesterday"
@@ -53,11 +63,21 @@ nonisolated struct ApplicationDetails: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Apps untouched for 60+ days are surfaced as uninstall candidates.
+    /// "Opened 3 days ago", or that there is no record of the app being opened.
+    var openedText: String {
+        lastUsedDate == nil ? "Not opened yet" : "Opened \(lastUsedText.lowercased())"
+    }
+
+    /// The line under an unused app's name: "Not opened for 3 months".
+    var unusedText: String {
+        lastUsedDate == nil ? "Not opened yet" : "Not opened for \(lastUsedText.replacingOccurrences(of: " ago", with: ""))"
+    }
+
+    /// Apps untouched for 60+ days are surfaced as uninstall candidates. One with no record of
+    /// being opened counts once it has been on this Mac that long.
     var isUnused: Bool {
-        guard let lastUsedDate, !isProtected else { return false }
-        let days = Calendar.current.dateComponents([.day], from: lastUsedDate, to: Date()).day ?? 0
-        return days >= 60
+        guard !isProtected, let since = lastUsedDate ?? addedDate else { return false }
+        return Self.calendarDays(since: since) >= 60
     }
 
     /// Includes the sizes so rows refresh when the Library measurement arrives.
@@ -75,6 +95,8 @@ nonisolated struct ApplicationRelatedFile: Identifiable, Equatable, Sendable {
     let category: String
     /// False when macOS kept CachePop from measuring it (no Full Disk Access).
     var isReadable = true
+    /// Another installed app keeps its data here too, so it starts unticked.
+    var isSharedWithAnotherApp = false
 
     static func == (lhs: ApplicationRelatedFile, rhs: ApplicationRelatedFile) -> Bool {
         lhs.id == rhs.id
@@ -85,6 +107,12 @@ nonisolated struct ApplicationRelatedFile: Identifiable, Equatable, Sendable {
 nonisolated enum UninstallError: LocalizedError {
     case appIsProtected(String)
     case appIsRunning(String)
+    /// The bundle belongs to the administrator, so this account can't move it.
+    case needsAdministrator(String)
+    /// A helper or service from inside the bundle is still running.
+    case stillRunningInBackground(String)
+    /// The list of running programs couldn't be read, so nothing is known to be safe to move.
+    case runningCheckFailed(String)
     /// The app itself couldn't be moved to the Trash, so nothing was removed.
     case appNotMoved(String, detail: String)
 
@@ -94,6 +122,12 @@ nonisolated enum UninstallError: LocalizedError {
             "\(name) is a protected system application and can't be uninstalled."
         case .appIsRunning(let name):
             "\(name) is still running. Quit it first, then try again."
+        case .needsAdministrator(let name):
+            "\(name) was installed for all users, so removing it needs an administrator. Move it to the Trash in Finder."
+        case .stillRunningInBackground(let name):
+            "Something from \(name) is still running in the background, so nothing was moved. Turn it off in Login Items or restart your Mac, then try again."
+        case .runningCheckFailed(let name):
+            "CachePop couldn't check whether \(name) is still running, so nothing was moved. Try again."
         case .appNotMoved(let name, let detail):
             "\(name) couldn't be moved to the Trash, so its files in your Library were kept too. \(detail)"
         }

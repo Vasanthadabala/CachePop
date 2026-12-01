@@ -45,6 +45,34 @@ nonisolated enum XcodeScanner {
         ("macOS DeviceSupport", "macOS", "Macs")
     ]
 
+    /// What Xcode keeps of each app it put on a device, so the next install sends only changes.
+    static func installFiles(_ context: ScanContext) -> CleanupItem? {
+        let folder = context.env.path(PathSafety.xcodeInstallFiles)
+        let apps = FileManager.default.children(of: folder)
+        let size = DirectorySizer.size(of: folder)
+        guard size.bytes > 0 else { return nil }
+        let check = InUseCheck.runningApp(bundleIDPrefixes: ["com.apple.dt.xcode"], name: "Xcode")
+        return CleanupItem(
+            id: "xcode.installFiles",
+            group: .xcode,
+            title: "Device install files",
+            explanation: "Copies of the apps Xcode put on your devices, kept so the next install only sends what changed. The next install of each app sends the whole app again.",
+            detail: ScanFormatting.count(apps.count, "app"),
+            sizeBytes: size.bytes,
+            sizeIsUpperBound: size.hasSharedFiles,
+            actions: [CleanupAction(
+                id: "delete",
+                title: "Delete",
+                operation: .deleteContents([folder]),
+                regeneration: .automatic,
+                explanation: "Deleted. Xcode makes them again the next time it installs each app."
+            )],
+            isRecommended: true,
+            blockedReason: inUseReason(for: check, processes: context.processes),
+            inUseCheck: check
+        )
+    }
+
     static func scan(_ context: ScanContext) -> CleanupGroup {
         let env = context.env
         let xcode = env.path("Library/Developer/Xcode")
@@ -139,6 +167,8 @@ nonisolated enum XcodeScanner {
             ))
         }
 
+        if let installFiles = installFiles(context) { items.append(installFiles) }
+
         // Old archives
         let archives = oldArchives(in: xcode.appendingPathComponent("Archives"), now: env.now())
         if !archives.isEmpty {
@@ -216,9 +246,13 @@ nonisolated enum SimulatorScanner {
 
         let control = context.tools.simctl.map { SimulatorControl(simctl: $0, runner: env.commands) }
         var devices: [SimulatorDevice] = []
+        // False when simctl couldn't list them. An empty list would then make every runtime
+        // look unused.
+        var devicesListed = false
         if let control {
             do {
                 devices = try await control.devices()
+                devicesListed = true
             } catch {
                 notes.append("Couldn't list simulators with simctl, so they're not shown.")
             }
@@ -272,18 +306,27 @@ nonisolated enum SimulatorScanner {
             }
         }
 
+        // Nil when simctl couldn't list the runtimes.
+        let images = try? await control.runtimeImages()
+
         // Unavailable simulators are individual targets too, never `delete unavailable`.
         for device in devices where !device.available {
+            // Its runtime is really gone only when no download of it is left. One that is still
+            // on disk but not mounted or usable can work again, and the simulator with it.
+            let runtimeIsGone = images.map { images in
+                !images.contains { $0.runtimeIdentifier == nil || $0.runtimeIdentifier == device.runtimeIdentifier }
+            } ?? false
             bulk.append(individualClone(device, control: control, set: .standard,
                                         parentID: "simulators.unavailable", label: "Runtime unavailable",
                                         folder: env.path("Library/Developer/CoreSimulator/Devices"),
-                                        now: env.now(), setIsBooted: device.isBooted))
+                                        now: env.now(), setIsBooted: device.isBooted,
+                                        runtimeIsGone: runtimeIsGone))
         }
 
-        // Runtimes no simulator uses
-        if let images = try? await control.runtimeImages() {
+        // Runtimes no simulator uses. Only when the simulators could be listed.
+        if devicesListed, let images {
             let used = Set(devices.map(\.runtimeIdentifier))
-            for image in images {
+            for image in SimulatorControl.onePerDownload(images) {
                 let size = image.sizeBytes ?? 0
                 guard size > 0, image.deletable != false else { continue }
                 guard let runtimeID = image.runtimeIdentifier, !used.contains(runtimeID) else { continue }
@@ -341,7 +384,7 @@ nonisolated enum SimulatorScanner {
                 ],
                 isRecommended: false,
                 blockedReason: device.isBooted ? "Booted. Shut it down to erase or delete it." : nil,
-                inUseCheck: .simulator(udid: device.udid)
+                inUseCheck: .simulator(udid: device.udid), affectedFolders: [env.path("Library/Developer/CoreSimulator/Devices/\(device.udid)")]
             ))
         }
 
@@ -360,26 +403,34 @@ nonisolated enum SimulatorScanner {
 
     private static func individualClone(_ device: SimulatorDevice, control: SimulatorControl,
                                          set: SimulatorDeviceSet, parentID: String, label: String,
-                                         folder: URL, now: Date, setIsBooted: Bool) -> CleanupItem {
+                                         folder: URL, now: Date, setIsBooted: Bool,
+                                         runtimeIsGone: Bool = true) -> CleanupItem {
         let measured = device.dataPathSize ?? device.dataPath.map {
             DirectorySizer.size(of: URL(fileURLWithPath: $0)).bytes
         } ?? DirectorySizer.size(of: folder.appendingPathComponent(device.udid)).bytes
         let runtime = SimulatorControl.runtimeName(device.runtimeIdentifier)
         let used = ScanFormatting.relative(SimulatorControl.date(device.lastUsedAt), now: now)
+        // An unavailable simulator whose runtime may return keeps its apps and data until then,
+        // so deleting it loses them: it starts unticked.
+        let mayWorkAgain = set == .standard && !runtimeIsGone
+        let explanation = set != .standard ? "A simulator Xcode re-creates when it needs it."
+            : mayWorkAgain ? "Its runtime can't be used right now. If the runtime works again, so does this simulator, with its apps and data."
+            : "Its runtime is no longer available."
         return CleanupItem(
             id: parentID + "." + device.udid, group: .simulators, title: device.name,
-            explanation: set == .standard ? "Its runtime is no longer available." : "A simulator Xcode re-creates when it needs it.",
+            explanation: explanation,
             detail: [runtime, label, device.isBooted ? "Booted" : "Shut down", used.map { "Used \($0)" }]
                 .compactMap { $0 }.joined(separator: " · "),
             sizeBytes: measured, sizeIsUpperBound: true,
             actions: [CleanupAction(id: "delete", title: "Delete",
                                     operation: .command(control.command(["delete", device.udid], set: set)),
-                                    regeneration: set == .standard ? .unusable : .automatic,
+                                    regeneration: set != .standard ? .automatic : mayWorkAgain ? .permanent : .unusable,
                                     explanation: "Deletes only this simulator.")],
-            isRecommended: true,
+            isRecommended: !mayWorkAgain,
+            note: mayWorkAgain ? "Unticked because its runtime may come back." : nil,
             blockedReason: setIsBooted ? "A simulator in this set is running. Shut it down before cleaning." : nil,
             inUseCheck: set == .standard ? .simulator(udid: device.udid) : .simulatorSet(set),
-            parentID: parentID
+            parentID: parentID, affectedFolders: [folder.appendingPathComponent(device.udid)]
         )
     }
 
@@ -398,6 +449,8 @@ nonisolated enum DeveloperCacheScanner {
         var inUseCheck: InUseCheck = .none
         /// More folders cleaned with this one, as one item.
         var extraPaths: [String] = []
+        /// What you have to do to get it back, when it doesn't come back without a command.
+        var afterDeleting: String? = nil
 
         var relativePaths: [String] { [relativePath] + extraPaths }
     }
@@ -407,6 +460,8 @@ nonisolated enum DeveloperCacheScanner {
              explanation: "Packages npm has downloaded before. npm fetches them again on the next install."),
         Spec(id: "yarn", title: "Yarn cache", relativePath: "Library/Caches/Yarn",
              explanation: "Packages Yarn has downloaded before. Fetched again on the next install."),
+        Spec(id: "yarnBerry", title: "Yarn cache (version 2 and later)", relativePath: ".yarn/berry/cache",
+             explanation: "Packages newer versions of Yarn have downloaded before. Fetched again on the next install."),
         Spec(id: "bun", title: "Bun cache", relativePath: ".bun/install/cache",
              explanation: "Packages Bun has downloaded before. Fetched again on the next install."),
         // Gradle is unticked by default: it's the slowest to rebuild, and the next Android or
@@ -431,10 +486,17 @@ nonisolated enum DeveloperCacheScanner {
              explanation: "Python packages pip has downloaded before. Fetched again on the next install."),
         Spec(id: "goBuild", title: "Go build cache", relativePath: "Library/Caches/go-build",
              explanation: "Compiled Go packages. Rebuilt on the next go build.", regeneration: .automatic),
+        Spec(id: "goModules", title: "Go module cache", relativePath: "go/pkg/mod",
+             explanation: "Modules Go downloaded for your projects. Downloaded again on the next go build."),
         Spec(id: "cargo", title: "Cargo downloads", relativePath: ".cargo/registry/cache",
              explanation: "Crate archives Cargo downloaded. Fetched again when a build needs them."),
+        Spec(id: "cargoSources", title: "Cargo sources", relativePath: ".cargo/registry/src",
+             explanation: "Crate sources Cargo unpacked from its downloads. Unpacked again when a build needs them.",
+             regeneration: .automatic),
+        Spec(id: "cargoGit", title: "Cargo git dependencies", relativePath: ".cargo/git",
+             explanation: "Repositories Cargo cloned for dependencies that come from git. Cloned again when a build needs them."),
         Spec(id: "maven", title: "Maven repository", relativePath: ".m2/repository",
-             explanation: "Java libraries Maven downloaded. Fetched again on the next build — keep it if you build offline.",
+             explanation: "Java libraries Maven downloaded. Fetched again on the next build, so keep it if you build offline. Anything you installed yourself with mvn install isn't downloaded again.",
              recommended: false),
         Spec(id: "pub", title: "Dart and Flutter packages", relativePath: ".pub-cache",
              explanation: "Packages pub downloaded, plus globally activated tools. Run flutter pub get again afterwards.",
@@ -450,6 +512,33 @@ nonisolated enum DeveloperCacheScanner {
              recommended: false),
         Spec(id: "deno", title: "Deno cache", relativePath: "Library/Caches/deno",
              explanation: "Modules Deno downloaded. Fetched again when a script needs them."),
+        // Tool folders in ~/Library/Caches that take a command or a long download to get back.
+        // Listed here so they aren't part of App caches, which starts ticked.
+        Spec(id: "poetry", title: "Poetry environments", relativePath: "Library/Caches/pypoetry",
+             explanation: "The virtual environments Poetry made for your Python projects, and its downloads. Run poetry install in each project to set them up again.",
+             recommended: false,
+             afterDeleting: "Run poetry install in each project to set them up again."),
+        Spec(id: "cypress", title: "Cypress app", relativePath: "Library/Caches/Cypress",
+             explanation: "The Cypress test runner your projects downloaded. Reinstall it with npx cypress install.",
+             recommended: false,
+             afterDeleting: "Reinstall it with npx cypress install."),
+        Spec(id: "playwrightGo", title: "Playwright for Go", relativePath: "Library/Caches/ms-playwright-go",
+             explanation: "The Playwright driver and browsers installed for Go tests. Reinstall them with playwright-go's install command.",
+             recommended: false,
+             afterDeleting: "Reinstall them with playwright-go's install command."),
+        Spec(id: "llamaCpp", title: "llama.cpp models", relativePath: "Library/Caches/llama.cpp",
+             explanation: "Models llama.cpp downloaded to run on this Mac. Downloaded again the next time you run them, which can take a while.",
+             recommended: false),
+        Spec(id: "carthage", title: "Carthage cache", relativePath: "Library/Caches/org.carthage.CarthageKit",
+             explanation: "Dependencies Carthage downloaded and built. Run carthage bootstrap in each project to fetch and build them again.",
+             recommended: false,
+             afterDeleting: "Run carthage bootstrap in each project to fetch and build them again."),
+        Spec(id: "colima", title: "Colima downloads", relativePath: "Library/Caches/colima",
+             explanation: "Disk images Colima downloaded for its virtual machines. Downloaded again when a machine is created.",
+             recommended: false),
+        Spec(id: "lima", title: "Lima downloads", relativePath: "Library/Caches/lima",
+             explanation: "Disk images Lima downloaded for its virtual machines. Downloaded again when a machine is created.",
+             recommended: false),
         // Only Codex's caches. Its conversations (sessions), thread history and generated
         // images are yours and are never offered.
         Spec(id: "codex", title: "Codex caches", relativePath: ".codex/cache",
@@ -498,12 +587,19 @@ nonisolated enum DeveloperCacheScanner {
                     title: "Delete",
                     operation: .deleteContents(urls),
                     regeneration: spec.regeneration,
-                    explanation: "Deleted. \(spec.regeneration.label)."
+                    explanation: "Deleted. \(spec.afterDeleting ?? spec.regeneration.label + ".")"
                 )],
                 isRecommended: spec.recommended,
                 blockedReason: inUseReason(for: spec.inUseCheck, processes: context.processes),
                 inUseCheck: spec.inUseCheck
             ))
+        }
+
+        // The compiler's module cache belongs to the logged-in account, not to a home folder, so
+        // it's only offered when that account's own home is the one being scanned.
+        if env.home.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path,
+           let modules = clangModuleCache(in: PathSafety.darwinUserCacheFolder, processes: context.processes) {
+            items.append(modules)
         }
 
         // ~/.cache, one folder per tool
@@ -556,13 +652,39 @@ nonisolated enum DeveloperCacheScanner {
                             regeneration: .redownloaded,
                             explanation: "Runs brew cleanup. Current versions stay installed."
                         )],
-                        isRecommended: true
+                        isRecommended: true, affectedFolders: [env.path("Library/Caches/Homebrew"), brew.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Cellar")]
                     ))
                 }
             }
         }
 
         return CleanupGroup(kind: .developerCaches, items: recommendedFirst(items))
+    }
+
+    /// What the compiler keeps for builds outside Xcode's derived data (swift build, clang, the
+    /// debugger), in the account's cache folder under /var/folders rather than in home.
+    static func clangModuleCache(in userCacheFolder: URL?, processes: ProcessSnapshot) -> CleanupItem? {
+        guard let folder = PathSafety.clangModuleCache(in: userCacheFolder) else { return nil }
+        let size = DirectorySizer.size(of: folder)
+        guard size.bytes > 0 else { return nil }
+        return CleanupItem(
+            id: "dev.clangModules",
+            group: .developerCaches,
+            title: "Clang module cache",
+            explanation: "Modules the compiler built ahead of time for command-line builds. Built again on the next build.",
+            sizeBytes: size.bytes,
+            sizeIsUpperBound: size.hasSharedFiles,
+            actions: [CleanupAction(
+                id: "delete",
+                title: "Delete",
+                operation: .deleteContents([folder]),
+                regeneration: .automatic,
+                explanation: "Deleted. \(Regeneration.automatic.label)."
+            )],
+            isRecommended: false,
+            blockedReason: inUseReason(for: .buildTools, processes: processes),
+            inUseCheck: .buildTools
+        )
     }
 
     static let homebrewEnvironment = [
@@ -572,40 +694,141 @@ nonisolated enum DeveloperCacheScanner {
     ]
 }
 
-// MARK: - App caches, logs, installers and Trash
+// MARK: - App caches, logs and Trash
 
 nonisolated enum GeneralScanner {
     /// Caches macOS manages itself. Clearing them gains little and can sign you out of things.
     static let appleCacheFolders: Set<String> = [
-        "cloudkit", "familycircle", "geoservices", "passkit", "gamekit", "metadata", "siritts"
+        "cloudkit", "familycircle", "familycircled", "geoservices", "passkit", "gamekit", "metadata", "siritts"
     ]
 
-    static let installerExtensions: Set<String> = ["dmg", "pkg", "mpkg", "xip"]
+    /// Caches of open apps that are at least this big get a row of their own, blocked until
+    /// the app quits. Smaller ones are only mentioned in a note.
+    static let openAppRowMinimum: Int64 = 10_000_000
 
     static func scan(_ context: ScanContext) -> CleanupGroup {
         var items: [CleanupItem] = []
         var notes: [String] = []
-        var openApps = Set<String>()
+        // The caches of apps that are open, by app name.
+        var openApps: [String: [URL]] = [:]
 
         if let appCaches = appCaches(context, openApps: &openApps) { items.append(appCaches) }
         if let webCaches = appWebCaches(context, openApps: &openApps) { items.append(webCaches) }
+        if let macOS = macOSCaches(context) { items.append(macOS) }
+        let open = openAppCaches(openApps, home: context.env.home)
+        items += open.items
+        if !open.smaller.isEmpty {
+            let names = open.smaller
+            let listed = names.prefix(4).joined(separator: ", ") + (names.count > 4 ? " and \(names.count - 4) more" : "")
+            notes.append("Small caches of open apps are left alone: \(listed). Quit them and scan again to include them.")
+        }
+        if !open.items.isEmpty {
+            let bytes = open.items.reduce(Int64(0)) { $0 + $1.sizeBytes }
+            notes.append("\(ByteSize.string(bytes)) more is in the caches of open apps. Quit an app and its row unlocks.")
+        }
         if let updates = googleUpdateDownloads(context) { items.append(updates) }
         if let safari = safariCache(context) { items.append(safari) }
         if let mail = mailAttachments(context) { items.append(mail) }
-        if !openApps.isEmpty {
-            // "Claude Helper" is Claude; name each app once.
-            let names = Set(openApps.map { $0.hasSuffix(" Helper") ? String($0.dropLast(" Helper".count)) : $0 }).sorted()
-            let listed = names.prefix(4).joined(separator: ", ") + (names.count > 4 ? " and \(names.count - 4) more" : "")
-            notes.append("Caches of open apps are left alone: \(listed). Quit them and scan again to include them.")
-        }
         if let logs = oldLogs(context) { items.append(logs) }
-        if let installers = installers(context) { items.append(installers) }
         if let trash = trash(context) { items.append(trash) }
 
         return CleanupGroup(kind: .general, items: recommendedFirst(items), notes: notes)
     }
 
-    static func appCaches(_ context: ScanContext, openApps: inout Set<String>) -> CleanupItem? {
+    /// Caches macOS keeps for itself that it builds or downloads again, and that hold nothing
+    /// about your accounts. Listed one by one: macOS has many more, and some sign you out, or
+    /// hold fonts and icons it's using.
+    static let macOSCacheFolders: [(title: String, paths: [String])] = [
+        ("Photo analysis", ["com.apple.mediaanalysisd", "com.apple.photoanalysisd"].map(containerCaches)),
+        ("Maps", ["Library/Caches/GeoServices", containerCaches("com.apple.geod")]),
+        ("Memoji", [containerCaches("com.apple.AvatarUI.AvatarPickerMemojiPicker")]),
+        ("Help", ["Library/Caches/com.apple.helpd"]),
+        ("Siri suggestions", ["Library/Caches/com.apple.parsecd"]),
+        ("Python", ["Library/Caches/com.apple.python"]),
+        ("Tips", ["Library/Caches/com.apple.tipsd"])
+    ]
+
+    private static func containerCaches(_ container: String) -> String {
+        "Library/Containers/\(container)/Data/Library/Caches"
+    }
+
+    static func macOSCaches(_ context: ScanContext) -> CleanupItem? {
+        let found: [(title: String, folders: [URL], bytes: Int64)] = macOSCacheFolders.compactMap { cache in
+            let folders = cache.paths.map(context.env.path).filter { FileManager.default.isDirectory($0) }
+            let bytes = folders.map(DirectorySizer.size(of:)).reduce(SizeInfo.zero, +).bytes
+            return bytes > 0 ? (cache.title, folders, bytes) : nil
+        }
+        guard !found.isEmpty else { return nil }
+        return CleanupItem(
+            id: "general.macOSCaches",
+            group: .general,
+            title: "macOS caches",
+            explanation: "Photo-analysis models, map tiles, Help pages, Siri suggestions and similar files macOS keeps to work faster. macOS makes or downloads them again as it needs them. Caches for your accounts, Wallet and iCloud aren't touched.",
+            detail: ScanFormatting.largest(found.map { ($0.title, $0.bytes) }),
+            sizeBytes: found.reduce(Int64(0)) { $0 + $1.bytes },
+            actions: [CleanupAction(
+                id: "delete",
+                title: "Delete",
+                operation: .deleteContents(found.flatMap(\.folders)),
+                regeneration: .automatic,
+                explanation: "Deleted. macOS makes them again."
+            )],
+            isRecommended: true,
+            entries: found.map { cache in
+                CleanupEntry(id: "macOS.\(cache.title)", title: cache.title,
+                             detail: cache.folders.map(\.path).joined(separator: "\n"), sizeBytes: cache.bytes,
+                             operations: ["delete": .deleteContents(cache.folders)],
+                             location: cache.folders.count == 1 ? cache.folders.first : nil)
+            }.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
+        )
+    }
+
+    /// A row for each open app with sizeable caches, blocked while the app is open, and the
+    /// names of the open apps whose caches are too small for one.
+    static func openAppCaches(_ openApps: [String: [URL]], home: URL) -> (items: [CleanupItem], smaller: [String]) {
+        // "Application Support/Claude/GPUCache": enough of the path to tell an app's caches apart.
+        let library = home.appendingPathComponent("Library").path + "/"
+        func title(_ cache: URL) -> String {
+            cache.path.hasPrefix(library) ? String(cache.path.dropFirst(library.count)) : cache.lastPathComponent
+        }
+        var items: [CleanupItem] = []
+        var smaller: [String] = []
+        for (app, folders) in openApps.sorted(by: { $0.key < $1.key }) {
+            let sized = folders.map { (url: $0, bytes: DirectorySizer.size(of: $0).bytes) }.filter { $0.bytes > 0 }
+            let total = sized.reduce(Int64(0)) { $0 + $1.bytes }
+            guard total >= openAppRowMinimum else {
+                smaller.append(app)
+                continue
+            }
+            let owners = Set(sized.map { AppCacheOwnership.ownerFolderName(of: $0.url) }).sorted()
+            items.append(CleanupItem(
+                id: "general.openApp.\(AppCacheOwnership.normalized(app))",
+                group: .general,
+                title: "\(app) caches",
+                explanation: "Temporary files \(app) keeps so it loads faster. It makes them again as it needs them. They can only be deleted while \(app) is closed.",
+                sizeBytes: total,
+                actions: [CleanupAction(
+                    id: "delete",
+                    title: "Delete",
+                    operation: .deleteContents(sized.map(\.url)),
+                    regeneration: .automatic,
+                    explanation: "Deleted. \(app) makes its caches again."
+                )],
+                isRecommended: true,
+                blockedReason: "\(app) is open. Quit it to clean this.",
+                inUseCheck: .openAppCaches(ownerFolders: owners),
+                // Listed now: blocked rows get no entries of their own, and this one can unlock.
+                entries: sized.map { cache in
+                    CleanupEntry(id: cache.url.path, title: title(cache.url), detail: cache.url.path,
+                                 sizeBytes: cache.bytes, operations: ["delete": .deleteContents([cache.url])],
+                                 location: cache.url)
+                }.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) }
+            ))
+        }
+        return (items, smaller)
+    }
+
+    static func appCaches(_ context: ScanContext, openApps: inout [String: [URL]]) -> CleanupItem? {
         let caches = context.env.path("Library/Caches")
         let ownBundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let excluded = DeveloperCacheScanner.libraryCacheFolderNames.union(appleCacheFolders)
@@ -624,19 +847,26 @@ nonisolated enum GeneralScanner {
             home: context.env.home,
             includesJetBrains: !context.settings.neverClean.itemIDs.contains("dev.jetbrains"),
             includesAndroidStudio: !context.settings.neverClean.itemIDs.contains("general.androidStudioCaches")
-        ) + AppCacheDiscovery.sandboxCaches(context)
+        ) + AppCacheDiscovery.sandboxCaches(context) + userCacheFolders(context, excluding: ownBundleID)
+        // Skipping App caches for good also leaves out the caches of open apps.
+        let isSkipped = context.settings.neverClean.itemIDs.contains("general.appCaches")
         for folder in folders where FileManager.default.isDirectory(folder) {
             let name = folder.lastPathComponent.lowercased()
             if excluded.contains(name) || name.hasPrefix("com.apple.") || name == ownBundleID { continue }
             let ownerFolder = AppCacheOwnership.ownerFolderName(of: folder)
+            // A running extension keeps its caches. Nobody can quit one, so it isn't mentioned.
+            if context.processes.isAppExtension(ownerFolder.lowercased()) { continue }
             if let owner = AppCacheOwnership.runningOwner(ofFolder: ownerFolder, processes: context.processes) {
-                openApps.insert(owner)
+                if !isSkipped { openApps[owner, default: []].append(folder) }
                 continue
             }
             let size = DirectorySizer.size(of: folder)
             if size.hasUnreadableParts && size.bytes == 0 { unreadable += 1 }
             if size.bytes > 0 {
-                eligible.append((folder, size.bytes, IDECachePolicy.displayName(for: ownerFolder) ?? (folder.lastPathComponent == "Caches" ? ownerFolder : folder.lastPathComponent)))
+                let folderName = folder.lastPathComponent == "Caches" ? ownerFolder : folder.lastPathComponent
+                let app = IDECachePolicy.displayName(for: ownerFolder)
+                    ?? AppCacheDiscovery.displayName(ofFolder: folderName, apps: context.env.apps)
+                eligible.append((folder, size.bytes, app))
             }
         }
 
@@ -674,6 +904,14 @@ nonisolated enum GeneralScanner {
         )
     }
 
+    /// Apps' folders in the account's cache folder outside home, which belongs to the logged-in
+    /// account: only when that account's own home is the one being scanned.
+    private static func userCacheFolders(_ context: ScanContext, excluding ownBundleID: String) -> [URL] {
+        guard context.env.home.standardizedFileURL.path
+                == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path else { return [] }
+        return AppCacheDiscovery.userCacheFolders(in: PathSafety.darwinUserCacheFolder, excluding: ownBundleID)
+    }
+
     /// Files Chromium leaves in an app's folder. An app folder needs one of these before its
     /// "Cache" folder counts as a web cache; a folder merely named Cache isn't enough.
     static let chromiumMarkers = PathSafety.chromiumMarkers
@@ -681,7 +919,8 @@ nonisolated enum GeneralScanner {
     /// Page, script and graphics caches that apps built on web technology (Electron and
     /// Chromium: Claude, VS Code, Obsidian, Slack…) keep in Application Support rather than in
     /// ~/Library/Caches. Skipped for apps that are open.
-    static func appWebCaches(_ context: ScanContext, openApps: inout Set<String>) -> CleanupItem? {
+    static func appWebCaches(_ context: ScanContext, openApps: inout [String: [URL]]) -> CleanupItem? {
+        let isSkipped = context.settings.neverClean.itemIDs.contains("general.appWebCaches")
         let ownName = (Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "CachePop").lowercased()
         var eligible: [(app: String, caches: [URL], bytes: Int64)] = []
 
@@ -690,7 +929,7 @@ nonisolated enum GeneralScanner {
             guard let first = caches.first else { continue }
             let name = AppCacheOwnership.ownerFolderName(of: first)
             if let owner = AppCacheOwnership.runningOwner(ofFolder: name, processes: context.processes) {
-                openApps.insert(owner)
+                if !isSkipped { openApps[owner, default: []] += caches }
                 continue
             }
             let bytes = caches.map(DirectorySizer.size(of:)).reduce(SizeInfo.zero, +).bytes
@@ -770,7 +1009,7 @@ nonisolated enum GeneralScanner {
                 regeneration: .automatic,
                 explanation: "Deleted. Logs from the last \(ageDescription(age).replacingOccurrences(of: "a ", with: "")) stay."
             )],
-            isRecommended: true
+            isRecommended: true, changeStamps: FileStamp.read(all: files)
         )
     }
 
@@ -785,32 +1024,6 @@ nonisolated enum GeneralScanner {
         case 90:    return "3 months"
         default:    return days % 30 == 0 ? "\(days / 30) months" : "\(days) days"
         }
-    }
-
-    static func installers(_ context: ScanContext) -> CleanupItem? {
-        let downloads = context.env.path("Downloads")
-        let files = FileManager.default.children(of: downloads)
-            .filter { installerExtensions.contains($0.pathExtension.lowercased()) }
-        let size = DirectorySizer.size(ofAll: files)
-        guard size.bytes > 0 else { return nil }
-
-        let names = files.map(\.lastPathComponent).sorted()
-        return CleanupItem(
-            id: "general.installers",
-            group: .general,
-            title: "Installers in Downloads",
-            explanation: "Disk images and installer packages you've downloaded. Usually not needed once the app is installed.",
-            detail: [ScanFormatting.count(files.count, "file"), names.prefix(3).joined(separator: ", ")].joined(separator: " · "),
-            sizeBytes: size.bytes,
-            actions: [CleanupAction(
-                id: "trash",
-                title: "Move to Trash",
-                operation: .moveToTrash(files),
-                regeneration: .movedToTrash,
-                explanation: "Moved to the Trash, so you can still put them back."
-            )],
-            isRecommended: false
-        )
     }
 
     static func trash(_ context: ScanContext) -> CleanupItem? {
@@ -904,6 +1117,7 @@ nonisolated enum AppCacheOwnership {
         "microsoftedge": ["com.microsoft.edgemac"],
         "microsoft": ["com.microsoft.edgemac"],
         "google": ["com.google.chrome"],
+        "chrome": ["com.google.chrome"],
         "chromium": ["org.chromium.chromium"],
         "mozilla": ["org.mozilla.firefox"],
         "firefox": ["org.mozilla.firefox"],
@@ -921,16 +1135,25 @@ nonisolated enum AppCacheOwnership {
         if lower == "com.google.android.studio" {
             return inUseReason(for: IDECacheScanner.inUseCheck, processes: processes) == nil ? nil : "Android Studio"
         }
-        let running = processes.runningAppBundleIDs
-        func name(_ bundleID: String) -> String { processes.runningAppNames[bundleID] ?? bundleID }
+        // Shortest identifier first, so an app is named before its helpers ("Brave Browser",
+        // not "Brave Browser Helper") and the answer is the same every time.
+        let running = processes.runningAppBundleIDs.sorted { ($0.count, $0) < ($1.count, $1) }
+        func name(_ bundleID: String) -> String {
+            let name = processes.runningAppNames[bundleID] ?? bundleID
+            return name.range(of: " Helper").map { String(name[..<$0.lowerBound]) } ?? name
+        }
+        // An extension owns only its own caches, never its app's ("ServiceExtension" can run
+        // while WhatsApp is closed, and nobody could quit it to clean WhatsApp's).
+        let apps = running.filter { !processes.isAppExtension($0) }
 
-        // "com.spotify.client", "com.tinyspeck.slackmacgap.ShipIt": compare identifiers.
+        // "com.spotify.client", "com.tinyspeck.slackmacgap.ShipIt", "md.obsidian.helper":
+        // compare identifiers.
         let labels = lower.split(separator: ".").map(String.init)
-        if labels.count >= 2, let first = labels.first, reverseDomainPrefixes.contains(first) {
-            let owner = running.first { id in
-                lower == id || lower.hasPrefix(id + ".") || id.hasPrefix(lower + ".")
-            }
-            return owner.map(name)
+        if labels.count >= 2, let first = labels.first {
+            let owner = running.first { lower == $0 || lower.hasPrefix($0 + ".") }
+                ?? apps.first { $0.hasPrefix(lower + ".") }
+            if let owner { return name(owner) }
+            if reverseDomainPrefixes.contains(first) { return nil }
         }
 
         // "BraveSoftware", "Microsoft Edge", "Google": compare names.
@@ -938,24 +1161,26 @@ nonisolated enum AppCacheOwnership {
         guard !folderKey.isEmpty else { return nil }
 
         if let ids = knownOwners[folderKey],
-           let owner = running.first(where: { id in ids.contains { id == $0 || id.hasPrefix($0 + ".") } }) {
+           let owner = apps.first(where: { id in ids.contains { id == $0 || id.hasPrefix($0 + ".") } }) {
             return name(owner)
         }
 
-        for bundleID in running {
+        // An exact match names the app better than a partial one, so look for those first.
+        var partial: String?
+        for bundleID in apps {
             if normalized(name(bundleID)) == folderKey { return name(bundleID) }
 
             let components = bundleID.split(separator: ".").map(String.init).filter { !genericComponents.contains($0) }
             for component in components.map(normalized) where !component.isEmpty {
                 if component == folderKey { return name(bundleID) }
                 // "brave" ↔ "bravesoftware", "edgemac" ↔ "edge"; short words only match exactly.
-                if component.count >= 4, folderKey.count >= 4,
+                if partial == nil, component.count >= 4, folderKey.count >= 4,
                    folderKey.hasPrefix(component) || component.hasPrefix(folderKey) {
-                    return name(bundleID)
+                    partial = name(bundleID)
                 }
             }
         }
-        return nil
+        return partial
     }
 
     /// Lowercase letters and digits only: "Microsoft Edge" → "microsoftedge".
@@ -1016,6 +1241,9 @@ nonisolated func inUseReason(for check: InUseCheck, processes: ProcessSnapshot) 
         return AndroidScanner.isRunning(avd: name, processes: processes)
             ? "This emulator is running. Close it in Android Studio first."
             : nil
+    case .openAppCaches(let folders):
+        let owner = folders.lazy.compactMap { AppCacheOwnership.runningOwner(ofFolder: $0, processes: processes) }.first
+        return owner.map { "\($0) is open. Quit it to clean this." }
     case .none, .simulator, .simulatorSet, .anySimulator, .appCacheOwners:
         return nil
     }

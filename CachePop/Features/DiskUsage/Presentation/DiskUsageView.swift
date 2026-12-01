@@ -155,16 +155,13 @@ private struct DiskOverviewCard: View {
     let model: DiskUsageViewModel
     let disk: DiskInfo
 
-    private var otherBytes: Int64 {
-        max(disk.usedBytes - model.applicationsBytes - model.homeBytes, 0)
-    }
-
     private var parts: [(title: String, bytes: Int64, color: Color)] {
-        [
-            ("Applications", model.applicationsBytes, AppTheme.Palette.blue.solid),
-            ("Home folder", model.homeBytes, AppTheme.Palette.red.solid),
-            ("macOS & other", otherBytes, AppTheme.Palette.orange.solid),
-            ("Free", disk.availableBytes, AppTheme.Palette.green.solid)
+        let breakdown = DiskBreakdown(disk: disk, applicationsBytes: model.applicationsBytes, homeBytes: model.homeBytes)
+        return [
+            ("Applications", breakdown.applications, AppTheme.Palette.blue.solid),
+            ("Home folder", breakdown.home, AppTheme.Palette.red.solid),
+            ("macOS & other", breakdown.other, AppTheme.Palette.orange.solid),
+            ("Free", breakdown.free, AppTheme.Palette.green.solid)
         ]
     }
 

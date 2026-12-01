@@ -7,9 +7,10 @@ import UniformTypeIdentifiers
 /// Finds big files and exact duplicates in user folders. Read-only: the view model moves the
 /// files the user picks to the Trash.
 nonisolated enum LargeFilesScanner {
-    static let largeFileThreshold: Int64 = 100 * 1_048_576
+    /// Decimal megabytes, the way sizes are shown: 100 MB is 100,000,000 bytes.
+    static let largeFileThreshold: Int64 = 100 * 1_000_000
     /// Small duplicates aren't worth the hashing time or the user's attention.
-    static let duplicateMinimumSize: Int64 = 1_048_576
+    static let duplicateMinimumSize: Int64 = 1_000_000
     static let fileLimit = 300_000
 
     /// Build output and dependency folders: big, regenerable, and not the user's files.
@@ -19,8 +20,17 @@ nonisolated enum LargeFilesScanner {
         "vendor", "venv", "carthage"
     ]
 
-    /// A folder holding one of these is a source-code project and is left alone.
-    static let projectMarkers = [".git", "Package.swift", "package.json", "build.gradle", "Cargo.toml", "go.mod", "pubspec.yaml"]
+    /// Names from the list above that ordinary folders have too ("Vendor", "Build"). These are
+    /// only skipped inside a project.
+    static let projectOnlyFolderNames: Set<String> = [
+        "build", "carthage", "coverage", "dist", "pods", "target", "vendor", "venv"
+    ]
+
+    /// A folder holding one of these is a source-code project, or for `pyvenv.cfg` a Python
+    /// environment, and is left alone.
+    static let projectMarkers = [
+        ".git", "Package.swift", "package.json", "build.gradle", "Cargo.toml", "go.mod", "pubspec.yaml", "pyvenv.cfg"
+    ]
 
     static func homeFolders(home: URL) -> [URL] {
         ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"]
@@ -32,13 +42,20 @@ nonisolated enum LargeFilesScanner {
         roots: [URL],
         largeThreshold: Int64 = largeFileThreshold,
         maximumFiles: Int = fileLimit,
+        skipping: [URL] = [],
         progress: @Sendable (String) -> Void = { _ in }
     ) -> LargeFilesResult {
         var result = LargeFilesResult()
         var bySize: [Int64: [FoundFile]] = [:]
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey, .contentModificationDateKey]
+        // A file with two names (hard links) is one large file, not two.
+        var largeStorage = Set<FileReviewIdentity.Storage>()
+        let skipped = SkippedFolders(skipping)
+        let keys: Set<URLResourceKey> = [
+            .isRegularFileKey, .isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey, .totalFileSizeKey,
+            .contentModificationDateKey, .mayShareFileContentKey
+        ]
 
-        for root in distinctRoots(roots) {
+        for root in distinctRoots(roots) where !skipped.covers(root) {
             progress(root.path)
             guard FileManager.default.fileExists(atPath: root.path) else {
                 result.unreadableCount += 1
@@ -70,7 +87,7 @@ nonisolated enum LargeFilesScanner {
                         return
                     }
                     if values.isDirectory == true {
-                        if shouldSkip(url) { enumerator.skipDescendants() }
+                        if shouldSkip(url) || skipped.contains(url) { enumerator.skipDescendants() }
                         return
                     }
                     guard values.isRegularFile == true else { return }
@@ -82,12 +99,22 @@ nonisolated enum LargeFilesScanner {
                     guard size >= largeThreshold || size >= duplicateMinimumSize else { return }
                     let modified = values.contentModificationDate
                     let logicalSize = Int64(values.fileSize ?? 0)
+                    // Only the data fork is hashed. A file with nothing in it, or with a resource
+                    // fork as well, could match another file without being the same.
+                    let hashCoversContents = logicalSize > 0
+                        && Int64(values.totalFileSize ?? values.fileSize ?? 0) == logicalSize
+                    let sharesStorage = values.mayShareFileContent == true
                     // Results need the path, not the enumerator's cached metadata dictionaries.
                     url.removeAllCachedResourceValues()
                     guard let identity = FileReviewIdentity.read(url) else { unreadable += 1; return }
-                    let file = FoundFile(url: url, size: size, modified: modified, identity: identity)
-                    if size >= largeThreshold { result.largeFiles.append(file) }
-                    if size >= duplicateMinimumSize { bySize[logicalSize, default: []].append(file) }
+                    let file = FoundFile(url: url, size: size, modified: modified, identity: identity,
+                                         sharesStorage: sharesStorage)
+                    if size >= largeThreshold, largeStorage.insert(identity.storage).inserted {
+                        result.largeFiles.append(file)
+                    }
+                    if size >= duplicateMinimumSize, hashCoversContents {
+                        bySize[logicalSize, default: []].append(file)
+                    }
                 }
             }
             result.unreadableCount += unreadable
@@ -119,8 +146,20 @@ nonisolated enum LargeFilesScanner {
     }
 
     static func shouldSkip(_ directory: URL) -> Bool {
-        if skippedFolderNames.contains(directory.lastPathComponent.lowercased()) { return true }
+        if isBuildFolder(directory) { return true }
         if directory.pathExtension == "xcodeproj" || directory.pathExtension == "xcworkspace" { return true }
+        return hasProjectMarker(directory)
+    }
+
+    /// True for build output and dependency folders. A name ordinary folders have too, such as
+    /// "Build" or "Vendor", only counts when the folder around it is a project.
+    static func isBuildFolder(_ directory: URL) -> Bool {
+        let name = directory.lastPathComponent.lowercased()
+        guard skippedFolderNames.contains(name) else { return false }
+        return !projectOnlyFolderNames.contains(name) || hasProjectMarker(directory.deletingLastPathComponent())
+    }
+
+    static func hasProjectMarker(_ directory: URL) -> Bool {
         let fileManager = FileManager.default
         return projectMarkers.contains { fileManager.fileExists(atPath: directory.appendingPathComponent($0).path) }
     }
@@ -143,12 +182,33 @@ nonisolated enum LargeFilesScanner {
                 guard !Task.isCancelled else { return [] }
                 let byFullHash = Dictionary(grouping: candidates) { fullHash($0.url) ?? "unreadable-\($0.id)" }
                 for (hash, files) in byFullHash where files.count > 1 && !hash.hasPrefix("unreadable-") {
-                    let newestFirst = files.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
-                    sets.append(DuplicateSet(id: hash, files: newestFirst))
+                    sets.append(DuplicateSet(id: hash, files: files.sorted(by: isKeptBefore)))
                 }
             }
         }
         return sets.sorted { $0.extraBytes > $1.extraBytes }
+    }
+
+    /// Newest first: the first copy is the one kept. Finder keeps the date when it copies a
+    /// file, so equal dates are common. Then the name without a copy suffix comes first, then
+    /// the shorter path, then path order.
+    static func isKeptBefore(_ first: FoundFile, _ second: FoundFile) -> Bool {
+        let firstDate = first.modified ?? .distantPast
+        let secondDate = second.modified ?? .distantPast
+        if firstDate != secondDate { return firstDate > secondDate }
+        let firstIsCopy = hasCopySuffix(first.url)
+        let secondIsCopy = hasCopySuffix(second.url)
+        if firstIsCopy != secondIsCopy { return !firstIsCopy }
+        let firstPath = first.url.path
+        let secondPath = second.url.path
+        if firstPath.count != secondPath.count { return firstPath.count < secondPath.count }
+        return firstPath < secondPath
+    }
+
+    /// "Report copy.pdf", "Report copy 2.pdf", "Report (1).pdf" and "Report 2.pdf".
+    static func hasCopySuffix(_ url: URL) -> Bool {
+        url.deletingPathExtension().lastPathComponent
+            .range(of: "( copy( [0-9]+)?| \\([0-9]+\\)| [0-9]+)$", options: .regularExpression) != nil
     }
 
     static func quickHash(_ url: URL) -> String? {
@@ -189,5 +249,27 @@ nonisolated enum LargeFilesScanner {
             return nil
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Folders a scan leaves alone: the user's Never Clean folders, and media that other apps manage.
+nonisolated struct SkippedFolders: Sendable {
+    private let list: NeverCleanList
+    private let keys: Set<String>
+    private let names: Set<String>
+
+    init(_ folders: [URL]) {
+        list = NeverCleanList(folders: folders)
+        keys = Set(folders.map(NeverCleanList.key))
+        names = Set(folders.map { $0.lastPathComponent.lowercased() })
+    }
+
+    /// True when `url` is one of the folders, or inside one.
+    func covers(_ url: URL) -> Bool { list.protects(url) }
+
+    /// True when `directory` is one of the folders. A walk never enters a skipped folder, so it
+    /// only meets them from outside, and the name check spares a path lookup for every other one.
+    func contains(_ directory: URL) -> Bool {
+        names.contains(directory.lastPathComponent.lowercased()) && keys.contains(NeverCleanList.key(directory))
     }
 }

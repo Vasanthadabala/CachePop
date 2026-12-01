@@ -2,11 +2,15 @@ import Foundation
 
 /// The last line of defence before anything is removed.
 ///
-/// Every file the cleaner deletes or trashes must sit strictly inside one of a short list of
-/// known cache locations under the home folder, and never inside a protected one (documents,
-/// Mail, keychains, Photos…). Paths are canonicalised first, so a symlink or `..` can't smuggle
-/// a deletion out of a cache folder.
-/// Reviewed generated app bundles have a separate Trash-only exception for custom build paths.
+/// Every file the cleaner deletes or trashes must be in a known location under the home folder
+/// and outside the protected ones (documents, Mail, keychains, Photos…), apart from narrow
+/// exceptions for items such as Safari's cache. Paths are canonicalised first, so a symlink or
+/// `..` can't smuggle a deletion out of an allowed folder.
+///
+/// Two exceptions reach outside the home folder:
+/// - clang's module cache and other makers' apps' own folders, in the account's cache folder
+///   under /var/folders. Delete only.
+/// - Reviewed app builds in custom build folders. Trash only.
 nonisolated enum PathSafety {
     nonisolated enum Mode: Sendable {
         case delete
@@ -18,7 +22,8 @@ nonisolated enum PathSafety {
         let allowsPermanentDelete: Bool
     }
 
-    /// The only places CachePop removes files from, relative to the home folder.
+    /// The ordinary places the cleaner removes files from, relative to the home folder. The
+    /// exceptions below allow a few more, each one narrow.
     static let roots: [Root] = [
         Root(relativePath: "Library/Developer/Xcode/DerivedData", allowsPermanentDelete: true),
         Root(relativePath: "Library/Developer/Xcode/iOS DeviceSupport", allowsPermanentDelete: true),
@@ -42,6 +47,10 @@ nonisolated enum PathSafety {
         Root(relativePath: ".cocoapods/repos", allowsPermanentDelete: true),
         Root(relativePath: ".m2/repository", allowsPermanentDelete: true),
         Root(relativePath: ".cargo/registry/cache", allowsPermanentDelete: true),
+        Root(relativePath: ".cargo/registry/src", allowsPermanentDelete: true),
+        Root(relativePath: ".cargo/git", allowsPermanentDelete: true),
+        Root(relativePath: ".yarn/berry/cache", allowsPermanentDelete: true),
+        Root(relativePath: "go/pkg/mod", allowsPermanentDelete: true),
         Root(relativePath: ".bun/install/cache", allowsPermanentDelete: true),
         Root(relativePath: ".android/cache", allowsPermanentDelete: true),
         Root(relativePath: ".pub-cache", allowsPermanentDelete: true),
@@ -72,8 +81,52 @@ nonisolated enum PathSafety {
     /// Folders inside protected places that may still be cleaned, strictly inside.
     static let protectedFolderExceptions: [Root] = [
         // Copies Mail made of attachments you opened; the messages keep the originals.
-        Root(relativePath: "Library/Containers/com.apple.mail/Data/Library/Mail Downloads", allowsPermanentDelete: true)
-    ]
+        Root(relativePath: "Library/Containers/com.apple.mail/Data/Library/Mail Downloads", allowsPermanentDelete: true),
+        // Safari's cache, which it keeps in its own container. Nothing else in there.
+        Root(relativePath: "Library/Containers/com.apple.Safari/Data/Library/Caches", allowsPermanentDelete: true),
+        Root(relativePath: xcodeInstallFiles, allowsPermanentDelete: true)
+    ] + macOSContainerCaches.map { Root(relativePath: $0, allowsPermanentDelete: true) }
+
+    /// Copies of apps Xcode installed on devices, kept so the next install sends only changes.
+    static let xcodeInstallFiles =
+        "Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas"
+
+    /// Caches macOS keeps in its own containers and builds again by itself. Only these exact
+    /// Caches folders: the rest of those containers, and every other Apple container, stays.
+    static let macOSContainerCaches: [String] = [
+        "com.apple.mediaanalysisd", "com.apple.photoanalysisd", "com.apple.geod",
+        "com.apple.AvatarUI.AvatarPickerMemojiPicker"
+    ].map { "Library/Containers/\($0)/Data/Library/Caches" }
+
+    /// The cache folder macOS gives each account outside its home (under /var/folders), as the
+    /// system reports it. Nil when it can't be read.
+    static let darwinUserCacheFolder: URL? = {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let length = confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count)
+        guard length > 0, length <= buffer.count else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+    }()
+
+    /// The compiler's module cache inside that folder. It and other makers' apps' own folders
+    /// there are the only places outside the home folder the cleaner may delete from.
+    static func clangModuleCache(in userCacheFolder: URL?) -> URL? {
+        userCacheFolder?.appendingPathComponent("clang/ModuleCache", isDirectory: true)
+    }
+
+    /// True when the canonical `path` is strictly inside the compiler's module cache.
+    static func isInsideClangModuleCache(_ path: String, userCacheFolder: URL? = darwinUserCacheFolder) -> Bool {
+        guard let folder = clangModuleCache(in: userCacheFolder), let root = canonicalPath(folder) else { return false }
+        return path.hasPrefix(root + "/")
+    }
+
+    /// True when the canonical `path` is strictly inside another maker's app's folder in the
+    /// account's cache folder ("com.brave.Browser.helper/…"). Apple's folders never qualify:
+    /// fonts, icons and the Dock keep theirs there while they run.
+    static func isInsideThirdPartyUserCache(_ path: String, userCacheFolder: URL? = darwinUserCacheFolder) -> Bool {
+        guard let userCacheFolder, let root = canonicalPath(userCacheFolder), path.hasPrefix(root + "/") else { return false }
+        let parts = path.dropFirst(root.count + 1).split(separator: "/")
+        return parts.count >= 2 && isThirdPartyContainer(parts[0].lowercased())
+    }
 
     /// Inside protected folders, exactly one level down: places that hold one app's or one
     /// device's data each. These may only ever be moved to the Trash, and only entries that
@@ -98,7 +151,8 @@ nonisolated enum PathSafety {
     ]
 
     /// Source and personal-data markers. A path containing one of these is refused even inside
-    /// a cache root — a stray project checkout in `~/.cache` must not be deleted.
+    /// a cache root — a stray project checkout in `~/.cache` must not be deleted. The Trash is
+    /// the one exception: what's in it has already been thrown away.
     static let protectedNameFragments: [String] = [
         ".photoslibrary/", ".keychain/", ".keychain-db/", ".git/"
     ]
@@ -124,8 +178,8 @@ nonisolated enum PathSafety {
             return "Refused an unusual path: \(target.path)"
         }
 
-        // Only a reviewed app-build item may use this exception. Ordinary cleanup operations
-        // still stay inside the known home-folder roots. Never allow permanent deletion here.
+        // Only a reviewed app-build item may use this exception. Everything else still has to
+        // pass the rules below. Never allow permanent deletion here.
         if let appBuildBundleID {
             guard mode == .trash, AppBuildScanner.isDisposableBuild(target, expectedBundleID: appBuildBundleID) else {
                 return "\(name) is no longer a disposable app build. Scan again before cleaning it."
@@ -139,6 +193,12 @@ nonisolated enum PathSafety {
         }
 
         let fullPath = parent.hasSuffix("/") ? parent + name : parent + "/" + name
+        // The account's cache folder isn't in the home folder, so the rules below don't reach
+        // it. Only modules the compiler builds again and other makers' apps' caches qualify.
+        if mode == .delete, isInsideClangModuleCache(fullPath) || isInsideThirdPartyUserCache(fullPath) {
+            let lower = fullPath.lowercased() + "/"
+            return protectedNameFragments.contains { lower.contains($0) } ? "\(name) looks like personal data or source code." : nil
+        }
         let homePrefix = realHome.lowercased() + "/"
         guard fullPath.lowercased().hasPrefix(homePrefix) else {
             return "\(target.path) is outside your home folder."
@@ -174,8 +234,12 @@ nonisolated enum PathSafety {
             }
         }
 
-        for fragment in protectedNameFragments where (relativeLower + "/").contains(fragment) {
-            return "\(name) looks like personal data or source code."
+        // What's already in the Trash was thrown away by the user, so emptying it may delete a
+        // photo library, keychain or checkout there. Every rule below still applies to it.
+        if !relativeLower.hasPrefix(".trash/") {
+            for fragment in protectedNameFragments where (relativeLower + "/").contains(fragment) {
+                return "\(name) looks like personal data or source code."
+            }
         }
 
         // Exactly the history and cookie files of known browsers, nothing else in their folders.

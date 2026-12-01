@@ -80,11 +80,8 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         }
         visibility[kind] = item.observe(\.isVisible, options: [.new]) { [weak self] _, change in
             guard change.newValue == false, let self else { return }
-            Task { @MainActor in
-                if kind == .cachePop, self.model.settings.menuBarItemIsRequired {
-                    self.items[kind]?.isVisible = true
-                } else { self.model.settings[keyPath: kind.setting] = false }
-            }
+            // Dragged out of the menu bar with ⌘: that turns its setting off.
+            Task { @MainActor in self.model.settings[keyPath: kind.setting] = false }
         }
         if kind == .usage(.drive) {
             driveRefresh = Task { [weak self] in

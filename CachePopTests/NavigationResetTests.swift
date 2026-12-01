@@ -135,12 +135,12 @@ struct NavigationResetTests {
         #expect(!model.loginItems.isScanning && !model.loginItems.hasScanned)
     }
 
-    @Test func aCleanFinishesAndRecordsHistoryBeforeTheDeferredReset() async throws {
+    @Test func aCleanFinishesAndShowsItsResultAfterLeavingAndComingBack() async throws {
         let h = try Harness()
         try h.fixture.file("Downloads/Installer.dmg", bytes: 1024)
         let model = h.model
         let scanned = await CleanupEngine(env: h.fixture.environment()).scan()
-        let installer = try #require(scanned.item("general.installers"))
+        let installer = try #require(scanned.item("downloads.file.Installer.dmg"))
         model.cleanUp.apply(scanned)
         for item in scanned.allItems { model.cleanUp.setSelected(item, false) }
         model.cleanUp.setSelected(installer, true)
@@ -150,17 +150,19 @@ struct NavigationResetTests {
         // Returning while the original operation runs must not allow a second clean.
         model.section = .cleanUp
         #expect(model.cleanUp.phase == .cleaning)
-        try await waitFor { model.cleanUp.phase == .start }
+        // Back on Clean Up, the finished clean shows its result (and Put Back) instead of
+        // being reset to the start page.
+        try await waitFor { model.cleanUp.phase == .done }
         #expect(model.history.records.count == 1)
         #expect(!h.fixture.exists("Downloads/Installer.dmg"))
-        #expect(model.cleanUp.report == nil && model.cleanUp.result.allItems.isEmpty)
+        #expect(model.cleanUp.report != nil)
     }
 
     @Test func puttingFilesBackFinishesBeforeLeavingReleasesTheReport() async throws {
         let h = try Harness()
         try h.fixture.file("Downloads/Installer.dmg", bytes: 1024)
         let engine = CleanupEngine(env: h.fixture.environment())
-        let item = try #require(await engine.scan().item("general.installers"))
+        let item = try #require(await engine.scan().item("downloads.file.Installer.dmg"))
         let report = await engine.clean([CleanupEngine.Selection(item: item, action: item.defaultAction)])
         let model = h.model
         model.cleanUp.finishCleaning(report)

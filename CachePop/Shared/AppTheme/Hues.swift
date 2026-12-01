@@ -81,6 +81,7 @@ extension CleanupGroupKind {
         case .developerCaches: AppTheme.Palette.orange
         case .devices: AppTheme.Palette.graphite
         case .general: AppTheme.Palette.green
+        case .downloads: AppTheme.Palette.turquoise
         case .leftovers: AppTheme.Palette.violet
         }
     }

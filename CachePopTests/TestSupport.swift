@@ -326,6 +326,20 @@ extension Fixture {
     func context(_ env: CleanupEnvironment, processes: ProcessSnapshot = .empty) async -> ScanContext {
         ScanContext(env: env, processes: processes, tools: await env.tools.locate())
     }
+
+    /// One row that moves several downloads, like the one for the smallest in a very full folder.
+    func downloadsItem(_ names: [String]) -> CleanupItem {
+        let urls = names.map { url("Downloads/\($0)") }
+        var item = CleanupItem(
+            id: "downloads.smaller", group: .downloads, title: "Smaller downloads", explanation: "",
+            sizeBytes: DirectorySizer.size(ofAll: urls).bytes,
+            actions: [CleanupAction(id: "trash", title: "Move to Trash", operation: .moveToTrash(urls),
+                                    regeneration: .movedToTrash, explanation: "")],
+            isRecommended: false
+        )
+        item.entries = CleanupEntryBuilder.entries(for: item, neverClean: NeverCleanList())
+        return item
+    }
 }
 
 extension CleanupScanResult {

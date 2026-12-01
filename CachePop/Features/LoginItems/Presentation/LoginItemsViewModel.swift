@@ -73,8 +73,18 @@ final class LoginItemsViewModel {
         task = Task { [weak self, control, listing] in
             let overrides = await control.overrides()
             guard !Task.isCancelled else { return }
-            let agents = await listing.agents(overrides: overrides)
+            var agents = await listing.agents(overrides: overrides)
             guard !Task.isCancelled else { return }
+            // Its file and launchd's record aren't the whole story: macOS has its own switch
+            // in System Settings, and what is off there is never loaded. Those show as off.
+            for index in agents.indices where agents[index].isListed && agents[index].isOn {
+                let loaded = await control.isLoaded(agents[index])
+                guard !Task.isCancelled else { return }
+                if !loaded {
+                    agents[index].isOn = false
+                    agents[index].isBlocked = true
+                }
+            }
 
             var appItems: [LoginItem] = []
             var access: AppsAccess = .unknown
@@ -115,6 +125,7 @@ final class LoginItemsViewModel {
         Task {
             do {
                 try await control.set(item, on: on)
+                if on { update(item.id) { $0.isBlocked = false } }
                 if item.kind == .openAtLogin {
                     var remembered = rememberedOffApps().filter { $0 != item.path }
                     if !on { remembered.append(item.path) }
@@ -124,6 +135,7 @@ final class LoginItemsViewModel {
                 update(item.id) { $0.isOn = !on }
                 if let error = error as? StartupControlError {
                     if error == .notAllowed { appsAccess = .denied }
+                    if error == .notLoading { update(item.id) { $0.isBlocked = true } }
                     if error != .cancelled {
                         message = "Couldn't turn \(on ? "on" : "off") \(item.title). \(error.localizedDescription)"
                     }

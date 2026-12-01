@@ -149,6 +149,17 @@ struct AppCacheOwnershipTests {
         #expect(AppCacheOwnership.runningOwner(ofFolder: "com.vivaldi.Vivaldi", processes: browsers) == "Vivaldi")
     }
 
+    @Test func anExactNameIsPreferredToAPartialOne() {
+        // "com.acme.sketch" only partly matches "Sketchbook", so it's the answer only on its own.
+        let similar = snapshot(["com.acme.sketch": "Drawing"])
+        #expect(AppCacheOwnership.runningOwner(ofFolder: "Sketchbook", processes: similar) == "Drawing")
+        let both = snapshot(["com.acme.sketch": "Drawing", "com.longername.sketchbook": "Painter"])
+        #expect(AppCacheOwnership.runningOwner(ofFolder: "Sketchbook", processes: both) == "Painter")
+        // Short words have to match exactly.
+        let short = snapshot(["com.acme.arc": "Short"])
+        #expect(AppCacheOwnership.runningOwner(ofFolder: "Archive", processes: short) == nil)
+    }
+
     @Test func closedBrowsersAreNotProtected() {
         let onlyChrome = snapshot(["com.google.chrome": "Google Chrome"])
 

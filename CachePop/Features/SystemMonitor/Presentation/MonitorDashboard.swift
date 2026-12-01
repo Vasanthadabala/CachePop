@@ -141,7 +141,9 @@ struct MemoryOverview: View {
         HStack(alignment: .top, spacing: 12) {
             MonitorChart(title: "Memory pressure", values: model.memoryPressureHistory, unit: "", height: 60,
                          scaleTop: memory.pressureFraction == nil ? "High" : "100%", scaleBottom: memory.pressureFraction == nil ? "Normal" : "0", color: Metric.memory.solid)
-            MonitorChart(title: "Swap", values: model.swapHistory, maximum: max(model.swapHistory.max() ?? 0, 1_048_576), unit: "B", height: 60, color: Metric.compressed.solid)
+            // The scale's top is written like "Swap used" beside it: binary units, as for all memory.
+            MonitorChart(title: "Swap", values: model.swapHistory, maximum: max(model.swapHistory.max() ?? 0, 1_048_576), unit: "B", height: 60,
+                         scaleTop: ByteSize.memory(Int64(max(model.swapHistory.max() ?? 0, 1_048_576))), color: Metric.compressed.solid)
         }
         MonitorProcesses(model: model).id("processes")
     }
@@ -270,7 +272,9 @@ struct SensorsOverview: View {
             if let value = snapshot.temperatures.ssd { StatRow(label: "Drive", value: SystemMonitorViewModel.temperature(value), color: Metric.drive.solid) }
             if let value = snapshot.temperatures.battery { StatRow(label: "Battery", value: SystemMonitorViewModel.temperature(value), color: Metric.battery.solid) }
         }
-        MonitorChart(title: "CPU temperature history", values: model.temperatureHistory, maximum: 120, unit: "°C", height: 80, color: Metric.temperature.solid)
+        // Plotted in °C from 0 to 120; the scale is labelled in the unit the readings above use.
+        MonitorChart(title: "CPU temperature history", values: model.temperatureHistory, maximum: 120, unit: "°C", height: 80,
+                     scaleTop: SystemMonitorViewModel.temperature(120), scaleBottom: SystemMonitorViewModel.temperature(0), color: Metric.temperature.solid)
         MonitorGroup(title: "Power & electrical") {
             ForEach(snapshot.electricalSensors) { sensor in StatRow(label: "\(sensor.name) · \(sensor.kind.rawValue.lowercased())", value: sensor.formatted) }
             StatRow(label: "CPU power", value: MonitorFormat.watts(snapshot.performance.cpuWatts))

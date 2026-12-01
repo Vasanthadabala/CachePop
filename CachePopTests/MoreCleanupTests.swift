@@ -192,7 +192,8 @@ struct MoreCleanupTests {
 
         let snapshots = try #require(group.item("general.timeMachineSnapshots"))
         #expect(!snapshots.isRecommended)
-        #expect(snapshots.sizeIsUpperBound)
+        // macOS doesn't report a snapshot's size, so the row claims none.
+        #expect(snapshots.sizeBytes == 0 && !snapshots.sizeIsUpperBound)
         #expect(snapshots.defaultAction.regeneration == .permanent)
         #expect(snapshots.detail?.hasPrefix("2 snapshots") == true)
         #expect(snapshots.defaultAction.operation == .command(ToolCommand(executable: URL(fileURLWithPath: "/usr/bin/tmutil"),

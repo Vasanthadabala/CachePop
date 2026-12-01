@@ -45,6 +45,29 @@ nonisolated struct SimulatorControl: Sendable {
         return listing.values.sorted { ($0.version ?? "") < ($1.version ?? "") }
     }
 
+    /// One entry per download on disk. simctl can list the same download twice (once ready,
+    /// once unusable); the ready one is kept, so its size isn't counted twice.
+    static func onePerDownload(_ images: [SimulatorRuntimeImage]) -> [SimulatorRuntimeImage] {
+        var kept: [SimulatorRuntimeImage] = []
+        var indexByPath: [String: Int] = [:]
+        for image in images {
+            guard let path = image.path, !path.isEmpty else {
+                kept.append(image)
+                continue
+            }
+            guard let index = indexByPath[path] else {
+                indexByPath[path] = kept.count
+                kept.append(image)
+                continue
+            }
+            let current = kept[index]
+            if image.isReady != current.isReady ? image.isReady : image.identifier < current.identifier {
+                kept[index] = image
+            }
+        }
+        return kept
+    }
+
     /// "com.apple.CoreSimulator.SimRuntime.iOS-27-0" → "iOS 27.0".
     static func runtimeName(_ identifier: String) -> String {
         guard let marker = identifier.range(of: "SimRuntime.", options: .backwards) else { return identifier }

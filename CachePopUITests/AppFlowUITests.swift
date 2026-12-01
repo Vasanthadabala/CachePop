@@ -46,7 +46,7 @@ final class AppFlowUITests: XCTestCase {
             capture("Individual simulator clone cards \(appearance)", app: app)
             // General rows use the disclosure arrow to keep individual choices accessible.
             XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cleanupViewAll.general.'")).count, 0)
-            let entryDisclosure = app.buttons["cleanupExpand.general.installers"]
+            let entryDisclosure = app.buttons["cleanupExpand.general.trash"]
             XCTAssertTrue(entryDisclosure.exists)
             let windowFrame = app.windows["main"].frame
             for _ in 0..<20 {
@@ -59,18 +59,18 @@ final class AppFlowUITests: XCTestCase {
             entryDisclosure.click()
             let sheet = app.sheets.firstMatch
             XCTAssertTrue(sheet.buttons["Deselect All"].waitForExistence(timeout: 5))
-            XCTAssertTrue(sheet.buttons["Select Figma-2026.dmg"].exists)
-            XCTAssertTrue(sheet.buttons["Select OldTool.pkg"].exists)
-            XCTAssertEqual(sheet.buttons["Select OldTool.pkg"].value as? String, "Not selected")
+            XCTAssertTrue(sheet.buttons["Select export-final.zip"].exists)
+            XCTAssertTrue(sheet.buttons["Select Screen Recording 2026-10-02.mov"].exists)
+            XCTAssertEqual(sheet.buttons["Select Screen Recording 2026-10-02.mov"].value as? String, "Not selected")
             sheet.buttons["Deselect All"].click()
-            sheet.buttons["Select Figma-2026.dmg"].click()
+            sheet.buttons["Select export-final.zip"].click()
             let summary = sheet.staticTexts["cleanupEntrySelectionSummary"]
             XCTAssertTrue((summary.value as? String ?? summary.label).hasPrefix("1 of 2 selected"))
             let search = sheet.textFields["cleanupEntrySearch"]
             search.click()
-            search.typeText("OldTool.pkg")
-            XCTAssertTrue(sheet.buttons["Select OldTool.pkg"].exists)
-            XCTAssertFalse(sheet.buttons["Select Figma-2026.dmg"].exists)
+            search.typeText("Screen Recording")
+            XCTAssertTrue(sheet.buttons["Select Screen Recording 2026-10-02.mov"].exists)
+            XCTAssertFalse(sheet.buttons["Select export-final.zip"].exists)
             search.typeKey("a", modifierFlags: .command)
             search.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
             capture("Choose cleanup entries \(appearance)", app: app)
@@ -82,12 +82,64 @@ final class AppFlowUITests: XCTestCase {
             sheet.buttons["Done"].click()
             app.buttons["Clean…"].click()
             XCTAssertTrue(app.sheets.firstMatch.buttons["Cancel"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.sheets.firstMatch.staticTexts["Installers in Downloads"].exists)
-            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Figma-2026.dmg' OR value CONTAINS 'Figma-2026.dmg'")).firstMatch.exists)
-            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'OldTool.pkg' OR value CONTAINS 'OldTool.pkg'")).firstMatch.exists)
+            XCTAssertTrue(app.sheets.firstMatch.staticTexts["Trash"].exists)
+            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'export-final.zip' OR value CONTAINS 'export-final.zip'")).firstMatch.exists)
+            XCTAssertFalse(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Screen Recording 2026-10-02.mov' OR value CONTAINS 'Screen Recording 2026-10-02.mov'")).firstMatch.exists)
             capture("Chosen entry confirmation \(appearance)", app: app)
             app.sheets.firstMatch.buttons["Cancel"].click()
         }
+    }
+
+    @MainActor
+    func testEveryDownloadHasItsOwnUntickedRow() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-CachePopDemo", "-CachePopAuditUITest", "-ApplePersistenceIgnoreState", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.windows["main"].waitForExistence(timeout: 15))
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Scan My Mac"].waitForExistence(timeout: 5))
+        app.buttons["Scan My Mac"].click()
+        XCTAssertTrue(app.buttons["Clean…"].waitForExistence(timeout: 45))
+
+        // The rows are only built on screen, so fold the sections above them and scroll down.
+        for group in ["xcode", "simulators", "developerCaches", "devices", "leftovers", "general"] {
+            let disclosure = app.buttons["cleanupGroupDisclosure.\(group)"]
+            guard disclosure.exists, disclosure.value as? String == "Expanded" else { continue }
+            for _ in 0..<8 where !disclosure.isHittable { app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -150) }
+            disclosure.click()
+            XCTAssertEqual(disclosure.value as? String, "Collapsed")
+        }
+        let installer = app.buttons["Select Figma-2026.dmg"]
+        let package = app.buttons["Select OldTool.pkg"]
+        for _ in 0..<12 where !(installer.isHittable && package.isHittable) {
+            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -100)
+        }
+
+        // Installers are listed with everything else, largest first, and nothing is ticked.
+        let names = ["Android SDK backup.zip", "Figma-2026.dmg", "OldTool.pkg"]
+        let rows = names.map { app.buttons["Select \($0)"] }
+        for row in rows {
+            XCTAssertTrue(row.exists, row.debugDescription)
+            XCTAssertEqual(row.value as? String, "Not selected")
+        }
+        XCTAssertEqual(rows.map(\.frame.minY), rows.map(\.frame.minY).sorted())
+        XCTAssertFalse(app.buttons["cleanupExpand.general.installers"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH 'Modified ' OR value BEGINSWITH 'Modified '")).firstMatch.exists)
+        capture("Downloads list", app: app)
+
+        // A ticked download is confirmed by name. Nothing is cleaned.
+        installer.click()
+        XCTAssertEqual(installer.value as? String, "Selected")
+        app.buttons["Clean…"].click()
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.buttons["Cancel"].waitForExistence(timeout: 5))
+        XCTAssertTrue(sheet.staticTexts["Figma-2026.dmg"].exists)
+        XCTAssertFalse(sheet.staticTexts["OldTool.pkg"].exists)
+        capture("Downloads confirmation", app: app)
+        sheet.buttons["Cancel"].click()
     }
 
     @MainActor

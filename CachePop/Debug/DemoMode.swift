@@ -132,7 +132,7 @@ enum DemoMode {
         history.insert(CleanHistoryEntry(date: now.addingTimeInterval(-41 * 86_400), freedBytes: 6_420_000_000, wasMeasured: true,
                                    itemCount: 9, trashBytes: 0, titles: ["Derived data", "Unavailable simulators", "npm cache"]))
         history.insert(CleanHistoryEntry(date: now.addingTimeInterval(-17 * 86_400), freedBytes: 2_180_000_000, wasMeasured: true,
-                                   itemCount: 6, trashBytes: 312_000_000, titles: ["iOS 26.0 runtime", "App caches", "Installers in Downloads"]))
+                                   itemCount: 6, trashBytes: 312_000_000, titles: ["iOS 26.0 runtime", "App caches", "Figma-2025.dmg"]))
         history.insert(CleanHistoryEntry(date: now.addingTimeInterval(-3 * 86_400), freedBytes: 845_000_000, wasMeasured: true,
                                    itemCount: 5, trashBytes: 0, titles: ["Derived data", "Xcode caches", "Old logs and crash reports"]))
         return history
@@ -196,7 +196,7 @@ nonisolated private enum FixtureBuilder {
         try spread(".cache/pip/http", totalMB: 5, files: 2)
         try spread(".cache/huggingface/hub", totalMB: 30, files: 2)
 
-        // App caches, logs, installers, Trash
+        // App caches, logs, downloads, Trash
         try spread("Library/Caches/com.spotify.client/Data", totalMB: 26, files: 3)
         try spread("Library/Caches/com.google.Chrome/Default/Cache", totalMB: 19, files: 3)
         try spread("Library/Caches/com.tinyspeck.slackmacgap/Cache", totalMB: 12, files: 2)

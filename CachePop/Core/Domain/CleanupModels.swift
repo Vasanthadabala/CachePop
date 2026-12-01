@@ -10,6 +10,7 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
     case devices
     case leftovers
     case general
+    case downloads
     case browsers
 
     var id: String { rawValue }
@@ -22,6 +23,7 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .devices:         "iPhone & iPad"
         case .leftovers:       "Deleted apps & projects"
         case .general:         "App caches, logs & Trash"
+        case .downloads:       "Downloads"
         case .browsers:        "Browser history & cookies"
         }
     }
@@ -34,6 +36,7 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .devices:         "ipad.and.iphone"
         case .leftovers:       "app.dashed"
         case .general:         "archivebox"
+        case .downloads:       "arrow.down.circle"
         case .browsers:        "safari"
         }
     }
@@ -43,10 +46,11 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         switch self {
         case .xcode:           "Derived data, extra app builds, test runners, device support, Xcode caches and old archives"
         case .simulators:      "Simulators, test clones, runtimes and Android emulators"
-        case .developerCaches: "npm, Gradle, SwiftPM, CocoaPods, Homebrew, Docker, local AI models and other tool caches. Never ticked for you"
+        case .developerCaches: "npm, Gradle, SwiftPM, CocoaPods, Homebrew, Docker, local AI models and other tool caches. Only the clang, SwiftPM and pip caches start ticked"
         case .devices:         "Device backups and iOS update files"
         case .leftovers:       "Data and broken login items left by apps you've deleted, and coding tools' data for projects you've removed"
-        case .general:         "App caches, Safari's cache, Mail attachments, old logs, installers in Downloads, Time Machine snapshots and the Trash"
+        case .general:         "App and macOS caches, Safari's cache, Mail attachments, old logs, Time Machine snapshots and the Trash"
+        case .downloads:       "Every file and folder in your Downloads folder, largest first. Never ticked for you"
         case .browsers:        "History and cookies in Safari, Chrome, Firefox, Brave, Edge, Arc and Vivaldi. Never ticked for you"
         }
     }
@@ -160,11 +164,37 @@ nonisolated enum InUseCheck: Sendable, Equatable {
     case anySimulator
     /// Per folder: skip the caches of apps that are open.
     case appCacheOwners
+    /// The caches of an app that was open during the scan. They stay blocked while any of
+    /// these folders (named as `AppCacheOwnership` names them) belongs to an open app.
+    case openAppCaches(ownerFolders: [String])
     /// This Android emulator is running.
     case androidEmulator(name: String)
+
+    /// Answered from the open apps alone, so the review keeps it up to date as apps open and quit.
+    var followsOpenApps: Bool {
+        switch self {
+        case .runningApp, .openAppCaches: true
+        default: false
+        }
+    }
+
+    /// Each cache folder's app is checked again right before that folder is emptied.
+    var checksCacheOwners: Bool {
+        switch self {
+        case .appCacheOwners, .openAppCaches: true
+        default: false
+        }
+    }
 }
 
 // MARK: - Items
+
+/// What a file looked like when the scan picked it, so a later change is noticed before it's
+/// deleted. For a folder: the newest change and the total size of everything inside.
+nonisolated struct FileStamp: Sendable, Equatable {
+    let modified: Date?
+    let bytes: Int64
+}
 
 /// One independently selectable part of a cleanup item, captured by the scan.
 /// Related files share an entry so a database, model or app cache stays consistent.
@@ -178,6 +208,8 @@ nonisolated struct CleanupEntry: Identifiable, Sendable, Equatable {
     let operations: [String: CleanupOperation]
     var location: URL? = nil
     var inUseCheck: InUseCheck? = nil
+    /// The parent item's `changeStamps` for this entry's files, by path.
+    var changeStamps: [String: FileStamp] = [:]
 }
 
 /// One line in the review list.
@@ -208,6 +240,20 @@ nonisolated struct CleanupItem: Identifiable, Sendable, Equatable {
     var entries: [CleanupEntry] = []
     /// Retained on an individually selected tool operation for Never Clean checks.
     var parentID: String? = nil
+    /// Folders a tool-run action removes data from (a simulator's folder, Homebrew's cache).
+    /// A tool can't be told to leave part of them alone, so the Never Clean list covers the
+    /// whole item.
+    var affectedFolders: [URL] = []
+    /// For files picked by a rule at the scan (old logs, unedited attachments): what each one
+    /// looked like then, by path. One that has changed by the time of the clean is kept.
+    var changeStamps: [String: FileStamp] = [:]
+
+    /// The item's stamps and its entries', which carry them when only some entries are cleaned.
+    var allChangeStamps: [String: FileStamp] {
+        entries.reduce(into: changeStamps) { all, entry in
+            all.merge(entry.changeStamps) { scanned, _ in scanned }
+        }
+    }
 
     var isBlocked: Bool { blockedReason != nil }
     var defaultAction: CleanupAction { actions[0] }
@@ -267,11 +313,20 @@ nonisolated enum RecommendationPolicy {
     /// it costs a long re-download the next time a project builds. 100 MB as Finder counts it.
     static let largeDownloadThreshold: Int64 = 100_000_000
 
-    /// `threshold` comes from Settings; nil skips the size rule. Developer caches and browser
-    /// history and cookies always require manual selection.
+    /// The developer caches that start ticked, whatever their size. They sit in macOS's own
+    /// cache folders beside apps' caches, so they're treated like app caches: clang's is built
+    /// again, and SwiftPM and pip download theirs again.
+    static let tickedDeveloperCaches: Set<String> = ["dev.clangModules", "dev.swiftpm", "dev.pip"]
+
+    /// `threshold` comes from Settings; nil skips the size rule. The other developer caches,
+    /// downloads and browser history and cookies always require manual selection.
     static func apply(to item: CleanupItem, threshold: Int64? = largeDownloadThreshold) -> CleanupItem {
         var item = item
-        if item.group == .developerCaches || item.group == .browsers {
+        if tickedDeveloperCaches.contains(item.id) {
+            item.isRecommended = true
+            return item
+        }
+        if item.group == .developerCaches || item.group == .downloads || item.group == .browsers {
             item.isRecommended = false
             return item
         }
@@ -321,6 +376,8 @@ nonisolated struct CleanupItemReport: Identifiable, Sendable, Equatable {
     let outcome: CleanupOutcome
     /// Where each file went in the Trash, so it can be put back.
     var trashed: [TrashedItem] = []
+    /// When only part of the item could be moved to the Trash: the size of what was moved.
+    var partlyTrashedBytes: Int64 = 0
 
     var id: String { item.id }
 }
@@ -338,10 +395,24 @@ nonisolated struct CleanupReport: Sendable, Equatable {
     /// Free space after APFS settled.
     var availableAfter: Int64?
 
-    /// The real number: how much the volume's available capacity grew.
+    /// The real number: how much the volume's available capacity grew. Zero when nothing was
+    /// deleted, because free space also changes on its own while a clean runs.
     var measuredFreedBytes: Int64? {
         guard let availableBefore, let availableAfter else { return nil }
+        guard removedSomething else { return 0 }
         return max(availableAfter - availableBefore, 0)
+    }
+
+    /// True when at least one item was deleted, wholly or in part. Moves to the Trash don't
+    /// count: their space comes back when the Trash is emptied.
+    var removedSomething: Bool {
+        entries.contains { entry in
+            switch entry.outcome {
+            case .removed: true
+            case .failed(_, let removedBytes): removedBytes > 0
+            case .movedToTrash, .skipped: false
+            }
+        }
     }
 
     /// Sum of scanned sizes for everything that was removed. Can overcount clones.
@@ -352,7 +423,8 @@ nonisolated struct CleanupReport: Sendable, Equatable {
     var movedToTrashBytes: Int64 {
         entries.reduce(0) { total, entry in
             if case .movedToTrash(let bytes) = entry.outcome { return total + bytes }
-            return total
+            // Part of an item can reach the Trash before something else in it fails.
+            return total + entry.partlyTrashedBytes
         }
     }
 

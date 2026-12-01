@@ -64,8 +64,8 @@ enum DemoTour {
                 model.cleanUp.choose(iphone.action(withID: "erase"), for: iphone)
                 model.cleanUp.setSelected(iphone, true)
             }
-            if let installers = items.first(where: { $0.id == "general.installers" }) {
-                model.cleanUp.setSelected(installers, true)
+            if let installer = items.first(where: { $0.id == "downloads.file.Figma-2026.dmg" }) {
+                model.cleanUp.setSelected(installer, true)
             }
             await pause(0.5)
             model.cleanUp.requestClean()

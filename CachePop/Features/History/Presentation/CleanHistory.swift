@@ -18,11 +18,16 @@ final class CleanHistory {
 
     var lifetimeFreedBytes: Int64 { records.reduce(0) { $0 + $1.freedBytes } }
     var lastClean: CleanHistoryEntry? { records.first }
+    /// False when any clean's figure was an estimate, so the total can't be called measured.
+    var isAllMeasured: Bool { records.allSatisfy(\.wasMeasured) }
 
+    /// Records a clean that removed or moved something. An item that failed outright isn't
+    /// counted, and a clean where nothing went leaves no record.
     func add(_ report: CleanupReport, date: Date = Date()) {
-        let cleaned = report.entries.filter {
-            switch $0.outcome {
-            case .removed, .movedToTrash, .failed: true
+        let cleaned = report.entries.filter { entry in
+            switch entry.outcome {
+            case .removed, .movedToTrash: true
+            case .failed(_, let removedBytes): removedBytes > 0 || !entry.trashed.isEmpty
             case .skipped: false
             }
         }

@@ -13,7 +13,7 @@ struct CleanupItemRow: View {
     private var showsEntryControls: Bool {
         item.group != .xcode && item.group != .simulators && item.group != .developerCaches
     }
-    private var opensEntrySheet: Bool { item.group == .general || item.group == .browsers }
+    private var opensEntrySheet: Bool { item.group == .general || item.group == .downloads || item.group == .browsers }
     private var showsEntryCount: Bool { item.group != .xcode && item.group != .developerCaches }
     private var visibleNote: String? {
         if item.group == .xcode, case .appBuild = item.inUseCheck { return nil }
@@ -102,8 +102,11 @@ struct CleanupItemRow: View {
                         .font(AppTheme.Typography.headline)
                         .lineLimit(1)
                         .help(item.title)
-                    RegenerationTag(regeneration: model.action(for: item).regeneration)
-                        .layoutPriority(1)
+                    // The Downloads heading says it once, for every row.
+                    if item.group != .downloads {
+                        RegenerationTag(regeneration: model.action(for: item).regeneration)
+                            .layoutPriority(1)
+                    }
                     if item.actions.count > 1 {
                         Picker("Action", selection: actionID) {
                             ForEach(item.actions) { action in Text(action.title).tag(action.id) }
@@ -214,12 +217,14 @@ struct CleanupItemRow: View {
 
     private var symbolName: String {
         if item.id == "xcode.derivedData" { return "hammer" }
+        if item.id == "xcode.installFiles" { return "iphone" }
+        if item.id.hasPrefix("general.openApp.") { return "clock.arrow.circlepath" }
         if item.id.contains("deviceSupport") { return "iphone" }
         if item.id.contains("archives") { return "archivebox" }
         if item.id.lowercased().contains("cache") { return "clock.arrow.circlepath" }
         if item.id.lowercased().contains("log") { return "doc.text" }
         if item.id == "general.trash" { return "trash" }
-        if item.id.contains("installers") || item.id.contains("Updates") { return "arrow.down.circle" }
+        if item.id.contains("Updates") { return "arrow.down.circle" }
         if item.id.contains("Snapshots") { return "clock.arrow.circlepath" }
         return item.group.symbolName
     }

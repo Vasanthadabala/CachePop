@@ -105,6 +105,13 @@ final class SystemMonitorViewModel {
     @ObservationIgnored private var networkUsageNeedsSave = false
     @ObservationIgnored private var batteryHistoryTask: Task<Void, Never>?
     @ObservationIgnored private var lastBatteryHistoryRefresh: Date?
+    /// When the charts last got a reading of each kind, to tell a pause from the next reading.
+    @ObservationIgnored private var lastReading: Date?
+    @ObservationIgnored private var lastNetworkRate: Date?
+    @ObservationIgnored private var lastDetailedReading: Date?
+    @ObservationIgnored private var lastPerformanceReading: Date?
+    /// Readings more than this many seconds apart are not drawn as one continuous chart.
+    static let chartGap: TimeInterval = 10
     @ObservationIgnored private let historyCalendar: Calendar
     @ObservationIgnored private let historyNow: () -> Date
 
@@ -262,6 +269,7 @@ final class SystemMonitorViewModel {
     func apply(_ snapshot: SystemSnapshot) {
         self.snapshot = snapshot
         let now = historyNow()
+        restartChartsAfterGap(for: snapshot, at: now)
         var usage = networkUsage
         if usage.record(snapshot.networkReading, at: now, calendar: historyCalendar) { networkUsageNeedsSave = true }
         networkUsage = usage
@@ -399,6 +407,32 @@ final class SystemMonitorViewModel {
     private func append(_ value: Double, to history: inout [Double]) {
         history.append(value)
         if history.count > Self.historyLength { history.removeFirst(history.count - Self.historyLength) }
+    }
+
+    /// The charts are drawn as the last two minutes, one reading a second. Readings that stopped
+    /// for a while (nothing on screen, the Mac asleep, details not being collected) start their
+    /// charts again, so old readings are never drawn as recent ones. The stored battery charge
+    /// history and network totals keep their own time and are left alone.
+    private func restartChartsAfterGap(for snapshot: SystemSnapshot, at now: Date) {
+        func resumes(_ last: inout Date?) -> Bool {
+            defer { last = now }
+            return last.map { now.timeIntervalSince($0) > Self.chartGap } ?? false
+        }
+        if resumes(&lastReading) {
+            cpuHistory = []; memoryHistory = []; memoryPressureHistory = []; swapHistory = []; temperatureHistory = []
+        }
+        if snapshot.hasNetworkReadings, resumes(&lastNetworkRate) {
+            networkInHistory = []; networkOutHistory = []
+        }
+        if snapshot.hasDetailedReadings, resumes(&lastDetailedReading) {
+            batteryHistory = []; powerHistory = []
+            gpuHistories = [:]; rendererHistories = [:]; tilerHistories = [:]
+            diskReadHistory = []; diskWriteHistory = []; driveReadHistories = [:]; driveWriteHistories = [:]
+        }
+        let performance = snapshot.performance
+        if performance.displayFramesPerSecond != nil || performance.neuralWatts != nil, resumes(&lastPerformanceReading) {
+            displayFrameHistory = []; neuralPowerHistory = []
+        }
     }
 
     // MARK: Processes

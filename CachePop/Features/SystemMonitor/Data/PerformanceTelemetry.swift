@@ -93,6 +93,7 @@ nonisolated final class PerformanceTelemetry {
         var e: [Double] = [], p: [Double] = []
         var frameCount: Int64 = 0
         var hasFrames = false
+        var gpuChannels: [(name: String, watts: Double)] = []
         // IOReport caches metadata inside the channel dictionary. Preserve its original
         // mutable CF objects; bridging through a Swift Dictionary makes an immutable copy.
         for index in 0..<CFArrayGetCount(items) {
@@ -106,7 +107,7 @@ nonisolated final class PerformanceTelemetry {
                 let unit = unitName?(value)?.takeUnretainedValue() as String? ?? ""
                 guard let watts = Self.watts(energy: integer(value, 0), unit: unit, seconds: elapsed) else { continue }
                 if name.hasPrefix("CPU") { result.cpuWatts = (result.cpuWatts ?? 0) + watts }
-                if name.hasPrefix("GPU") { result.gpuWatts = (result.gpuWatts ?? 0) + watts }
+                if name.hasPrefix("GPU") { gpuChannels.append((name: name, watts: watts)) }
                 if name.hasPrefix("ANE") { result.neuralWatts = (result.neuralWatts ?? 0) + watts }
                 if name.hasPrefix("DRAM") || name.hasPrefix("RAM") { result.memoryWatts = (result.memoryWatts ?? 0) + watts }
             } else if group.hasPrefix("DCP"), let integer {
@@ -116,6 +117,7 @@ nonisolated final class PerformanceTelemetry {
         }
         result.efficiencyMHz = Self.average(e)
         result.performanceMHz = Self.average(p)
+        result.gpuWatts = Self.gpuWatts(gpuChannels)
         if hasFrames { result.displayFramesPerSecond = Double(frameCount) / elapsed }
         // Recent macOS versions can expose frozen Energy Model counters without granting
         // energy access. A never-changing zero is unavailable until that channel advances.
@@ -160,6 +162,16 @@ nonisolated final class PerformanceTelemetry {
         }
         guard energy >= 0, seconds > 0 else { return nil }
         return Double(energy) / divisor / seconds
+    }
+
+    /// The GPU's power from its Energy Model channels. "GPU Energy" is the whole GPU, and "GPU"
+    /// and "GPU SRAM" are its parts, so adding every channel counts the GPU twice. The parts are
+    /// only added up where the whole is missing, or frozen at zero while they advance.
+    static func gpuWatts(_ channels: [(name: String, watts: Double)]) -> Double? {
+        let matching = channels.filter { $0.name.hasPrefix("GPU") }
+        guard !matching.isEmpty else { return nil }
+        if let whole = matching.first(where: { $0.name == "GPU Energy" })?.watts, whole > 0 { return whole }
+        return matching.reduce(0) { $0 + $1.watts }
     }
 
     private static func average(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }

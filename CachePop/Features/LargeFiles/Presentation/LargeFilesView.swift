@@ -143,8 +143,18 @@ private struct LargeFilesResultsView: View {
             Button("Move to Trash", action: model.moveSelectedToTrash)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(ByteSize.string(model.selectedBytes)) will be freed once you empty the Trash. Until then you can put them back.")
+            Text(confirmMessage)
         }
+    }
+
+    private var confirmMessage: String {
+        let size = ByteSize.string(model.selectedBytes)
+        var text = "\(model.selectedBytesIsUpperBound ? "Up to \(size)" : size) will be freed once you empty the Trash. Until then you can put them back."
+        let emptied = model.setsWithEveryCopyTicked
+        if emptied > 0 {
+            text = "\(emptied) \(emptied == 1 ? "set" : "sets") of copies will have no copy left. " + text
+        }
+        return text
     }
 
     private func messageBanner(_ message: String) -> NoticeBanner {
@@ -289,13 +299,14 @@ private struct LargeFilesResultsView: View {
                         ) {
                             HStack(spacing: AppTheme.Spacing.s) {
                                 Pill(text: "\(set.files.count) copies")
-                                SizeText(bytes: set.extraBytes, emphasized: true)
+                                SizeText(bytes: set.extraBytes, isUpperBound: set.mayShareStorage, emphasized: true)
                             }
                         }
                         RowDivider(leadingInset: 0)
                         ForEach(Array(set.files.enumerated()), id: \.element.id) { index, file in
                             if index > 0 { RowDivider(leadingInset: 72) }
-                            FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id), tag: index == 0 ? "Newest" : nil,
+                            FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id),
+                                    tag: index == 0 ? (set.firstIsNewest ? "Newest" : "Kept") : nil,
                                     isCurrent: model.currentFileID == file.id, onPreview: { model.preview(file) }) {
                                 model.toggle(file)
                             }

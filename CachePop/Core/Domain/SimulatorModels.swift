@@ -30,6 +30,12 @@ nonisolated struct SimulatorRuntimeImage: Sendable, Equatable, Decodable {
     let sizeBytes: Int64?
     let deletable: Bool?
     let lastUsedAt: String?
+    /// Where the download is on disk. simctl can list one download twice, under two identifiers.
+    var path: String? = nil
+    /// "Ready" when the runtime can be used; "Unusable" and others when it can't right now.
+    var state: String? = nil
+
+    var isReady: Bool { state?.caseInsensitiveCompare("Ready") == .orderedSame }
 }
 
 nonisolated enum SimulatorDeviceSet: String, Sendable {
