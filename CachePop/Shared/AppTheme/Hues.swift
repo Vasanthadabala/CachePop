@@ -78,6 +78,8 @@ extension CleanupGroupKind {
         case .xcode: AppTheme.Palette.blue
         case .simulators: AppTheme.Palette.red
         case .developerCaches: AppTheme.Palette.orange
+        case .projects: AppTheme.Palette.yellow
+        case .assistants: AppTheme.Palette.pink
         case .devices: AppTheme.Palette.graphite
         case .general: AppTheme.Palette.green
         case .downloads: AppTheme.Palette.turquoise
@@ -105,6 +107,24 @@ extension PhotoIssue {
         case .blurry: AppTheme.Palette.turquoise
         case .dark: AppTheme.Palette.violet
         case .overexposed: AppTheme.Palette.orange
+        }
+    }
+}
+
+/// Each section's own colour, for its icon, figures and primary action.
+extension AppSection {
+    var style: ModuleStyle {
+        switch self {
+        case .smartScan:     AppTheme.Modules.smartScan
+        case .cleanUp:       AppTheme.Modules.cleanUp
+        case .largeFiles:    AppTheme.Modules.largeFiles
+        case .photos:        AppTheme.Modules.photos
+        case .systemMonitor: AppTheme.Modules.systemMonitor
+        case .diskUsage:     AppTheme.Modules.diskUsage
+        case .apps:          AppTheme.Modules.apps
+        case .loginItems:    AppTheme.Modules.loginItems
+        case .maintenance:   AppTheme.Modules.maintenance
+        case .settings:      AppTheme.Modules.settings
         }
     }
 }

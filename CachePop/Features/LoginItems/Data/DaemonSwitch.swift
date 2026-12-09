@@ -63,16 +63,23 @@ enum DaemonSwitchProcess {
     }
 
     private static func run(_ request: [String]) -> Int32 {
+        execute(DaemonSwitch(arguments: request)?.script)
+    }
+
+    /// Runs one script for the copy of CachePop that started this one, and returns the exit
+    /// status. `source` is nil when the request wasn't one this copy accepts. Shared with
+    /// `AdminMaintenanceProcess`, so both kinds of request are held to the same rules.
+    static func execute(_ source: String?) -> Int32 {
         let parent = getppid()
         guard isSameProgram(getpid(), parent) else { return fail(notStartedByCachePop) }
-        guard let change = DaemonSwitch(arguments: request) else { return fail(refused) }
+        guard let source else { return fail(refused) }
         let parentExit = exitWhen(parent)
         defer { parentExit.cancel() }
 
         // Before AppleScript makes it an ordinary app, which would put a second CachePop in the Dock.
         NSApplication.shared.setActivationPolicy(.prohibited)
 
-        guard let script = NSAppleScript(source: change.script) else { return fail("") }
+        guard let script = NSAppleScript(source: source) else { return fail("") }
         var error: NSDictionary?
         script.executeAndReturnError(&error)
         guard let error else { return EXIT_SUCCESS }

@@ -11,27 +11,31 @@ struct AppSidebar: View {
             SidebarBrand()
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
-                .padding(.bottom, 18)
+                .padding(.bottom, 14)
 
-            SidebarGroupLabel("Clean")
+            row(.smartScan)
+
+            SidebarGroupLabel("Free up space")
+                .padding(.top, 14)
             VStack(spacing: 2) {
                 row(.cleanUp)
                 row(.largeFiles)
                 row(.photos)
-            }
-
-            SidebarGroupLabel("Monitor")
-                .padding(.top, 14)
-            VStack(spacing: 2) {
-                row(.systemMonitor)
                 row(.diskUsage)
             }
 
-            SidebarGroupLabel("Manage")
+            SidebarGroupLabel("Apps & startup")
                 .padding(.top, 14)
             VStack(spacing: 2) {
                 row(.apps)
                 row(.loginItems)
+            }
+
+            SidebarGroupLabel("System")
+                .padding(.top, 14)
+            VStack(spacing: 2) {
+                row(.maintenance)
+                row(.systemMonitor)
             }
 
             Spacer(minLength: AppTheme.Spacing.m)
@@ -47,7 +51,6 @@ struct AppSidebar: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(AppTheme.Colors.sidebar.ignoresSafeArea())
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(AppTheme.Colors.separator)
@@ -58,7 +61,7 @@ struct AppSidebar: View {
         .accessibilityIdentifier("appSidebar")
     }
 
-    // ⌘1–⌘5 live in the View menu (AppCommands), so they work from anywhere.
+    // The shortcuts live in the View menu (AppCommands), so they work from anywhere.
     private func row(_ section: AppSection) -> some View {
         SidebarSectionRow(model: model, section: section, selection: selection)
     }
@@ -76,7 +79,7 @@ private struct SidebarSectionRow: View {
         SidebarRow(
             section: section,
             status: model.sidebarStatus(for: section),
-            isSelected: (model.section ?? .cleanUp) == section,
+            isSelected: (model.section ?? .home) == section,
             selection: selection
         ) {
             withAnimation(AppTheme.Motion.standard) { model.section = section }
@@ -89,12 +92,12 @@ private struct SidebarSectionRow: View {
 private struct SidebarBrand: View {
     var body: some View {
         HStack(spacing: 9) {
-            BrandMark(height: 24)
-                .frame(width: 31, height: 31)
+            BrandMark(height: 22)
+                .frame(width: 30, height: 30)
                 .card(radius: 9)
             Text("CachePop")
-                .font(.system(size: 17, weight: .semibold))
-                .tracking(-0.5)
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .tracking(-0.3)
         }
     }
 }
@@ -107,11 +110,13 @@ private struct SidebarGroupLabel: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(AppTheme.Typography.caption.weight(.semibold))
-            .foregroundStyle(AppTheme.Colors.textSecondary)
+        Text(text.uppercased())
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.7)
+            .foregroundStyle(AppTheme.Colors.textTertiary)
             .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+            .padding(.bottom, 5)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -137,14 +142,12 @@ private struct SidebarRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                // Neutral navigation keeps attention on the content's categories and data.
-                Image(systemName: section.symbolName)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .frame(width: 22)
+                // Each section wears its own colour, the same one its page uses.
+                IconTile(symbolName: section.tileSymbolName, size: 24, style: section.style)
 
                 Text(section.title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(AppTheme.Colors.textPrimary)
                     .lineLimit(1)
                     .layoutPriority(1)
 
@@ -177,7 +180,7 @@ private struct SidebarRow: View {
                 }
             }
             .padding(.horizontal, 7)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background { background }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -228,7 +231,7 @@ private struct SidebarFooter: View {
     private var settingsCard: some View {
         FooterButton(help: "Open Settings", action: onOpenSettings) { _ in
             HStack(spacing: 9) {
-                IconTile(symbolName: "gearshape", size: 24)
+                IconTile(symbolName: "gearshape.fill", size: 24, style: AppTheme.Modules.settings)
                 Text("Settings")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(AppTheme.Colors.textPrimary)
@@ -345,7 +348,7 @@ struct DiskSummary: View {
                     .opacity(showsChevron ? 1 : 0)
             }
 
-            UsageBar(fraction: hasReading ? disk.usedFraction : 0, color: warn ? AppTheme.Status.warning : AppTheme.Colors.accent)
+            UsageBar(fraction: hasReading ? disk.usedFraction : 0, color: warn ? AppTheme.Status.warning : AppTheme.Modules.smartScan.tint)
 
             HStack(spacing: 4) {
                 Text(hasReading ? "\(ByteSize.string(disk.usedBytes)) of \(ByteSize.string(disk.totalBytes)) used" : " ")
@@ -404,6 +407,27 @@ struct MenuBarDiskSummary: View {
 extension AppModel {
     func sidebarStatus(for section: AppSection) -> SidebarStatus {
         switch section {
+        case .smartScan:
+            switch smartScan.phase {
+            case .idle:
+                return SidebarStatus(subtitle: "Your Mac at a glance")
+            case .scanning:
+                // Its spinner shows only on its own page: elsewhere, the rows of the sections
+                // being scanned already show theirs.
+                return SidebarStatus(subtitle: "Scanning…", isBusy: (self.section ?? .home) == .smartScan)
+            case .results:
+                let safe = smartScan.safeToCleanBytes
+                return SidebarStatus(subtitle: safe > 0 ? "\(ByteSize.string(safe)) safe to clean" : "Scan complete")
+            case .cleaning:
+                return SidebarStatus(subtitle: "Cleaning…", isBusy: (self.section ?? .home) == .smartScan)
+            case .done:
+                return SidebarStatus(subtitle: "Freed \(ByteSize.string(smartScan.freedBytes))")
+            }
+
+        case .maintenance:
+            return SidebarStatus(subtitle: maintenance.isBusy ? "Running…" : "Fixes for when something misbehaves",
+                                 isBusy: maintenance.isBusy)
+
         case .cleanUp:
             switch cleanUp.phase {
             case .start:

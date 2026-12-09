@@ -52,6 +52,8 @@ final class AppSettings: LargeFilePreferencesProviding {
     var neverClean: [NeverCleanEntry] {
         didSet { defaults.set(try? JSONEncoder().encode(neverClean), forKey: "neverClean") }
     }
+    /// When each maintenance job last finished: job name → seconds since 1970.
+    var maintenanceLastRun: [String: Double] { didSet { save(maintenanceLastRun, "maintenanceLastRun") } }
 
     /// Whether "Open at login" can be changed (not in demo mode or tests).
     let canChangeLoginItem: Bool
@@ -82,6 +84,7 @@ final class AppSettings: LargeFilePreferencesProviding {
         largeFileFolders = defaults.stringArray(forKey: "largeFileFolders") ?? []
         loginAppsTurnedOff = defaults.stringArray(forKey: "loginAppsTurnedOff") ?? []
         neverClean = (defaults.data(forKey: "neverClean")).flatMap { try? JSONDecoder().decode([NeverCleanEntry].self, from: $0) } ?? []
+        maintenanceLastRun = defaults.object(forKey: "maintenanceLastRun") as? [String: Double] ?? [:]
     }
 
     private func save(_ value: Any, _ key: String) {

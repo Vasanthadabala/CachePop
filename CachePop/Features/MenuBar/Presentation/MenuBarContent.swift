@@ -113,7 +113,7 @@ struct MenuBarContent: View {
             .keyboardShortcut(.defaultAction)
 
             VStack(spacing: 2) {
-                MenuRow(title: "Open CachePop", symbol: "macwindow") { close { model.show(model.section ?? .cleanUp) } }
+                MenuRow(title: "Open CachePop", symbol: "macwindow") { close { model.show(model.section ?? .home) } }
                 MenuRow(title: "System Monitor", symbol: AppSection.systemMonitor.symbolName) { close { model.show(.systemMonitor) } }
                 MenuRow(title: "Disk Usage", symbol: AppSection.diskUsage.symbolName) { close { model.show(.diskUsage) } }
                 MenuRow(title: "History", symbol: "clock.arrow.circlepath") { close(model.showHistory) }

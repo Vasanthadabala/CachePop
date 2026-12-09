@@ -15,6 +15,8 @@ enum CachePopMain {
         // A copy started only to switch a launch daemon does that and exits, before anything
         // else, so the app never opens twice.
         DaemonSwitchProcess.runIfRequested()
+        // Likewise for a copy started to run one maintenance job as an administrator.
+        AdminMaintenanceProcess.runIfRequested()
         CachePopApp.main()
     }
 }
@@ -56,7 +58,8 @@ struct CachePopApp: App {
                 notifications: SilentNotifications(),
                 fanController: DemoFanController(fans: fans),
                 fanSource: { fans.read() },
-                startupControl: DemoMode.startupControl
+                startupControl: DemoMode.startupControl,
+                maintenanceRunner: InertMaintenanceRunner()
             )
         }
         #endif
@@ -68,7 +71,8 @@ struct CachePopApp: App {
                 history: CleanHistory(inMemory: true),
                 notifications: SilentNotifications(),
                 fanController: InertFanController(),
-                startupControl: DemoStartupControl()
+                startupControl: DemoStartupControl(),
+                maintenanceRunner: InertMaintenanceRunner()
             )
         }
         return AppModel()
@@ -104,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 fanMenuBar = FanMenuBarController(model: model)
                 usageMenuBar = UsageMenuBarController(model: model)
                 if DemoMode.isMemoryUITest { MemoryDiagnostics.start(model) }
+                DemoTour.openWindowIfNeeded(model: model)
             }
             #else
             fanMenuBar = FanMenuBarController(model: model)
@@ -158,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Reopening CachePop from Finder or a pinned Dock icon restores its main window and Dock presence.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if sender.activationPolicy() == .accessory || sender.isHidden || !hasVisibleWindows, let model = Self.model {
-            model.show(model.section ?? .cleanUp)
+            model.show(model.section ?? .home)
         }
         return true
     }

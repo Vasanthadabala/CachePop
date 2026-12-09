@@ -64,6 +64,28 @@ nonisolated enum ProjectLeftoversScanner {
         return (try? url.resourceValues(forKeys: [.isVolumeKey]).isVolume) == true
     }
 
+    /// Every project folder these tools have recorded working in, whether or not it's still
+    /// there. `ProjectBuildScanner` looks inside the ones that are.
+    static func recordedProjects(home: URL) -> Set<String> {
+        var projects = Set<String>()
+        let claude = home.appendingPathComponent(".claude/projects", isDirectory: true)
+        for folder in FileManager.default.children(of: claude) where FileManager.default.isDirectory(folder) {
+            guard !Task.isCancelled else { return projects }
+            if let cwd = recordedCwd(inTranscriptsOf: folder) { projects.insert(cwd) }
+        }
+        if let database = codexDatabase(home: home) {
+            for (cwd, _) in threads(in: database) where cwd.hasPrefix("/") { projects.insert(cwd) }
+        }
+        for editor in codeEditors {
+            let storage = home.appendingPathComponent("Library/Application Support/\(editor.folder)/User/workspaceStorage", isDirectory: true)
+            for entry in FileManager.default.children(of: storage) {
+                guard !Task.isCancelled else { return projects }
+                if let folder = workspaceFolder(of: entry) { projects.insert(folder) }
+            }
+        }
+        return projects
+    }
+
     // MARK: Claude Code
 
     /// `~/.claude/projects/<encoded path>/`: one folder per project, holding session
@@ -111,10 +133,7 @@ nonisolated enum ProjectLeftoversScanner {
     static func codex(home: URL) -> [Orphan] {
         let codexFolder = home.appendingPathComponent(".codex", isDirectory: true)
         let sessions = codexFolder.appendingPathComponent("sessions", isDirectory: true).standardizedFileURL.path + "/"
-        guard let database = FileManager.default.children(of: codexFolder)
-            .filter({ $0.lastPathComponent.hasPrefix("state_") && $0.pathExtension == "sqlite" })
-            .max(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending })
-        else { return [] }
+        guard let database = codexDatabase(home: home) else { return [] }
 
         var byProject: [String: [URL]] = [:]
         for (cwd, rollout) in threads(in: database) where isGone(cwd) {
@@ -125,6 +144,13 @@ nonisolated enum ProjectLeftoversScanner {
             byProject[cwd, default: []].append(file)
         }
         return byProject.map { Orphan(project: $0.key, urls: $0.value) }
+    }
+
+    /// Codex's newest state database, which lists its conversations.
+    static func codexDatabase(home: URL) -> URL? {
+        FileManager.default.children(of: home.appendingPathComponent(".codex", isDirectory: true))
+            .filter { $0.lastPathComponent.hasPrefix("state_") && $0.pathExtension == "sqlite" }
+            .max { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     /// `(cwd, rollout_path)` for every thread, read without changing the database.
@@ -154,15 +180,20 @@ nonisolated enum ProjectLeftoversScanner {
         let storage = home.appendingPathComponent("Library/Application Support/\(editorFolder)/User/workspaceStorage", isDirectory: true)
         return FileManager.default.children(of: storage).compactMap { entry in
             autoreleasepool {
-                guard !Task.isCancelled else { return nil }
-                let manifest = entry.appendingPathComponent("workspace.json")
-                guard let data = MetadataReader.data(from: manifest),
-                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let uri = (object["folder"] ?? object["workspace"]) as? String,
-                      let url = URL(string: uri), url.isFileURL,
-                      isGone(url.path) else { return nil }
-                return Orphan(project: url.path, urls: [entry])
+                guard !Task.isCancelled, let path = workspaceFolder(of: entry), isGone(path) else { return nil }
+                return Orphan(project: path, urls: [entry])
             }
+        }
+    }
+
+    /// The folder (or .code-workspace file) a workspaceStorage entry was made for.
+    static func workspaceFolder(of entry: URL) -> String? {
+        autoreleasepool {
+            guard let data = MetadataReader.data(from: entry.appendingPathComponent("workspace.json")),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let uri = (object["folder"] ?? object["workspace"]) as? String,
+                  let url = URL(string: uri), url.isFileURL else { return nil }
+            return url.path
         }
     }
 

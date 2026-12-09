@@ -9,14 +9,16 @@ struct LaunchScreen: View {
 
     var body: some View {
         ZStack {
-            CanvasBackground()
+            // The same background as Smart Scan, which is the page this fades into.
+            WindowBackground()
+            ModuleBackdrop(style: AppSection.home.style)
 
             VStack(spacing: AppTheme.Spacing.m) {
                 BrandMark(height: 64)
                     .rotationEffect(.degrees(hasTurned ? 180 : 0))
 
                 Text("CachePop")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
             }
         }
         .ignoresSafeArea()

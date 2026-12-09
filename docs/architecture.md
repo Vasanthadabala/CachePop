@@ -18,7 +18,9 @@ Each Clean Up group comes from one or more scanners in `CleanUp/Data`; developer
 
 The review page shows one row per category. `CleanUpViewModel.openedGroup` is the category whose dialog (`CleanupGroupSheet`) is open. It's cleared when the user asks to clean, rescans, starts over or leaves Clean Up, and when the category's last item is skipped. `CleanupGroupLine.lines` decides which items and entries the dialog lists, including during a search, so it can be tested without the view. `CleanupItem.listsEntries` decides which items can open.
 
-The Menu Bar feature is presentation for the same monitoring and application state, so it has no duplicate domain or data layer.
+The Menu Bar feature is presentation for the same monitoring and application state, so it has no duplicate domain or data layer. Smart Scan is presentation too: `SmartScanViewModel` starts Clean Up's, Applications' and (when it raises no permission question) Large Files' scans and works every figure out from those view models, so it holds no results that could disagree with theirs. Leaving Smart Scan resets nothing; each section still clears itself when it is visited and left.
+
+Each section's color is a `ModuleStyle` (`AppSection.style`). `RootView` puts it in the environment (`\.moduleStyle`) and sets the tint for the detail area, so shared components color themselves. Use `style.gradient` for icon tiles, `style.tint` for figures and strokes on the page, and `style.control` (one flat shade) for a button or checkbox with a white label.
 
 ```mermaid
 flowchart TD
@@ -35,6 +37,7 @@ The arrows show source dependencies. At runtime a view invokes its view model, w
 
 - Domain sources import Foundation only. They must compile together without AppKit, SwiftUI, SwiftData, IOKit, the app entry point, or adapter sources. The app/helper `FanSample` value is included in that check.
 - View models receive their external operations in designated initializers. They do not construct live engines, open native panels, read folders, register login items, or write UserDefaults themselves.
+- View models set their `phase` without `withAnimation`; each page animates it with `.animation(_:value:)`. Set inside `withAnimation` after other changes, SwiftUI could redraw a view before the new phase was stored, and the sidebar kept its spinner after a scan had finished.
 - `App/Composition/FeatureComposition.swift` provides live convenience initializers. `AppModel` coordinates features, settings, demo dependencies, monitoring clients, history updates, and space refreshes.
 - Data sources must not import SwiftUI/Observation, own observable UI state, reference view models, or style components.
 - Native UI interactions belong to presentation collaborators. For example, Large Files asks `DesktopInteracting` for a chosen folder rather than constructing an `NSOpenPanel` inside its view model. Window-visibility handling remains a native presentation concern. Process identity, normal termination, self-protection, and native-object caching are handled by an injected process controller.
@@ -45,11 +48,14 @@ The arrows show source dependencies. At runtime a view invokes its view model, w
 
 These rules keep cleaning safe, so every change has to keep them:
 
-- **Check again before removing.** The engine checks paths, running apps, builds and simulators, and the Never Clean list during the clean, not only during the scan. Old logs and Mail attachments also carry a `FileStamp` from the scan; if it no longer matches, they're kept.
+- **Check again before removing.** The engine checks paths, running apps, builds and simulators, and the Never Clean list during the clean, not only during the scan. Old logs, Mail attachments and AI tool history also carry a `FileStamp` from the scan; if it no longer matches, they're kept, whether they were to be deleted or moved to the Trash. Give an entry the stamps of its own files too, or choosing only some entries skips the check.
 - **Keep `PathSafety` exceptions exact.** Allow one exact folder or a narrowly defined type of folder, never a whole Apple container. Outside the home folder, files may only be deleted inside clang's module cache and third-party apps' own folders in the account's cache folder. Scanners offer those two only when scanning the logged-in account's own home, so test fixtures never include them. Reviewed app builds on other disks have a separate exception and can only go to the Trash.
 - **Say what tools change.** A tool-run action can't leave out one folder, so its item lists the folders it changes in `affectedFolders`. If a Never Clean folder is one of them, inside one or contains one, the whole item is left out.
 - **Unlock, but don't tick.** Rows blocked by an open app (`InUseCheck.followsOpenApps`) update in the review as apps open and quit. A row that unlocks is never ticked automatically. Rows blocked by a build tool need a new scan.
-- **Tick only by policy.** `RecommendationPolicy.tickedDeveloperCaches` lists the only developer caches that start ticked. Downloads never start ticked.
+- **Tick only by policy.** `RecommendationPolicy.tickedDeveloperCaches` lists the only developer caches that start ticked. Downloads and project builds never start ticked.
+- **Recognise project builds by what they are.** `ProjectBuildScanner.kind(of:)` decides, and `PathSafety` asks it again before each folder is moved (`isProjectBuild`, Trash only). A name is never enough: it needs the project file beside it, or Xcode's own proof inside it. A folder holding anything unrecognised is never offered whole. The scanner only walks folders that tools have recorded as projects and the conventional code folders in home, never a disk, and never Desktop, Documents or Downloads without Full Disk Access. Hidden folders, `Library` and tools' own installs are refused in `isAllowedLocation`, so add to that list rather than around it.
+- **Treat AI tool history as the user's own.** `AssistantHistoryScanner` lists Codex and Claude Code conversations, and Codex's generated images, only when untouched for a month, never ticked and for the Trash only (`RecommendationPolicy`, and Trash-only roots in `PathSafety`). It lists a Claude Code conversation by its ID alone: the transcript and the folder of the same name. `PathSafety` refuses a project's `memory` folder separately, so nothing else may reach it either.
+- **Leave unfinished downloads that may still be arriving.** `DownloadsScanner.isAbandoned` lists one only after a day with no change, and an unreadable date counts as still arriving.
 - **Leave browsing data alone.** There's no scanner or `PathSafety` exception for browser history, cookies, bookmarks or passwords. `browserHistoryAndCookiesAreNeverFoundOrRemoved` checks this. Browser caches are still cleaned.
 - **Keep saved item IDs working.** The Never Clean list saves item IDs. If an ID is replaced, keep honouring the old one, as `DownloadsScanner.skippedInstallersID` does. If something can be listed under two IDs, skipping either must skip both, as `SimulatorScanner.otherID(of:)` does. Check items with `NeverCleanList.skips`. Give a skipped item its own row instead of putting it in a row shared by several, because only whole rows are checked.
 - **Look listed folders up once.** To check many paths, make one `NeverCleanFolders` for each group scanned or item cleaned. It looks up the listed folders once, but looks up each path when it's checked. Don't save those results.
@@ -80,6 +86,8 @@ Never run `do shell script … with administrator privileges` in CachePop itself
 - **Quit together.** It exits as soon as its parent does.
 - **One prompt at a time.** `LoginItemsViewModel.isLocked` makes other daemons wait.
 
+Maintenance jobs that need a password use the same second copy (`AdminMaintenanceProcess`, through `DaemonSwitchProcess.execute`). It accepts only a job's name and looks the command up in `AdminMaintenance.commands`: add a job there, with full paths and fixed arguments, and never let a request carry text that reaches the shell. `MaintenanceViewModel` runs one job at a time.
+
 Tests must never give the second copy a valid request, because that would show a real password prompt.
 
 ## Feature contracts
@@ -92,6 +100,8 @@ Tests must never give the second copy a valid request, because that would show a
 | Disk Usage | `DiskUsageMeasuring` |
 | Applications | `ApplicationManaging`, `AppCataloging` |
 | Login Items | `StartupControlling`, `LoginItemsListing` |
+| Maintenance | `MaintenanceRunning` |
+| Smart Scan | None of its own: the Clean Up, Large Files and Applications view models |
 | System Monitor | `SystemSampling`, `FanControlling`, `ProcessApplicationControlling`, and a `ProcessorIdentity` value |
 | Settings | `SettingsStoring`, `AppLoginControlling` |
 | History | `CleanHistoryStoring`, returning plain `CleanHistoryEntry` values |
@@ -108,7 +118,7 @@ Run the boundary check from the repository root:
 python3 scripts/check-architecture.py --typecheck
 ```
 
-It checks domain imports and outer-layer type references, data-to-presentation references, concrete adapters in view models, feature source placement, and duplicate source basenames. It then invokes the Swift compiler on all domain sources in isolation, treating warnings as errors. The compiler check catches dependencies expressed through functions and extensions that a source-name check can miss. This is source-level enforcement; the app still builds as one module.
+It checks domain imports and outer-layer type references, data-to-presentation references, concrete adapters in view models, view models setting their phase inside `withAnimation`, feature source placement, and duplicate source basenames. It then invokes the Swift compiler on all domain sources in isolation, treating warnings as errors. The compiler check catches dependencies expressed through functions and extensions that a source-name check can miss. This is source-level enforcement; the app still builds as one module.
 
 Run the complete unit suite:
 
@@ -118,7 +128,7 @@ xcodebuild test -project CachePop.xcodeproj -scheme CachePop \
   -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1
 ```
 
-`ArchitectureContractTests` exercises scans, removal/recovery, Photos access denial, disk measurement, application removal, settings/login registration, process control, and history through injected test services. Existing scanner, safety, resource, navigation, and monitoring tests cover the live implementations against controlled fixtures. The `FunctionalAudit…Tests` suites cover the fixes in the [November 2026 functional audit](audits/2026-11-29-functional-audit.md), and `CleanUpCoverageTests` covers open apps' caches, macOS and Xcode caches, and Downloads, while `CleanUpDialogTests` covers the review's rows and dialogs. `DaemonSwitchTests` covers switching launch daemons. The `ResourceAudit…Tests` suites cover the fixes in the [December 2026 resource audit](audits/2026-12-01-resource-audit.md). Native UI tests verify the composed application; they control the mouse and keyboard while they run.
+`ArchitectureContractTests` exercises scans, removal/recovery, Photos access denial, disk measurement, application removal, settings/login registration, process control, and history through injected test services. Existing scanner, safety, resource, navigation, and monitoring tests cover the live implementations against controlled fixtures. The `FunctionalAudit…Tests` suites cover the fixes in the [November 2026 functional audit](audits/2026-11-29-functional-audit.md), and `CleanUpCoverageTests` covers open apps' caches, macOS and Xcode caches, and Downloads, while `CleanUpDialogTests` covers the review's rows and dialogs. `DaemonSwitchTests` covers switching launch daemons. `DeepCleanTests.swift` covers project builds, AI tool history, unfinished downloads, Maintenance and Smart Scan. The `ResourceAudit…Tests` suites cover the fixes in the [December 2026 resource audit](audits/2026-12-01-resource-audit.md). Native UI tests verify the composed application; they control the mouse and keyboard while they run.
 
 When testing that slow work doesn't block something, use a stand-in that counts finished work and check that nothing finished first. A time limit can fail on a busy Mac even when the code is right.
 

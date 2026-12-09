@@ -88,11 +88,15 @@ struct IconTile: View {
     var tone: Tone = .neutral
     /// A category glyph on a soft tint, shared with its chart and legend.
     var hue: Hue?
+    /// A white glyph on a section's gradient: for the section's own icon.
+    var style: ModuleStyle?
+
+    @Environment(\.moduleStyle) private var moduleStyle
 
     private var foreground: Color {
         switch tone {
         case .neutral: AppTheme.Colors.textSecondary
-        case .accent:  AppTheme.Colors.accent
+        case .accent:  moduleStyle.tint
         case .success: AppTheme.Status.success
         case .warning: AppTheme.Status.warning
         }
@@ -101,7 +105,7 @@ struct IconTile: View {
     private var fill: Color {
         switch tone {
         case .neutral: AppTheme.Colors.tile
-        case .accent:  AppTheme.Colors.accentSoft
+        case .accent:  moduleStyle.wash
         case .success: AppTheme.Status.successSoft
         case .warning: AppTheme.Status.warningSoft
         }
@@ -109,7 +113,17 @@ struct IconTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        if let hue {
+        if let style {
+            Image(systemName: symbolName)
+                .font(.system(size: size * 0.46, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(shape.fill(style.gradient))
+                // A lit top edge, so the tile reads as a little raised.
+                .overlay(shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.8))
+        } else if let hue {
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.46, weight: .semibold))
                 .foregroundStyle(hue.solid)
@@ -250,12 +264,14 @@ struct SelectionBox: View {
     var isDisabled = false
     let action: () -> Void
 
+    @Environment(\.moduleStyle) private var moduleStyle
+
     var body: some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(state == .off ? AppTheme.Colors.raised : AppTheme.Colors.accent)
-                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(state == .off ? AppTheme.Colors.raised : moduleStyle.control)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .strokeBorder(state == .off ? AppTheme.Colors.textTertiary.opacity(0.7) : .clear, lineWidth: 1.2)
                 if state != .off {
                     Image(systemName: state == .on ? "checkmark" : "minus")
@@ -264,7 +280,7 @@ struct SelectionBox: View {
                         .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
-            .frame(width: 16, height: 16)
+            .frame(width: 17, height: 17)
             .contentShape(Rectangle())
             .animation(AppTheme.Motion.quick, value: state)
         }
@@ -431,7 +447,7 @@ struct FloatingActionBar<Actions: View>: View {
         .padding(.leading, AppTheme.Spacing.l)
         .padding(.trailing, AppTheme.Spacing.s)
         .padding(.vertical, AppTheme.Spacing.s)
-        .card(radius: AppTheme.Radius.bar, raised: true)
+        .floatingBar()
         .padding(.horizontal, AppTheme.Spacing.xl)
         .padding(.bottom, AppTheme.Spacing.m)
     }
@@ -441,19 +457,10 @@ struct FloatingActionBar<Actions: View>: View {
 /// bar's middle down, so no row shows through the gap under it.
 struct ActionBarScrim: View {
     var body: some View {
-        LinearGradient(
-            stops: [
-                .init(color: AppTheme.Colors.canvas.opacity(0), location: 0),
-                .init(color: AppTheme.Colors.canvas, location: 0.55),
-                .init(color: AppTheme.Colors.canvas, location: 1)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: 84)
-        .frame(maxWidth: .infinity)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        WindowBackground(fadesIn: true)
+            .frame(height: 84)
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
     }
 }
 
@@ -554,16 +561,16 @@ struct ProgressPanel: View {
     var onCancel: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: AppTheme.Spacing.l) {
+        VStack(spacing: AppTheme.Spacing.xl) {
             ProgressRing(progress: progress)
 
             VStack(spacing: 6) {
                 Text(title)
-                    .font(AppTheme.Typography.title)
+                    .font(AppTheme.Typography.largeTitle)
                     .multilineTextAlignment(.center)
                 if let detail {
                     Text(detail)
-                        .font(AppTheme.Typography.callout)
+                        .font(AppTheme.Typography.body)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -581,35 +588,40 @@ struct ProgressPanel: View {
     }
 }
 
-/// The same ring for measured progress and scans whose total is not known yet.
-private struct ProgressRing: View {
+/// The same ring for measured progress and scans whose total is not known yet, drawn in the
+/// section's colour.
+struct ProgressRing: View {
     let progress: Double?
+    var size: CGFloat = 96
+    var lineWidth: CGFloat = 9
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
+        let stroke = StrokeStyle(lineWidth: lineWidth, lineCap: .round)
         ZStack {
-            Circle().stroke(AppTheme.Colors.track, lineWidth: 5)
+            Circle().stroke(moduleStyle.tint.opacity(0.14), lineWidth: lineWidth)
             if let progress {
                 let fraction = min(max(progress, 0), 1)
                 Circle()
                     .trim(from: 0, to: max(fraction, 0.02))
-                    .stroke(AppTheme.Colors.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .stroke(moduleStyle.lineGradient, style: stroke)
                     .rotationEffect(.degrees(-90))
                     .animation(AppTheme.Motion.standard, value: fraction)
                 Text("\(Int(fraction * 100))%")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText())
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
                     Circle()
-                        .trim(from: 0, to: 0.25)
-                        .stroke(AppTheme.Colors.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .trim(from: 0, to: 0.28)
+                        .stroke(moduleStyle.lineGradient, style: stroke)
                         .rotationEffect(.degrees(reduceMotion ? -90 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360 - 90))
                 }
             }
         }
-        .frame(width: 60, height: 60)
+        .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Progress")
         .accessibilityValue(progress.map { "\(Int(min(max($0, 0), 1) * 100)) percent" } ?? "In progress")
@@ -632,10 +644,10 @@ struct EmptyStateView<Actions: View>: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.s) {
-            IconTile(symbolName: symbolName, size: 44)
-                .padding(.bottom, AppTheme.Spacing.xs)
+            IconTile(symbolName: symbolName, size: 56, tone: .accent)
+                .padding(.bottom, AppTheme.Spacing.s)
             Text(title)
-                .font(AppTheme.Typography.title2)
+                .font(AppTheme.Typography.title)
             Text(message)
                 .font(AppTheme.Typography.body)
                 .foregroundStyle(AppTheme.Colors.textSecondary)

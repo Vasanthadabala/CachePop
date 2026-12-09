@@ -275,7 +275,7 @@ private struct FolderHeaderCard: View {
         Button(action: action) {
             Text(title)
                 .font(AppTheme.Typography.callout)
-                .foregroundStyle(AppTheme.Colors.accent)
+                .foregroundStyle(AppSection.diskUsage.style.tint)
                 .lineLimit(1)
         }
         .buttonStyle(.plain)
@@ -386,10 +386,10 @@ private struct HintPillStyle: ButtonStyle {
 
         var body: some View {
             label
-                .foregroundStyle(isHovered ? AppTheme.Colors.accent : AppTheme.Colors.textSecondary)
+                .foregroundStyle(isHovered ? AppSection.diskUsage.style.tint : AppTheme.Colors.textSecondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(isHovered ? AppTheme.Colors.accentSoft : AppTheme.Colors.tile))
+                .background(Capsule().fill(isHovered ? AppSection.diskUsage.style.wash : AppTheme.Colors.tile))
                 .opacity(isPressed ? 0.7 : 1)
                 .contentShape(Capsule())
                 .onHover { hovering in

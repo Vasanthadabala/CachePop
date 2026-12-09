@@ -165,6 +165,8 @@ struct NavigationResetTests {
         let item = try #require(await engine.scan().item("downloads.file.Installer.dmg"))
         let report = await engine.clean([CleanupEngine.Selection(item: item, action: item.defaultAction)])
         let model = h.model
+        // The app opens on Smart Scan now; this is about leaving Clean Up.
+        model.section = .cleanUp
         model.cleanUp.finishCleaning(report)
         model.cleanUp.putBack()
         try #require(model.cleanUp.isPuttingBack)

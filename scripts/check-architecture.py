@@ -45,6 +45,10 @@ def check(root=ROOT):
         if dependencies: reject(path, f'view model depends on concrete data types: {sorted(dependencies)}')
         if re.search(r'\b(UserDefaults|FileManager|NSOpenPanel|NSSavePanel|SMAppService|NSRunningApplication)\b', source):
             reject(path, 'view model performs storage or native dialog work')
+        # After other changes, SwiftUI redrew views in the middle of such a change, so the
+        # sidebar kept a spinner after a scan finished. Pages animate their phase themselves.
+        if re.search(r'\bwithAnimation\b[^{}]*\{[^{}]*\b(?:self\.)?phase\s*=(?!=)', source):
+            reject(path, 'view model sets its phase inside withAnimation')
     for feature in (root / 'CachePop/Features').iterdir():
         if not feature.is_dir(): continue
         for path in feature.glob('*.swift'): reject(path, 'feature source must declare a Domain, Data or Presentation responsibility')

@@ -85,12 +85,12 @@ private struct ReviewSummary: View {
             HStack(spacing: AppTheme.Spacing.m) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Choose what to clean")
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
                         .accessibilityAddTraits(.isHeader)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(ByteSize.string(model.result.reclaimableBytes))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(AppTheme.Colors.accent)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AppSection.cleanUp.style.tint)
                         Text("found across \(model.result.allItems.count) cleanup items")
                             .font(AppTheme.Typography.callout)
                             .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -122,7 +122,7 @@ private struct ReviewSummary: View {
 
     private var segments: [BreakdownSegment] {
         // Favor the primary colors, then gray, and keep the extra purple category last.
-        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .general, .downloads, .devices, .leftovers]
+        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .projects, .assistants, .general, .downloads, .devices, .leftovers]
         return order.compactMap { kind in model.result.groups.first { $0.kind == kind } }.map { group in
             BreakdownSegment(id: group.kind.id, title: group.kind.title, color: group.kind.hue.solid,
                              total: group.totalBytes, selected: model.selectedBytes(in: group))
@@ -150,7 +150,7 @@ private struct CleanupSelectionBar: View {
                             .font(.system(size: 13, weight: .medium))
                     }
                 }
-                .foregroundStyle(model.selections.isEmpty ? AppTheme.Colors.textSecondary : AppTheme.Colors.accent)
+                .foregroundStyle(model.selections.isEmpty ? AppTheme.Colors.textSecondary : AppSection.cleanUp.style.tint)
                 Rectangle()
                     .fill(AppTheme.Colors.separator)
                     .frame(width: 1, height: 20)
@@ -171,20 +171,18 @@ private struct CleanupSelectionBar: View {
                 HStack(spacing: 8) {
                     Text("Clean…")
                     Image(systemName: "arrow.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11, weight: .bold))
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
             }
-            .primaryAction()
+            .buttonStyle(CapsuleButtonStyle())
             .accessibilityLabel("Clean…")
             .keyboardShortcut(.defaultAction)
             .disabled(model.selections.isEmpty)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 18)
+        .padding(.trailing, 10)
         .padding(.vertical, 10)
-        .card(radius: AppTheme.Radius.bar, raised: true)
+        .floatingBar()
         .padding(.horizontal, AppTheme.Spacing.xl)
         .padding(.bottom, AppTheme.Spacing.m)
         .animation(AppTheme.Motion.quick, value: model.selectedBytes)
@@ -225,11 +223,7 @@ private struct CleanupGroupRow: View {
 
             Button { model.openedGroup = group.kind } label: {
                 HStack(spacing: Self.spacing) {
-                    Image(systemName: group.kind.symbolName)
-                        .font(.system(size: 16))
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .frame(width: Self.icon, height: Self.icon)
-                        .background(Circle().fill(AppTheme.Colors.tile))
+                    IconTile(symbolName: group.kind.symbolName, size: Self.icon, hue: group.kind.hue)
 
                     Text(group.kind.title)
                         .font(AppTheme.Typography.title2)
@@ -254,9 +248,9 @@ private struct CleanupGroupRow: View {
                     }
                     .frame(width: 84, alignment: .trailing)
 
-                    Image(systemName: "chevron.down")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .foregroundStyle(AppTheme.Colors.textTertiary)
                         .frame(width: 22, height: 22)
                 }
                 .padding(.vertical, 14)
@@ -296,7 +290,7 @@ struct ConfirmCleanSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-                IconTile(symbolName: "trash", size: 36, tone: .accent)
+                IconTile(symbolName: "trash.fill", size: 38, style: AppSection.cleanUp.style)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Clean \(model.selections.count) \(model.selections.count == 1 ? "item" : "items")?")
                         .font(AppTheme.Typography.title)
@@ -342,6 +336,7 @@ struct ConfirmCleanSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Clean") { model.confirmClean() }
                     .primaryAction()
+                    .tint(AppSection.cleanUp.style.control)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(AppTheme.Spacing.l)

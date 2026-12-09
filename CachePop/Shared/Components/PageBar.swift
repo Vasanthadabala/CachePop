@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// The bar across the top of every section: where you are and its live status.
-/// It sits in the window's title-bar row and drags the window like a title bar.
+/// The bar across the top of every section: its icon, where you are and its live status.
+/// It sits in the window's title-bar row and drags the window like a title bar. It has no
+/// fill of its own, so the section's colour shows through from behind.
 struct PageBar: View {
     let section: AppSection
     let subtitle: String
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.m) {
+        HStack(spacing: 10) {
+            IconTile(symbolName: section.tileSymbolName, size: 26, style: section.style)
+                .accessibilityHidden(true)
             Text(section.title)
                 .accessibilityIdentifier("pageTitle")
                 .font(.system(size: 16, weight: .semibold))
@@ -30,7 +33,6 @@ struct PageBar: View {
         .padding(.horizontal, AppTheme.Spacing.xl)
         .frame(height: PageBar.height)
         .frame(maxWidth: .infinity)
-        .background(AppTheme.Colors.canvas)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AppTheme.Colors.separator).frame(height: 1)
         }
@@ -39,5 +41,5 @@ struct PageBar: View {
         .allowsWindowActivationEvents(true)
     }
 
-    static let height: CGFloat = 48
+    static let height: CGFloat = 52
 }

@@ -194,13 +194,15 @@ private struct LargeFilesResultsView: View {
         }
     }
 
-    /// Large files and extra copies, coloured where ticked.
+    /// Large files and extra copies, both in the orange of the page's checkboxes, coloured where
+    /// ticked.
     private var segments: [BreakdownSegment] {
         let copiesTotal = model.reviewBytes - model.largeFilesBytes
+        let orange = AppSection.largeFiles.style.control
         return [
-            BreakdownSegment(id: "large", title: "Large files", color: AppTheme.Palette.blue.solid,
+            BreakdownSegment(id: "large", title: "Large files", color: orange,
                              total: model.largeFilesBytes, selected: model.selection.largeFilesBytes),
-            BreakdownSegment(id: "copies", title: "Extra copies", color: AppTheme.Palette.violet.solid,
+            BreakdownSegment(id: "copies", title: "Extra copies", color: orange,
                              total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))
         ]
     }

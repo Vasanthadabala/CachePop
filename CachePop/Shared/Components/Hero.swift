@@ -11,21 +11,74 @@ extension ByteSize {
     }
 }
 
-/// The main action in a header: a solid accent capsule.
+/// The main action on a page: a capsule in one flat shade of the section's colour. One per
+/// screen.
 struct CapsuleButtonStyle: ButtonStyle {
+    /// The hero's own button is a size up from one inside a card.
+    var isLarge = false
+
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.moduleStyle) private var moduleStyle
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: isLarge ? 14 : 13, weight: .semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Capsule().fill(AppTheme.Colors.accent))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .padding(.horizontal, isLarge ? 22 : 16)
+            .padding(.vertical, isLarge ? 11 : 8)
+            .background(Capsule().fill(moduleStyle.control))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(AppTheme.Motion.quick, value: configuration.isPressed)
             .contentShape(Capsule())
+    }
+}
+
+// MARK: - Ring
+
+/// The big ring at the top of a page: how full something is, in the section's colour, with a
+/// figure in the middle. The arc grows in when it appears.
+struct HeroRing<Center: View>: View {
+    let fraction: Double
+    /// The end of the arc drawn in green: the part that would come back. A share of the whole.
+    var highlight: Double = 0
+    /// Instead of the section's colour, for a ring that reports a state.
+    var tint: Color?
+    var size: CGFloat = 164
+    var lineWidth: CGFloat = 15
+    @ViewBuilder var center: Center
+
+    @Environment(\.moduleStyle) private var moduleStyle
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var grown = false
+
+    var body: some View {
+        let shown = grown ? min(max(fraction, 0), 1) : 0
+        let stroke = StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+        let color = tint ?? moduleStyle.tint
+        ZStack {
+            Circle().stroke(color.opacity(0.14), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: shown)
+                .stroke(tint.map { AnyShapeStyle($0) }
+                        ?? AnyShapeStyle(LinearGradient(colors: [moduleStyle.tintEnd, moduleStyle.tint], startPoint: .top, endPoint: .bottom)),
+                        style: stroke)
+                .rotationEffect(.degrees(-90))
+            if highlight > 0, shown > 0 {
+                // At least a sliver, so a small amount still shows.
+                let length = min(max(highlight, 0.012), shown)
+                Circle()
+                    .trim(from: shown - length, to: shown)
+                    .stroke(AppTheme.Status.success, style: stroke)
+                    .rotationEffect(.degrees(-90))
+                    .transition(.opacity)
+            }
+            center
+        }
+        .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: shown)
+        .animation(AppTheme.Motion.standard, value: highlight)
+        .onAppear { grown = true }
     }
 }
 
@@ -146,6 +199,8 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
     let unit: String
     var detail: String?
     var tape: Tape?
+    /// A colour for the number when it reports a result, such as space freed.
+    var valueTint: Color?
     /// Top right, level with the caption: a secondary action such as Scan Again.
     let accessory: Accessory
     /// Under the number, for a picture the plain tape can't show (a breakdown by category).
@@ -153,6 +208,7 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
     let actions: Actions
 
     init(caption: String, value: String, unit: String, detail: String? = nil, tape: Tape? = nil,
+         valueTint: Color? = nil,
          @ViewBuilder accessory: () -> Accessory, @ViewBuilder visual: () -> Visual,
          @ViewBuilder actions: () -> Actions) {
         self.caption = caption
@@ -160,6 +216,7 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
         self.unit = unit
         self.detail = detail
         self.tape = tape
+        self.valueTint = valueTint
         self.accessory = accessory()
         self.visual = visual()
         self.actions = actions()
@@ -176,14 +233,15 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
 
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(value)
-                            .font(.system(size: 40, weight: .semibold))
+                            .font(.system(size: 42, weight: .bold, design: .rounded))
                             .tracking(-1)
+                            .foregroundStyle(valueTint ?? AppTheme.Colors.textPrimary)
                             .monospacedDigit()
                             .contentTransition(.numericText())
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Text(unit)
-                            .font(.system(size: 17))
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
                             .foregroundStyle(AppTheme.Colors.textSecondary)
                             .lineLimit(1)
                     }
@@ -214,16 +272,17 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
                 .padding(.top, 16)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 18)
+        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .card(radius: 20)
     }
 }
 
 extension TapeHeader where Actions == EmptyView {
     init(caption: String, value: String, unit: String, detail: String? = nil, tape: Tape? = nil,
+         valueTint: Color? = nil,
          @ViewBuilder accessory: () -> Accessory, @ViewBuilder visual: () -> Visual) {
-        self.init(caption: caption, value: value, unit: unit, detail: detail, tape: tape,
+        self.init(caption: caption, value: value, unit: unit, detail: detail, tape: tape, valueTint: valueTint,
                   accessory: accessory, visual: visual, actions: { EmptyView() })
     }
 }
@@ -236,7 +295,7 @@ struct TapeFigure: View {
         let parts = ByteSize.parts(bytes)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(parts.number)
-                .font(.system(size: 36, weight: .semibold))
+                .font(.system(size: 36, weight: .bold, design: .rounded))
                 .tracking(-1)
                 .monospacedDigit()
                 .contentTransition(.numericText())

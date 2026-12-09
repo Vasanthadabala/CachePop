@@ -10,7 +10,7 @@ struct CodexCacheTests {
         try fixture.file(".codex/cache/remote_plugin_catalog/catalog.json", bytes: 60_000)
         try fixture.file(".codex/.tmp/plugins/bundle.tar", bytes: 40_000)
         try fixture.file(".codex/plugins/cache/openai-bundled/plugin.zip", bytes: 20_000)
-        // The user's data: never offered, never removed.
+        // The user's data: never part of the caches, and never removed with them.
         try fixture.file(".codex/sessions/2026/09/30/rollout-1.jsonl.zst", bytes: 500_000)
         try fixture.file(".codex/thread_history_1.sqlite", bytes: 400_000)
         try fixture.file(".codex/generated_images/image.png", bytes: 300_000)
@@ -68,6 +68,9 @@ struct CodexCacheTests {
         #expect(PathSafety.violation(for: fixture.url(".codex/cache/remote_plugin_catalog"), mode: .delete, home: fixture.home) == nil)
         #expect(PathSafety.violation(for: fixture.url(".codex/sessions/2026"), mode: .delete, home: fixture.home) != nil)
         #expect(PathSafety.violation(for: fixture.url(".codex/thread_history_1.sqlite"), mode: .delete, home: fixture.home) != nil)
-        #expect(PathSafety.violation(for: fixture.url(".codex/generated_images/image.png"), mode: .trash, home: fixture.home) != nil)
+        // Generated images are the user's own: never deleted outright. Old ones can be moved to
+        // the Trash, but only from the AI tool history rows, which never start ticked.
+        #expect(PathSafety.violation(for: fixture.url(".codex/generated_images/image.png"), mode: .delete, home: fixture.home) != nil)
+        #expect(PathSafety.violation(for: fixture.url(".codex/generated_images/image.png"), mode: .trash, home: fixture.home) == nil)
     }
 }

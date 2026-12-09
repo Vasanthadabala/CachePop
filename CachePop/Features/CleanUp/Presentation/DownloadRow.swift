@@ -19,14 +19,22 @@ struct DownloadRow: View {
                 .frame(width: DownloadColumns.icon)
                 .accessibilityHidden(true)
 
-            Text(item.title)
-                .font(AppTheme.Typography.body)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(item.title)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { if !item.isBlocked { model.toggle(item) } }
+            HStack(spacing: 6) {
+                Text(item.title)
+                    .font(AppTheme.Typography.body)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.title)
+                // A download its browser gave up on: it can't be opened, which the name alone
+                // doesn't say.
+                if DownloadsScanner.isUnfinished(url) {
+                    Pill(text: "Unfinished", symbolName: "arrow.down.circle.dotted")
+                        .help(item.explanation)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { if !item.isBlocked { model.toggle(item) } }
 
             if let modified = item.detail {
                 Text(modified)

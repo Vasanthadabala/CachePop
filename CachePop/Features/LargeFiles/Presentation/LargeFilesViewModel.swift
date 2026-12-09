@@ -11,6 +11,8 @@ final class LargeFilesViewModel {
         var id: String { rawValue }
     }
 
+    /// Set without `withAnimation`; the page animates it. Inside `withAnimation`, after other changes,
+    /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
     var tab: Tab = .large
     /// nil means the standard home folders.
@@ -159,7 +161,7 @@ final class LargeFilesViewModel {
         }
         let skipped = managedMedia + (settings?.neverCleanFolders ?? [])
         let threshold = thresholdBytes
-        withAnimation(.easeOut(duration: 0.2)) { phase = .scanning }
+        phase = .scanning
 
         task = Task { [weak self, scanner] in
             let result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped) { [weak self] path in
@@ -171,7 +173,7 @@ final class LargeFilesViewModel {
             guard let self, !Task.isCancelled, self.scanRevision == revision else { return }
             self.result = result
             self.tab = result.largeFiles.isEmpty && !result.duplicates.isEmpty ? .duplicates : .large
-            withAnimation(.easeOut(duration: 0.2)) { self.phase = .results }
+            self.phase = .results
         }
     }
 
@@ -180,7 +182,7 @@ final class LargeFilesViewModel {
         task?.cancel()
         task = nil
         currentPath = ""
-        withAnimation(.easeOut(duration: 0.2)) { phase = .start }
+        phase = .start
     }
 
     func startOver() {
@@ -196,7 +198,7 @@ final class LargeFilesViewModel {
         selectedIDs = []
         message = nil
         isConfirming = false
-        withAnimation(.easeOut(duration: 0.2)) { phase = .start }
+        phase = .start
     }
 
     func resetForNavigation() {
