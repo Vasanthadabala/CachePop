@@ -20,8 +20,8 @@ struct RootView: View {
                         // the custom page bar underneath the window's traffic lights.
                         .padding(.top, 36)
                         .frame(width: 236)
+                    let section = model.section ?? .home
                     VStack(spacing: 0) {
-                        let section = model.section ?? .cleanUp
                         SectionPageBar(model: model, section: section)
                         detail
                             .id(section)
@@ -29,9 +29,13 @@ struct RootView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(ModuleBackdrop(style: section.style))
+                    // Everything in the section takes its colour from here.
+                    .environment(\.moduleStyle, section.style)
+                    .tint(section.style.control)
                 }
                 .ignoresSafeArea(.container, edges: .top)
-                .background(CanvasBackground())
+                .background(WindowBackground())
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar(removing: .title)
 
@@ -73,7 +77,14 @@ struct RootView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch model.section ?? .cleanUp {
+        switch model.section ?? .home {
+        case .smartScan:
+            SmartScanView(scan: model.smartScan, cleanUp: model.cleanUp, monitor: model.monitor, disk: model.disk,
+                          history: model.history,
+                          onOpen: { section in withAnimation(AppTheme.Motion.standard) { model.section = section } },
+                          onShowHistory: model.showHistory)
+        case .maintenance:
+            MaintenanceView(model: model.maintenance)
         case .cleanUp:
             CleanUpView(model: model.cleanUp, disk: model.disk, history: model.history, isShowingHistory: $model.isShowingHistory)
         case .largeFiles:

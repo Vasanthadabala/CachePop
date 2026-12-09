@@ -39,6 +39,8 @@ nonisolated struct CleanupEngine: CleanupServicing {
                 async let docker = DockerScanner.scan(context)
                 return await caches.appending(docker, sortRecommendedFirst: true)
             }
+            taskGroup.addTask { await ProjectBuildScanner.scan(context) }
+            taskGroup.addTask { AssistantHistoryScanner.scan(context) }
             taskGroup.addTask { DeviceFilesScanner.scan(context) }
             taskGroup.addTask { await LeftoversScanner.scan(context) }
             taskGroup.addTask { DownloadsScanner.scan(context) }
@@ -272,16 +274,24 @@ nonisolated struct CleanupEngine: CleanupServicing {
             return (outcome(for: item, failures: failures, remaining: remaining, alreadyExcluded: skippedBytes), [])
 
         case .moveToTrash(let urls):
+            // Conversations nobody has continued were picked for what they were at the scan.
+            // One that has changed since is in use again, so it's kept.
+            let stamps = item.allChangeStamps
             var failures: [String] = []
             var trashed: [TrashedItem] = []
             var moved = 0
             var gone = 0
+            var changed = 0
             for url in urls {
                 // A folder can't be half moved, so anything holding a protected folder stays.
                 if neverClean.covers(url) { continue }
                 // Deleted or moved by hand since the scan: nothing to move, and nothing wrong.
                 if isGone(url) {
                     gone += 1
+                    continue
+                }
+                if let scanned = stamps[url.path], let current = FileStamp.read(url), current != scanned {
+                    changed += 1
                     continue
                 }
                 var appBuildBundleID: String?
@@ -292,7 +302,9 @@ nonisolated struct CleanupEngine: CleanupServicing {
                     }
                     appBuildBundleID = bundleID
                 }
-                if let violation = PathSafety.violation(for: url, mode: .trash, home: env.home, appBuildBundleID: appBuildBundleID) {
+                // Build output in a project folder passes only while it's still recognisable as that.
+                if let violation = PathSafety.violation(for: url, mode: .trash, home: env.home, appBuildBundleID: appBuildBundleID,
+                                                        isProjectBuild: item.inUseCheck == .projectBuilds) {
                     failures.append(violation)
                     continue
                 }
@@ -304,6 +316,12 @@ nonisolated struct CleanupEngine: CleanupServicing {
                 } catch {
                     failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
+            }
+            if changed > 0, moved == 0, failures.isEmpty {
+                return (.skipped(reason: "It changed since the scan, so it was kept."), [])
+            }
+            if changed > 0 {
+                failures.append("Kept \(changed) \(changed == 1 ? "item" : "items") that changed since the scan.")
             }
             // What did reach the Trash stays in `trashed` either way, so it can be put back.
             guard failures.isEmpty else { return (.failed(message: summary(failures), removedBytes: 0), trashed) }

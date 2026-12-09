@@ -7,6 +7,8 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
     case xcode
     case simulators
     case developerCaches
+    case projects
+    case assistants
     case devices
     case leftovers
     case general
@@ -19,6 +21,8 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .xcode:           "Xcode"
         case .simulators:      "Simulators & emulators"
         case .developerCaches: "Developer caches"
+        case .projects:        "Project builds"
+        case .assistants:      "AI tool history"
         case .devices:         "iPhone & iPad"
         case .leftovers:       "Deleted apps & projects"
         case .general:         "App caches, logs & Trash"
@@ -31,6 +35,8 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .xcode:           "hammer"
         case .simulators:      "iphone"
         case .developerCaches: "shippingbox"
+        case .projects:        "folder.badge.gearshape"
+        case .assistants:      "bubble.left.and.text.bubble.right"
         case .devices:         "ipad.and.iphone"
         case .leftovers:       "app.dashed"
         case .general:         "archivebox"
@@ -44,6 +50,8 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .xcode:           "Derived data, extra app builds, test runners, device support, Xcode caches and old archives"
         case .simulators:      "Simulators, test clones, runtimes and Android emulators"
         case .developerCaches: "npm, Gradle, SwiftPM, CocoaPods, Homebrew, Docker, local AI models and other tool caches. Only the clang, SwiftPM and pip caches start ticked"
+        case .projects:        "Build output inside your project folders: Xcode derived data, node_modules, SwiftPM, Gradle and Cargo builds. Never ticked for you"
+        case .assistants:      "Codex and Claude Code conversations, and images Codex generated, that are over a month old. Never ticked for you"
         case .devices:         "Device backups and iOS update files"
         case .leftovers:       "Data and broken login items left by apps you've deleted, and coding tools' data for projects you've removed"
         case .general:         "App and macOS caches, Safari's cache, Mail attachments, old logs, Time Machine snapshots and the Trash"
@@ -165,6 +173,9 @@ nonisolated enum InUseCheck: Sendable, Equatable {
     case openAppCaches(ownerFolders: [String])
     /// This Android emulator is running.
     case androidEmulator(name: String)
+    /// Build output inside a project folder: a build mustn't be running, and each folder is
+    /// checked again to still be what the scan took it for.
+    case projectBuilds
 
     /// Answered from the open apps alone, so the review keeps it up to date as apps open and quit.
     var followsOpenApps: Bool {
@@ -178,7 +189,7 @@ nonisolated enum InUseCheck: Sendable, Equatable {
     var readsProcesses: Bool {
         switch self {
         case .none, .simulator, .simulatorSet, .anySimulator: false
-        case .buildTools, .appBuild, .gradleDaemon, .runningApp, .appCacheOwners, .openAppCaches, .androidEmulator: true
+        case .buildTools, .appBuild, .gradleDaemon, .runningApp, .appCacheOwners, .openAppCaches, .androidEmulator, .projectBuilds: true
         }
     }
 
@@ -257,8 +268,9 @@ nonisolated struct CleanupItem: Identifiable, Sendable, Equatable {
     /// A tool can't be told to leave part of them alone, so the Never Clean list covers the
     /// whole item.
     var affectedFolders: [URL] = []
-    /// For files picked by a rule at the scan (old logs, unedited attachments): what each one
-    /// looked like then, by path. One that has changed by the time of the clean is kept.
+    /// For files picked by a rule at the scan (old logs, unedited attachments, conversations
+    /// nobody has continued): what each one looked like then, by path. One that has changed by
+    /// the time of the clean is kept, whether it was to be deleted or moved to the Trash.
     var changeStamps: [String: FileStamp] = [:]
 
     /// The item's stamps and its entries', which carry them when only some entries are cleaned.
@@ -331,15 +343,15 @@ nonisolated enum RecommendationPolicy {
     /// again, and SwiftPM and pip download theirs again.
     static let tickedDeveloperCaches: Set<String> = ["dev.clangModules", "dev.swiftpm", "dev.pip"]
 
-    /// `threshold` comes from Settings; nil skips the size rule. The other developer caches
-    /// and downloads always require manual selection.
+    /// `threshold` comes from Settings; nil skips the size rule. The other developer caches,
+    /// project builds, AI tool history and downloads always require manual selection.
     static func apply(to item: CleanupItem, threshold: Int64? = largeDownloadThreshold) -> CleanupItem {
         var item = item
         if tickedDeveloperCaches.contains(item.id) {
             item.isRecommended = true
             return item
         }
-        if item.group == .developerCaches || item.group == .downloads {
+        if [.developerCaches, .downloads, .projects, .assistants].contains(item.group) {
             item.isRecommended = false
             return item
         }

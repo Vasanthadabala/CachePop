@@ -328,7 +328,7 @@ private struct PhotoTile: View {
                     .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.medium, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: AppTheme.Radius.medium, style: .continuous)
-                            .strokeBorder(isSelected ? AppTheme.Colors.accent : .clear, lineWidth: 2.5)
+                            .strokeBorder(isSelected ? AppSection.photos.style.tint : .clear, lineWidth: 2.5)
                     }
 
                 SelectionBox(state: isSelected ? .on : .off, action: onToggle)

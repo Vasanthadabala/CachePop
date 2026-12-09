@@ -7,8 +7,25 @@ import SwiftUI
 /// `-CachePopTour <folder>` runs it. With `-CachePopDemo` it cleans the fixture end to end;
 /// add `-CachePopTourReadOnly` to scan and capture without cleaning (safe on the real Mac).
 /// It renders the app's own windows, so it needs no Screen Recording permission.
+///
+/// Add `-CachePopTourQuiet` to run it behind whatever else is in use: it then never comes to
+/// the front. Started from a script while another app is in use, macOS opens CachePop in the
+/// background with no window, so the tour opens the window itself (`openWindowIfNeeded`).
 @MainActor
 enum DemoTour {
+    static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains("-CachePopTour") }
+    static var isQuiet: Bool { ProcessInfo.processInfo.arguments.contains("-CachePopTourQuiet") }
+
+    /// Opens the main window when a background launch left CachePop without one. The tour
+    /// starts from that window, so without it nothing would run.
+    static func openWindowIfNeeded(model: AppModel) {
+        guard isRequested else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(800))
+            if mainWindow == nil { model.openMainWindow() }
+        }
+    }
+
     static func runIfRequested(model: AppModel) async {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-CachePopTour"), index + 1 < arguments.count else { return }
@@ -21,7 +38,7 @@ enum DemoTour {
 
     private static func run(model: AppModel, folder: URL, readOnly: Bool) async {
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        NSApp.activate()
+        if !isQuiet { NSApp.activate() }
         mainWindow?.setContentSize(AppTheme.Layout.defaultWindowSize)
         await pause(0.2)
         snap("00-launch-dark", folder)
@@ -31,6 +48,27 @@ enum DemoTour {
         await pause(0.55)
         snap("00-launch-spin", folder)
         await waitUntil(timeout: 10) { !model.isLaunching }
+        await pause(1.5)
+        snap("00a-smart-scan", folder)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await pause(0.8)
+        snap("00a-smart-scan-dark", folder)
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await pause(0.5)
+        model.smartScan.scan()
+        await pause(0.7)
+        snap("00b-smart-scan-scanning", folder)
+        await waitUntil(timeout: 600) { model.smartScan.phase == .results }
+        await pause(1.2)
+        snap("00c-smart-scan-results", folder)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await pause(0.8)
+        snap("00c-smart-scan-results-dark", folder)
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await pause(0.5)
+        model.smartScan.startOver()
+
+        model.section = .cleanUp
         await pause(1)
         snap("01-clean-up-start", folder)
         NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -58,7 +96,7 @@ enum DemoTour {
         NSApp.appearance = NSAppearance(named: .aqua)
         await pause(0.8)
 
-        for kind in [CleanupGroupKind.xcode, .general, .downloads] {
+        for kind in [CleanupGroupKind.xcode, .projects, .assistants, .general, .downloads] {
             model.cleanUp.openedGroup = kind
             await pause(1.2)
             snapSheet("04b-clean-up-dialog-\(kind.rawValue)", folder)
@@ -142,6 +180,23 @@ enum DemoTour {
         model.loginItems.scrollToApps = true
         await pause(1)
         snap("10b-login-items-apps", folder)
+
+        model.section = .maintenance
+        await pause(1)
+        snap("11a-maintenance", folder)
+        if DemoMode.isRequested {
+            // Demo mode's runner only pretends: nothing on the Mac is changed.
+            model.maintenance.run(model.maintenance.tasks[2])
+            await pause(0.4)
+            snap("11b-maintenance-running", folder)
+            await waitUntil(timeout: 10) { !model.maintenance.isBusy }
+            await pause(0.6)
+            snap("11c-maintenance-done", folder)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            await pause(0.8)
+            snap("11d-maintenance-dark", folder)
+            NSApp.appearance = NSAppearance(named: .aqua)
+        }
 
         model.section = .diskUsage
         await pause(0.8)

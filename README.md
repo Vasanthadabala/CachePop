@@ -31,6 +31,7 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 
 | Section | What it does |
 |---|---|
+| ✨ **Smart Scan** | The page CachePop opens on. One button scans for junk, unused apps and large files, then shows what's safe to clean and what's yours to review. |
 | 🗑️ **Clean Up** | Scans for caches and junk, groups them by type, and cleans only what you tick. |
 | 📄 **Large Files** | Finds big files and exact duplicates in your personal folders and moves the ones you choose to the Trash. |
 | 🖼️ **Photos** | Finds similar shots and blurry, too-dark or overexposed photos in your Photos library and folders. |
@@ -38,6 +39,7 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 | 🥧 **Disk Usage** | Shows what's taking up space, folder by folder. |
 | 🧩 **Applications** | Uninstalls apps together with the settings and caches they leave in your Library. |
 | ⏻ **Login Items** | Lists everything that starts on its own and lets you switch it off. |
+| 🛠️ **Maintenance** | Six specific fixes (DNS, Open With, Quick Look, fonts, Spotlight, cached files), each saying when to use it and what you'll notice afterwards. |
 | ⚙️ **Settings** | Appearance, startup, alerts, the menu bar, what starts ticked, and your Never Clean list. |
 
 ### What Clean Up finds
@@ -47,10 +49,12 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 | **Xcode** | Derived data, extra app builds and UI-test runners, iOS device support, device install files, old device crash logs, Xcode caches, archives older than 3 months |
 | **Simulators & emulators** | Parallel-testing clones, SwiftUI preview simulators, broken simulators, unused runtimes, every simulator and Android emulator (erase or delete), unused Android system images |
 | **Developer caches** | npm, Yarn, Bun, Gradle, SwiftPM, clang, CocoaPods, Carthage, pip, Poetry, Go, Cargo, Maven, Flutter, Android SDK, Playwright, Cypress, Deno, Codex, Docker, Colima, Lima, Homebrew, `~/.cache`, and local AI models from Ollama, LM Studio and llama.cpp. Only the clang, SwiftPM and pip caches start ticked, whatever their size |
+| **Project builds** | Build output inside your project folders, one row per project: Xcode derived data kept beside a project (`-derivedDataPath`), SwiftPM's `.build`, `node_modules`, Next.js and Turborepo output, Gradle builds, CocoaPods and Cargo's `target`. Never ticked for you, and only ever moved to the Trash |
+| **AI tool history** | Codex and Claude Code conversations nobody has continued for over a month, and images Codex generated in them. Never ticked for you, and only ever moved to the Trash |
 | **iPhone & iPad** | Device backups Finder made, and iOS update files |
 | **Deleted apps & projects** | Data left by apps you've removed, broken login items, and Claude Code, Codex and editor data for project folders that no longer exist |
 | **App caches, logs & Trash** | App caches (an open app's caches stay locked until you quit it), Android Studio and JetBrains indexes, installed sandboxed-app caches, macOS caches that are safe to clear, Safari's cache, web caches inside apps (Claude, VS Code, Slack…), Mail attachments, old logs and crash reports, Time Machine local snapshots, the Trash |
-| **Downloads** | Every download on its own line, installers included, with its size and date, largest first. Never ticked for you, and only ever moved to the Trash |
+| **Downloads** | Every download on its own line, installers included, with its size and date, largest first. Downloads a browser gave up on more than a day ago are listed too, marked **Unfinished**. Never ticked for you, and only ever moved to the Trash |
 
 Clean Up doesn't clean the history, cookies, bookmarks or saved passwords of browsers on your Mac, only their caches. Data left by a browser you've deleted can still appear under **Deleted apps & projects**, and only goes to the Trash.
 
@@ -60,7 +64,10 @@ App cache discovery covers standard Library/Caches folders, known Android Studio
 
 Some items have rules of their own:
 
-- **Downloads:** files, folders and installers are listed one per line in the Downloads dialog. Hidden files, symbolic links and unfinished browser downloads are left out. Past the 200 largest, the rest share a **Smaller downloads** row.
+- **Downloads:** files, folders and installers are listed one per line in the Downloads dialog. Hidden files and symbolic links are left out. So is an unfinished browser download (`.crdownload`, `.download`, `.part`) until nothing has been added to it for a day; after that it's listed with an **Unfinished** label. Past the 200 largest, the rest share a **Smaller downloads** row.
+- **Project builds:** CachePop never searches a disk for these. It looks inside the folders your own tools say are projects (Xcode, Claude Code, Codex and VS Code-based editors record them, on any disk) and a few folders in home that conventionally hold code, such as `~/Developer` and `~/Projects`. Projects in Desktop, Documents or Downloads are only looked at with Full Disk Access, so the scan doesn't ask for access to those folders. For a project on an external disk, macOS may ask once whether CachePop may read removable volumes.
+- **AI tool history:** these are your conversations, not caches, so only ones untouched for a month are listed, by month for Codex and by project for Claude Code. A conversation you continue after the scan is kept. Claude Code's memory for each project is never listed or moved, and neither is Codex's thread database, which is one file Codex manages itself. Conversations of a project you've deleted stay under **Deleted apps & projects**.
+- **What counts as build output:** a folder is offered for what it is, never for its name: `node_modules` needs a `package.json` beside it, and derived data has to be derived data all the way through. If a build folder also holds something else, such as a disk image you exported, only the parts Xcode made are offered and the rest stays. Everything waits while a build is running, and each folder is checked again right before it moves to the Trash. An app build inside a project's build folder can be listed twice, as an extra app build under **Xcode** and inside its project's row; whichever is cleaned first moves it, and the other is reported as no longer there.
 - **Open apps:** an open app with at least 10 MB of caches gets a locked row. The row unlocks when the app quits, but isn't ticked for you. Smaller caches are only mentioned in a note. **Always Skip** on one of these rows also protects the app's caches after it quits.
 - **clang and SwiftPM:** these caches are locked while a build is using them. Scan again when the build finishes.
 - **Unavailable simulators:** these start ticked only when their runtime is really gone. If the runtime could come back, or the list of runtimes can't be read, they start unticked. Runtimes are offered as unused only when the simulators could be listed.
@@ -78,6 +85,13 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Left alone:** folders on your Never Clean list, the media folders of the Music and TV apps (unless you choose one yourself), source-code projects (folders with a marker such as `.git` or `package.json`), and dependency folders such as `node_modules`. The Never Clean list is checked again before files move, for photos in folders too.
 - **Photos in folders:** a RAW file and the JPEG or HEIC saved with it count as one shot. Files stored only in iCloud aren't opened, so checking a folder doesn't download them.
 - **Put Back:** files and folder photos you restore return to the lists, with their duplicate sets and similar groups.
+
+### Smart Scan and Maintenance
+
+- **Smart Scan:** runs Clean Up's scan and measures your apps. It also looks for large files and duplicates when Full Disk Access is on; without it, macOS would ask about Desktop, Documents and Downloads one by one, so the page says they weren't checked and points to Large Files instead. Photos and Login Items aren't scanned from here, because both ask for access the first time.
+- **What it counts:** "safe to clean" is exactly what starts ticked in Clean Up: data your Mac makes or downloads again by itself. Everything else it found is shown as "yours to review" and is never ticked. **Clean** opens the same confirmation as Clean Up, and **Review** opens Clean Up on the same results.
+- **Results stay put:** the other sections keep what Smart Scan found until you visit one and leave it.
+- **Maintenance:** each job runs one fixed macOS tool and nothing else. Flush DNS, Reindex Spotlight and Release cached files ask for an administrator's password; the others run as you. One job runs at a time. None of them deletes your files, and none needs running on a schedule.
 
 ### Applications, Login Items and Disk Usage
 
@@ -124,7 +138,9 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 
 ### Interface
 
-- **Neutral navigation:** selected sidebar rows use a background highlight without a leading vertical line. Settings uses compact groups, and the downloads threshold dropdown keeps its native blue appearance.
+- **Section colors:** each section has its own color: a gradient on its sidebar icon and the icon in the page bar, one flat shade on its buttons and checkboxes, and a faint wash of the same color across the top of its page. Chrome stays neutral: the sidebar and the pages share one background (macOS's sidebar material in light mode, black in dark mode), selected sidebar rows use a background highlight, and cards have no edge: white in light mode, the selected-row grey in dark mode. Reduce Transparency removes the wash and draws the material and floating bars solid.
+- **One primary action:** each page has one button in its section's color. Floating selection bars use Liquid Glass; content never does.
+- **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged.
 - **Clean Up list:** the summary card at the top shows the total found, a bar with a color for each category, and **Scan Again**. Below it, each category has one row with a checkbox, icon, name, item count, size and arrow. The checkbox selects everything in the category that isn't locked, including items that don't come back, which the confirmation lists separately; a dash means only some of it is selected. Click anywhere else on the row to open its dialog. The count includes every item, while the size covers only what can be cleaned now. If everything is locked, the row shows "In use" or "No access" instead of a size. Categories with nothing in them aren't listed, and any notes about them appear below the list.
 - **Category dialogs:** each item shows its checkbox, icon, name, size, what happens after cleaning, and any reason it's locked. Simulators also have a menu to erase or delete them, and Android emulators one to wipe their data or delete them. Items in **iPhone & iPad**, **Deleted apps & projects** and **App caches, logs & Trash** that have separate entries show how many. Click the item or its arrow to list them below it, then choose them one by one. Xcode, simulator and developer cache items are selected whole. Test clones, SwiftUI previews and unavailable simulators each have their own row. The checkbox at the top selects the whole category. Dialogs with more than eight items and entries also have a search field, which finds entries even when their item is closed. Right-click an item for **Always Skip**; downloads and extra app builds also have **Show in Finder** there. Changes apply right away, and nothing is cleaned until you confirm. Pressing ⇧⌘⌫ in a dialog closes it and opens the confirmation.
 - **Downloads dialog:** has Name, Date modified and Size columns. Each row has a Finder icon and a Show in Finder button, and long names are shortened in the middle. One "Moved to the Trash" label at the top covers every download.
@@ -155,8 +171,10 @@ flowchart LR
 
 ### Safety rules
 
+- Build output in project folders is the one thing Clean Up touches outside those locations, and it only ever goes to the Trash. Each folder has to be recognisable as build output when it's scanned and again when it's moved.
 - The files Clean Up deletes itself are only ever in known locations: cache, log and tool locations in your home folder, the Trash, and your account's cache folder under `/var/folders`. In that last one, only clang's module cache and third-party apps' own folders qualify, never Apple's. Tools such as `simctl`, Homebrew and Docker do their own cleanup.
 - Protected places (Documents, Mail messages, Photos, keychains…) are never touched by Clean Up, and symlinks or `..` can't sneak a path out of an allowed folder. Inside Apple's app containers, only specific items are allowed, such as Safari's cache, opened Mail attachments, Xcode's device install files and the macOS caches listed above.
+- Old conversations and generated images from Codex and Claude Code are the only personal history Clean Up lists. They're never ticked, never deleted outright, and kept if they changed after the scan.
 - Clean Up has no scanner for browser history, cookies, bookmarks or saved passwords, and `PathSafety` has no exception for them. Only data left by a browser you've deleted can be moved to the Trash.
 - Emptying the Trash deletes everything in it, including any photo library or project you put there.
 - Folders on your **Never Clean** list are skipped both when scanning and again during the clean. If a tool such as Homebrew, Docker or `simctl` would change one of them, that whole item is left out.
@@ -198,7 +216,8 @@ Then pick the **CachePop** scheme and press **⌘R**.
 
 | Shortcut | Action |
 |---|---|
-| ⌘1 – ⌘7 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items |
+| ⌘0 | Go to Smart Scan |
+| ⌘1 – ⌘8 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items, Maintenance |
 | ⌘, | Settings |
 | ⌘R | Scan again |
 | ⇧⌘⌫ | Clean what's selected in Clean Up (asks you to confirm first) |
@@ -226,6 +245,7 @@ CachePop/
 │   ├── Domain/                  Shared values, cleanup models and external-service contracts
 │   └── Data/                    Filesystem, command, disk, notification and permission adapters
 ├── Features/
+│   ├── SmartScan/
 │   ├── CleanUp/
 │   ├── LargeFiles/
 │   ├── Photos/
@@ -233,6 +253,7 @@ CachePop/
 │   ├── DiskUsage/
 │   ├── Apps/
 │   ├── LoginItems/
+│   ├── Maintenance/
 │   ├── History/
 │   ├── Settings/
 │   │   └── Each feature uses Domain/, Data/ and Presentation/ as needed

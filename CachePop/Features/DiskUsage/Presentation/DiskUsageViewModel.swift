@@ -8,6 +8,8 @@ import SwiftUI
 final class DiskUsageViewModel {
     enum Phase { case start, measuring, ready }
 
+    /// Set without `withAnimation`; the page animates it. Inside `withAnimation`, after other changes,
+    /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
     /// The folders opened so far; empty means the overview.
     private(set) var path: [URL] = []
@@ -46,7 +48,7 @@ final class DiskUsageViewModel {
     // MARK: Actions
 
     func start() {
-        withAnimation(AppTheme.Motion.quick) { phase = .measuring }
+        phase = .measuring
         measure(home, key: Self.overviewKey, adding: [UsageEntry(url: applications, isDirectory: true)])
     }
 
@@ -139,7 +141,7 @@ final class DiskUsageViewModel {
             self.apply(pending, to: key)
             self.measuringFolders.remove(key)
             self.tasks[key] = nil
-            if key == Self.overviewKey { withAnimation(AppTheme.Motion.quick) { self.phase = .ready } }
+            if key == Self.overviewKey { self.phase = .ready }
         }
     }
 

@@ -9,6 +9,10 @@ nonisolated enum DownloadsScanner {
     /// What browsers call a download that hasn't finished.
     static let unfinishedExtensions: Set<String> = ["crdownload", "download", "part", "partial", "opdownload"]
 
+    /// An unfinished download nothing has written to for this long has been given up on, rather
+    /// than paused or still arriving. Only then is it listed.
+    static let abandonedAfter: TimeInterval = 86_400
+
     /// Past this many, the smallest downloads share one row.
     static let maximumRows = 200
 
@@ -41,31 +45,49 @@ nonisolated enum DownloadsScanner {
         return CleanupGroup(kind: .downloads, items: items)
     }
 
-    /// The finished downloads that may be moved to the Trash.
+    /// The downloads that may be moved to the Trash: finished ones, and unfinished ones their
+    /// browser has given up on.
     private static func downloads(_ context: ScanContext) -> [URL] {
         let skipsInstallers = context.settings.neverClean.itemIDs.contains(skippedInstallersID)
         let children = FileManager.default.children(of: context.env.path("Downloads"))
         let names = Set(children.map { $0.lastPathComponent.lowercased() })
+        let now = context.env.now()
         return children.filter { url in
             let name = url.lastPathComponent.lowercased()
             let kind = url.pathExtension.lowercased()
             // Firefox writes "film.mkv.part" beside an empty "film.mkv" until it's done.
-            guard !name.hasPrefix("."), !unfinishedExtensions.contains(kind), !names.contains(name + ".part"),
+            guard !name.hasPrefix("."), !names.contains(name + ".part"),
                   !(skipsInstallers && installerExtensions.contains(kind)),
                   (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { return false }
+            if isUnfinished(url), !isAbandoned(url, now: now) { return false }
             return PathSafety.violation(for: url, mode: .trash, home: context.env.home) == nil
         }
+    }
+
+    static func isUnfinished(_ url: URL) -> Bool {
+        unfinishedExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    /// True when nothing in the unfinished download has changed for `abandonedAfter`. Safari
+    /// keeps one as a folder, so the newest change inside it counts. An unreadable date means
+    /// it may still be arriving, so it's left alone.
+    static func isAbandoned(_ url: URL, now: Date) -> Bool {
+        guard let modified = FileStamp.read(url)?.modified else { return false }
+        return now.timeIntervalSince(modified) >= abandonedAfter
     }
 
     private static func fileID(_ url: URL) -> String { fileIDPrefix + url.lastPathComponent }
 
     private static func row(_ url: URL, size: SizeInfo) -> CleanupItem {
         let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let unfinished = isUnfinished(url)
         return CleanupItem(
             id: fileID(url),
             group: .downloads,
             title: url.lastPathComponent,
-            explanation: "In your Downloads folder. Check that you don't need it any more.",
+            explanation: unfinished
+                ? "A download that never finished, so it can't be opened. Nothing has been added to it for over a day."
+                : "In your Downloads folder. Check that you don't need it any more.",
             detail: modified?.formatted(date: .abbreviated, time: .omitted),
             sizeBytes: size.bytes,
             sizeIsUpperBound: size.hasSharedFiles,

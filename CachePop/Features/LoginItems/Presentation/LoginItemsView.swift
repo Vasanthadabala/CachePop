@@ -131,10 +131,6 @@ private struct LoginItemsStartView: View {
 // MARK: - Header
 
 private extension LoginItemsView {
-    // The summary tape distinguishes agents from applications; section icons stay neutral.
-    static let agentsHue = AppTheme.Palette.blue
-    static let appsHue = AppTheme.Palette.violet
-
     var loginHeader: some View {
         let agentsOn = model.agents.filter(\.isOn).count
         let appsOn = model.apps.filter(\.isOn).count
@@ -149,8 +145,9 @@ private extension LoginItemsView {
             detail: "Switch off the helpers and apps you don't need at startup. Login gets quicker and memory is freed. It doesn't free disk space.",
             tape: model.items.isEmpty ? nil : Tape(
                 segments: [
-                    Tape.Segment(from: 0, to: a, color: Self.agentsHue.solid),
-                    Tape.Segment(from: a, to: b, color: Self.appsHue.solid)
+                    // The same yellow as the switches; the labels tell agents from apps.
+                    Tape.Segment(from: 0, to: a, color: AppSection.loginItems.style.control),
+                    Tape.Segment(from: a, to: b, color: AppSection.loginItems.style.control)
                 ],
                 leading: "\(agentsOn) \(agentsOn == 1 ? "agent" : "agents") on",
                 center: "\(appsOn) \(appsOn == 1 ? "app" : "apps") on",

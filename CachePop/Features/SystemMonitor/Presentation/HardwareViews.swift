@@ -42,7 +42,7 @@ struct MountedVolumesView: View {
                         Spacer()
                         Text("\(ByteSize.string(volume.available)) available").monospacedDigit()
                     }
-                    UsageBar(fraction: volume.usedFraction, color: volume.usedFraction > 0.9 ? AppTheme.Status.warning : AppTheme.Colors.accent)
+                    UsageBar(fraction: volume.usedFraction, color: volume.usedFraction > 0.9 ? AppTheme.Status.warning : Metric.drive.solid)
                     HStack {
                         Text("\(volume.format) · \(ByteSize.string(volume.total))\(volume.isReadOnly ? " · Read-only" : "")")
                         Spacer()

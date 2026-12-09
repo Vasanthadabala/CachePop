@@ -140,19 +140,19 @@ private struct CleanUpScanningView: View {
                     let isDone = model.finishedGroups[kind] != nil
                     Circle()
                         .trim(from: Double(index) / count + 0.02, to: Double(index + 1) / count - 0.02)
-                        .stroke(kind.hue.solid.opacity(isDone ? 1 : 0.25),
-                                style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .stroke(kind.hue.solid.opacity(isDone ? 1 : 0.22),
+                                style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(AppTheme.Motion.standard, value: isDone)
                 }
                 VStack(spacing: 0) {
-                    FigureText(bytes: foundSoFar, font: .system(size: 20, weight: .semibold, design: .rounded))
+                    FigureText(bytes: foundSoFar, font: .system(size: 24, weight: .bold, design: .rounded))
                     Text("found so far")
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                 }
             }
-            .frame(width: 120, height: 120)
+            .frame(width: 156, height: 156)
             .padding(.bottom, AppTheme.Spacing.xs)
 
             VStack(spacing: 4) {
@@ -170,7 +170,7 @@ private struct CleanUpScanningView: View {
                 }
             }
             .card()
-            .frame(maxWidth: 500)
+            .frame(maxWidth: 520)
 
         }
     }
@@ -182,7 +182,7 @@ private struct ScanningRow: View {
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            IconTile(symbolName: kind.symbolName)
+            IconTile(symbolName: kind.symbolName, hue: kind.hue)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title)
@@ -299,12 +299,14 @@ struct CleanUpResultView: View {
             value: freed.number,
             unit: "\(freed.unit) freed",
             tape: disk.totalBytes > 0 ? Tape(
-                segments: [Tape.Segment(from: 0, to: now, color: AppTheme.Colors.accent)]
+                segments: [Tape.Segment(from: 0, to: now, color: AppSection.cleanUp.style.tint)]
                     + (before.map { [Tape.Segment(from: now, to: max($0, now), color: AppTheme.Status.success, striped: true)] } ?? []),
                 leading: report.availableBefore.map { "Before: \(ByteSize.string($0)) free" } ?? "0",
                 center: report.movedToTrashBytes > 0 ? "\(ByteSize.string(report.movedToTrashBytes)) in the Trash" : nil,
                 trailing: "Now: \(ByteSize.string(disk.availableBytes)) free"
             ) : nil,
+            // Green only when space really came back.
+            valueTint: freedBytes > 0 ? AppTheme.Status.success : nil,
             accessory: {
                 Button(action: onDone) {
                     Text("Done").frame(minWidth: 120)

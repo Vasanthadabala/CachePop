@@ -7,10 +7,11 @@ import Foundation
 /// exceptions for items such as Safari's cache. Paths are canonicalised first, so a symlink or
 /// `..` can't smuggle a deletion out of an allowed folder.
 ///
-/// Two exceptions reach outside the home folder:
+/// Three exceptions reach outside the home folder:
 /// - clang's module cache and other makers' apps' own folders, in the account's cache folder
 ///   under /var/folders. Delete only.
 /// - Reviewed app builds in custom build folders. Trash only.
+/// - Build output inside project folders, each identified by what it is. Trash only.
 nonisolated enum PathSafety {
     nonisolated enum Mode: Sendable {
         case delete
@@ -58,9 +59,11 @@ nonisolated enum PathSafety {
         Root(relativePath: ".codex/cache", allowsPermanentDelete: true),
         Root(relativePath: ".codex/.tmp", allowsPermanentDelete: true),
         Root(relativePath: ".codex/plugins/cache", allowsPermanentDelete: true),
-        // Coding tools' data for projects that are gone: conversations, so Trash only.
+        // Coding tools' conversations, for projects that are gone or untouched for a month, and
+        // the images Codex made in them. The user's own, so Trash only.
         Root(relativePath: ".claude/projects", allowsPermanentDelete: false),
         Root(relativePath: ".codex/sessions", allowsPermanentDelete: false),
+        Root(relativePath: ".codex/generated_images", allowsPermanentDelete: false),
         Root(relativePath: ".Trash", allowsPermanentDelete: true),
         // Android emulators and the system images they boot from.
         Root(relativePath: ".android/avd", allowsPermanentDelete: true),
@@ -165,7 +168,8 @@ nonisolated enum PathSafety {
     ]
 
     /// Returns nil when `target` may be removed in `mode`, otherwise the reason it may not.
-    static func violation(for target: URL, mode: Mode, home: URL, appBuildBundleID: String? = nil) -> String? {
+    static func violation(for target: URL, mode: Mode, home: URL, appBuildBundleID: String? = nil,
+                          isProjectBuild: Bool = false) -> String? {
         // `standardizedFileURL` drops ".." without following links, but the cleaner removes
         // `target` itself, which the system resolves through them: "cache/link/../x" would be
         // checked as "cache/x" yet remove "<link's target>/../x". Refuse such paths outright.
@@ -183,6 +187,15 @@ nonisolated enum PathSafety {
         if let appBuildBundleID {
             guard mode == .trash, AppBuildScanner.isDisposableBuild(target, expectedBundleID: appBuildBundleID) else {
                 return "\(name) is no longer a disposable app build. Scan again before cleaning it."
+            }
+            return nil
+        }
+
+        // Only an item from the project builds scan may use this exception, and the folder has
+        // to be build output still: a project may have changed since the scan. Trash only.
+        if isProjectBuild {
+            guard mode == .trash, ProjectBuildScanner.kind(of: target) != nil else {
+                return "\(name) no longer looks like build output. Scan again before cleaning it."
             }
             return nil
         }
@@ -286,6 +299,13 @@ nonisolated enum PathSafety {
 
         guard let root = roots.first(where: { relativeLower.hasPrefix($0.relativePath.lowercased() + "/") }) else {
             return "\(name) isn't in a location CachePop cleans."
+        }
+
+        // What Claude Code remembers about a project, read again in every later session. Only a
+        // deleted project's whole folder may go, never the memory of one that's still there.
+        let claudeParts = relativeLower.split(separator: "/")
+        if claudeParts.count >= 4, claudeParts[0] == ".claude", claudeParts[1] == "projects", claudeParts[3] == "memory" {
+            return "Claude Code's memory for a project is never cleaned."
         }
 
         if mode == .delete, !root.allowsPermanentDelete {

@@ -12,6 +12,8 @@ final class CleanUpViewModel {
         case done
     }
 
+    /// Set without `withAnimation`; the page animates it. Inside `withAnimation`, after other changes,
+    /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
     private(set) var result: CleanupScanResult = .empty {
         didSet { savedSelections = nil }
@@ -82,7 +84,7 @@ final class CleanUpViewModel {
         // A dialog left open (⌘R while it shows) must not reappear over the new results.
         isConfirming = false
         openedGroup = nil
-        withAnimation(.easeOut(duration: 0.2)) { phase = .scanning }
+        phase = .scanning
 
         let settings = settingsProvider()
         task = Task { [weak self, engine] in
@@ -106,7 +108,7 @@ final class CleanUpViewModel {
         selectedIDs = Set(result.allItems.filter { $0.isRecommended && !$0.isBlocked }.map(\.id))
         chosenActionIDs = [:]
         selectedEntryIDs = [:]
-        withAnimation(.easeOut(duration: 0.2)) { phase = .review }
+        phase = .review
     }
 
     func cancelScan() {
@@ -114,7 +116,7 @@ final class CleanUpViewModel {
         scanRevision = UUID()
         task?.cancel()
         task = nil
-        withAnimation(.easeOut(duration: 0.2)) { phase = .start }
+        phase = .start
     }
 
     func refreshRunningApps() async {
@@ -296,7 +298,7 @@ final class CleanUpViewModel {
         cleaningIndex = 0
         cleaningTotal = selections.count
         cleaningTitle = selections.first?.item.title ?? ""
-        withAnimation(.easeOut(duration: 0.2)) { phase = .cleaning }
+        phase = .cleaning
 
         let neverClean = settingsProvider().neverClean
         task = Task { [engine] in
@@ -317,7 +319,7 @@ final class CleanUpViewModel {
         self.report = report
         putBackMessage = nil
         onCleaned(report)
-        withAnimation(.easeOut(duration: 0.25)) { phase = .done }
+        phase = .done
         // In another section the result hasn't been seen yet, so it waits here with its
         // Put Back instead of being cleared. Leaving Clean Up after that clears it as usual.
         resetWhenIdle = false
@@ -386,7 +388,7 @@ final class CleanUpViewModel {
         cleaningIndex = 0
         cleaningTotal = 0
         cleaningTitle = ""
-        withAnimation(.easeOut(duration: 0.2)) { phase = .start }
+        phase = .start
     }
 
     /// Back on Clean Up while a clean or Put Back is still running: what it shows when it

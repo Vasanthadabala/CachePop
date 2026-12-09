@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 enum AppSection: String, Identifiable {
+    /// The page the app opens on: one scan across the sections, and where each one stands.
+    case smartScan
     case cleanUp
     case largeFiles
     case photos
@@ -9,16 +11,25 @@ enum AppSection: String, Identifiable {
     case diskUsage
     case apps
     case loginItems
+    case maintenance
     /// Shown from the sidebar footer and ⌘, — not one of the numbered sections.
     case settings
 
     var id: String { rawValue }
 
-    /// The sections listed in the sidebar and the View menu, in order.
-    static let navigation: [AppSection] = [.cleanUp, .largeFiles, .photos, .systemMonitor, .diskUsage, .apps, .loginItems]
+    /// Where the app opens, and what an unset selection means.
+    static let home: AppSection = .smartScan
+
+    /// The sections with a number: ⌘1 … ⌘8. These keep their numbers when the sidebar is
+    /// rearranged, so a shortcut someone has learned goes on working.
+    static let numbered: [AppSection] = [.cleanUp, .largeFiles, .photos, .systemMonitor, .diskUsage, .apps, .loginItems, .maintenance]
+
+    /// The sections listed in the View menu, in order: Smart Scan (⌘0), then the numbered ones.
+    static let navigation: [AppSection] = [.smartScan] + numbered
 
     var title: String {
         switch self {
+        case .smartScan:  "Smart Scan"
         case .cleanUp:    "Clean Up"
         case .largeFiles: "Large Files"
         case .photos:     "Photos"
@@ -26,12 +37,14 @@ enum AppSection: String, Identifiable {
         case .diskUsage:  "Disk Usage"
         case .apps:       "Applications"
         case .loginItems: "Login Items"
+        case .maintenance: "Maintenance"
         case .settings:   "Settings"
         }
     }
 
     var symbolName: String {
         switch self {
+        case .smartScan:  "sparkles"
         case .cleanUp:    "trash"
         case .largeFiles: "doc.on.doc"
         case .photos:     "photo.on.rectangle.angled"
@@ -39,14 +52,32 @@ enum AppSection: String, Identifiable {
         case .diskUsage:  "chart.pie"
         case .apps:       "square.grid.2x2"
         case .loginItems: "power"
+        case .maintenance: "wrench.and.screwdriver"
         case .settings:   "gearshape"
         }
     }
 
-    /// ⌘1 … ⌘7, in sidebar order. Settings uses ⌘, instead.
+    /// The same symbol, filled where it has a filled form: for white glyphs on a colour tile.
+    var tileSymbolName: String {
+        switch self {
+        case .smartScan:  "sparkles"
+        case .cleanUp:    "trash.fill"
+        case .largeFiles: "doc.on.doc.fill"
+        case .photos:     "photo.fill.on.rectangle.fill"
+        case .systemMonitor: "gauge.with.dots.needle.50percent"
+        case .diskUsage:  "chart.pie.fill"
+        case .apps:       "square.grid.2x2.fill"
+        case .loginItems: "power"
+        case .maintenance: "wrench.and.screwdriver.fill"
+        case .settings:   "gearshape.fill"
+        }
+    }
+
+    /// ⌘0 for Smart Scan, ⌘1 … ⌘8 for the numbered sections. Settings uses ⌘, instead.
     var shortcut: KeyEquivalent {
         if self == .settings { return "," }
-        return KeyEquivalent(Character(String((Self.navigation.firstIndex(of: self) ?? 0) + 1)))
+        guard let index = Self.numbered.firstIndex(of: self) else { return "0" }
+        return KeyEquivalent(Character(String(index + 1)))
     }
 }
 
@@ -54,13 +85,13 @@ enum AppSection: String, Identifiable {
 @Observable
 @MainActor
 final class AppModel {
-    var section: AppSection? = .cleanUp {
+    var section: AppSection? = .home {
         didSet {
-            let previous = oldValue ?? .cleanUp
-            guard previous != (section ?? .cleanUp) else { return }
+            let previous = oldValue ?? .home
+            guard previous != (section ?? .home) else { return }
             resetSection(previous)
             // Back on Clean Up while its clean or Put Back still runs: keep the result on screen.
-            if (section ?? .cleanUp) == .cleanUp { cleanUp.cancelPendingReset() }
+            if (section ?? .home) == .cleanUp { cleanUp.cancelPendingReset() }
         }
     }
     let settings: AppSettings
@@ -73,6 +104,8 @@ final class AppModel {
     let fanControl: FanControlViewModel
     let apps: AppsViewModel
     let loginItems: LoginItemsViewModel
+    let maintenance: MaintenanceViewModel
+    let smartScan: SmartScanViewModel
     private(set) var disk: DiskInfo = .empty
     /// True while the launch screen is showing.
     private(set) var isLaunching = true
@@ -104,6 +137,7 @@ final class AppModel {
         fanController: (any FanControlling)? = nil,
         fanSource: (@Sendable () -> [FanSample])? = nil,
         startupControl: (any StartupControlling)? = nil,
+        maintenanceRunner: (any MaintenanceRunning)? = nil,
         diskReader: @escaping @Sendable (URL) async -> DiskInfo = { await SystemInfoService.readDisk(for: $0) }
     ) {
         let settings = settings ?? AppSettings()
@@ -129,6 +163,13 @@ final class AppModel {
         loginItems = LoginItemsViewModel(control: startupControl ?? LiveStartupControl(), home: environment.home)
         loginItems.rememberedOffApps = { [settings] in settings.loginAppsTurnedOff }
         loginItems.setRememberedOffApps = { [settings] in settings.loginAppsTurnedOff = $0 }
+        maintenance = MaintenanceViewModel(runner: maintenanceRunner ?? LiveMaintenanceRunner())
+        maintenance.saveLastRun = { [settings] in settings.maintenanceLastRun = $0 }
+        maintenance.savedLastRun = { [settings] in settings.maintenanceLastRun }
+        // Scanning personal folders asks for access to each of them unless Full Disk Access
+        // is on, so Smart Scan only does it when nothing would be asked.
+        smartScan = SmartScanViewModel(cleanUp: cleanUp, largeFiles: largeFiles, apps: apps,
+                                       canScanPersonalFolders: { !usesLiveHome || PermissionsManager.shared.hasFullDiskAccess })
 
         // While fans are on a fixed speed, keep reading temperatures so heat releases them.
         // Weak both ways: each view model's callback would otherwise keep the other alive.
@@ -276,6 +317,10 @@ final class AppModel {
         case .diskUsage: diskUsage.resetForNavigation()
         case .apps: apps.resetForNavigation()
         case .loginItems: loginItems.resetForNavigation()
+        case .maintenance: maintenance.resetForNavigation()
+        // Smart Scan shows where the other sections stand. They keep what its scan found until
+        // they're visited and left, so coming back here still shows it.
+        case .smartScan: break
         case .systemMonitor:
             monitor.activePage = .cpu
             monitor.processToQuit = nil
@@ -369,7 +414,9 @@ final class AppModel {
 
     /// ⌘R: scan again in whichever section is showing.
     func rescanCurrentSection() {
-        switch section ?? .cleanUp {
+        switch section ?? .home {
+        case .smartScan:
+            smartScan.scan()
         case .cleanUp:
             if cleanUp.phase != .cleaning && cleanUp.phase != .scanning { cleanUp.scan() }
         case .largeFiles:
@@ -384,7 +431,7 @@ final class AppModel {
             apps.scan()
         case .loginItems:
             loginItems.scan()
-        case .settings:
+        case .maintenance, .settings:
             break
         }
     }

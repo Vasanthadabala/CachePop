@@ -551,8 +551,8 @@ nonisolated enum DeveloperCacheScanner {
         Spec(id: "lima", title: "Lima downloads", relativePath: "Library/Caches/lima",
              explanation: "Disk images Lima downloaded for its virtual machines. Downloaded again when a machine is created.",
              recommended: false),
-        // Only Codex's caches. Its conversations (sessions), thread history and generated
-        // images are yours and are never offered.
+        // Only Codex's caches. Its conversations and generated images are the user's own:
+        // `AssistantHistoryScanner` lists old ones, unticked and for the Trash only.
         Spec(id: "codex", title: "Codex caches", relativePath: ".codex/cache",
              explanation: "The plugin catalog, temporary files and plugin downloads Codex keeps. Codex fetches them again when it needs them. Your conversations and generated images aren't touched.",
              inUseCheck: .runningApp(bundleIDPrefixes: ["com.openai.codex"], executableNames: ["codex"], name: "Codex"),
@@ -1251,6 +1251,8 @@ nonisolated func inUseReason(for check: InUseCheck, processes: ProcessSnapshot) 
     case .openAppCaches(let folders):
         let owner = folders.lazy.compactMap { AppCacheOwnership.runningOwner(ofFolder: $0, processes: processes) }.first
         return owner.map { "\($0) is open. Quit it to clean this." }
+    case .projectBuilds:
+        return inUseReason(for: .buildTools, processes: processes)
     case .none, .simulator, .simulatorSet, .anySimulator, .appCacheOwners:
         return nil
     }

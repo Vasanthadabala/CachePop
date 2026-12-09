@@ -106,7 +106,7 @@ struct CleanupItemRow: View {
                 if state == .mixed {
                     Text("\(model.selectedEntries(for: item).count) of \(item.entries.count) selected")
                         .font(AppTheme.Typography.caption)
-                        .foregroundStyle(AppTheme.Colors.accent)
+                        .foregroundStyle(AppSection.cleanUp.style.tint)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

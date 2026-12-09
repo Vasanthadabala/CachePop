@@ -219,6 +219,44 @@ nonisolated private enum FixtureBuilder {
         try fileManager.copyItem(at: home.appendingPathComponent("Documents/Invoices/Invoice-0412.pdf"), to: home.appendingPathComponent("Downloads/Invoice-0412 (1).pdf"))
         try file("Projects/App/Sources/main.swift", mb: 0.01)
 
+        // Build output inside project folders
+        try file("Projects/App/Package.swift", mb: 0.001)
+        try spread("Projects/App/.build/arm64-apple-macosx/debug", totalMB: 21, files: 3)
+        try file("Projects/Storefront/package.json", mb: 0.001)
+        try file("Projects/Storefront/src/index.ts", mb: 0.01)
+        try spread("Projects/Storefront/node_modules/react/cjs", totalMB: 34, files: 4)
+        try spread("Projects/Storefront/.next/cache", totalMB: 9, files: 2)
+        try file("Projects/Notes/Notes.xcodeproj/project.pbxproj", mb: 0.01)
+        for name in ["TestDerivedData", "ReleaseDerivedData"] {
+            let derived = "Projects/Notes/build/\(name)"
+            try spread("\(derived)/Build/Intermediates.noindex/Notes.build", totalMB: 26, files: 3)
+            try spread("\(derived)/ModuleCache.noindex", totalMB: 8, files: 2)
+            let info: NSDictionary = ["WorkspacePath": home.appendingPathComponent("Projects/Notes/Notes.xcodeproj").path]
+            info.write(to: home.appendingPathComponent("\(derived)/info.plist"), atomically: true)
+        }
+        // A release kept in the same folder as build output: never offered.
+        try file("Projects/Notes/build/Notes-1.0.dmg", mb: 6)
+
+        // Coding assistants' history: old conversations and images are listed, recent ones and
+        // Claude Code's memory aren't.
+        try file(".codex/sessions/2026/09/14/rollout-2026-09-14T10-12-05-01a0be7e-68bd-7ab2-b719-769f90fe2623.jsonl.zst", mb: 12, daysOld: 86)
+        try file(".codex/sessions/2026/10/02/rollout-2026-10-02T16-40-11-01a0edea-e3d5-7d31-b8b7-20d9d28243ee.jsonl.zst", mb: 8, daysOld: 68)
+        try file(".codex/sessions/2026/12/08/rollout-2026-12-08T09-03-44-01a24a21-1c69-7331-907b-2251a69bb7fe.jsonl", mb: 5)
+        try spread(".codex/generated_images/01a0be7e-68bd-7ab2-b719-769f90fe2623", totalMB: 9, files: 3)
+        age(home.appendingPathComponent(".codex/generated_images/01a0be7e-68bd-7ab2-b719-769f90fe2623"), days: 86)
+        try spread(".codex/generated_images/01a24a21-1c69-7331-907b-2251a69bb7fe", totalMB: 4, files: 2)
+        let claudeProject = ".claude/projects/-demo-Projects-App"
+        let cwdLine = "{\"cwd\":\"\(home.appendingPathComponent("Projects/App").path)\"}\n"
+        for (id, megabytes, days) in [("7b0e4c1a-2f3d-4a5b-8c6d-9e0f1a2b3c4d", 14.0, 75.0), ("8c1f5d2b-3a4e-4b6c-9d7e-0f1a2b3c4d5e", 3.0, 1.0)] {
+            let transcript = home.appendingPathComponent("\(claudeProject)/\(id).jsonl")
+            try fileManager.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try (Data(cwdLine.utf8) + Data(repeating: 0x20, count: Int(megabytes * Double(megabyte)))).write(to: transcript)
+            try file("\(claudeProject)/\(id)/tool-results/output.txt", mb: 1)
+            age(transcript, days: days)
+            age(home.appendingPathComponent("\(claudeProject)/\(id)"), days: days)
+        }
+        try file("\(claudeProject)/memory/MEMORY.md", mb: 0.001, daysOld: 120)
+
         // iPhone and iPad
         let backup = "Library/Application Support/MobileSync/Backup/00008110-001A2B3C4D5E6F70"
         try spread(backup, totalMB: 38, files: 4)
