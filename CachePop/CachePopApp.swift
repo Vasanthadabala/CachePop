@@ -51,6 +51,7 @@ struct CachePopApp: App {
         #if DEBUG
         if let environment = DemoMode.environmentIfRequested() {
             let fans = DemoFans()
+            let disk = DemoMode.disk
             return AppModel(
                 environment: environment,
                 settings: DemoMode.settings(),
@@ -59,7 +60,8 @@ struct CachePopApp: App {
                 fanController: DemoFanController(fans: fans),
                 fanSource: { fans.read() },
                 startupControl: DemoMode.startupControl,
-                maintenanceRunner: InertMaintenanceRunner()
+                maintenanceRunner: InertMaintenanceRunner(),
+                diskReader: { _ in disk }
             )
         }
         #endif

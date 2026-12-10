@@ -77,6 +77,9 @@ enum DemoMode {
         return environment
     }
 
+    /// A made-up disk, so screenshots taken in demo mode don't show this Mac's own.
+    static let disk = DiskInfo(totalBytes: 500_000_000_000, availableBytes: 187_400_000_000, volumeName: "Macintosh HD")
+
     /// Settings in their own defaults suite, reset on every launch, with one Never Clean folder.
     @MainActor
     static func settings() -> AppSettings {
