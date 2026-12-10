@@ -157,6 +157,11 @@ enum DemoTour {
             model.largeFiles.selectExtraCopies()
             await pause(0.8)
             snap("08-duplicates", folder)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            await pause(0.8)
+            snap("08-duplicates-dark", folder)
+            NSApp.appearance = NSAppearance(named: .aqua)
+            await pause(0.5)
         }
 
         model.section = .photos
@@ -180,6 +185,11 @@ enum DemoTour {
         await waitUntil(timeout: 120) { !model.apps.isMeasuringLibraries }
         await pause(1.5)
         snap("09-applications", folder)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await pause(0.8)
+        snap("09-applications-dark", folder)
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await pause(0.5)
 
         model.section = .loginItems
         await pause(1)
@@ -249,6 +259,11 @@ enum DemoTour {
             await model.fanControl.apply(fans)
             await pause(4.5)
             snap("22-fans-custom", folder)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            await pause(0.8)
+            snap("22-fans-custom-dark", folder)
+            NSApp.appearance = NSAppearance(named: .aqua)
+            await pause(0.5)
             await model.fanControl.setAutomatic()
         }
 

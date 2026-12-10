@@ -135,7 +135,7 @@ struct MenuBarContent: View {
     }
 
     private var status: String? {
-        switch cleanUp.phase {
+        switch cleanUp.ownPhase {
         case .scanning: return "Scanning…"
         case .cleaning: return "Cleaning…"
         case .review where cleanUp.result.reclaimableBytes > 0:
@@ -145,7 +145,7 @@ struct MenuBarContent: View {
     }
 
     private var primaryTitle: String {
-        switch cleanUp.phase {
+        switch cleanUp.ownPhase {
         case .review: "Review What Was Found"
         case .scanning, .cleaning: "Show Progress"
         default: "Scan for Junk"
@@ -153,7 +153,7 @@ struct MenuBarContent: View {
     }
 
     private var primarySymbol: String {
-        cleanUp.phase == .review ? "list.bullet" : "magnifyingglass"
+        cleanUp.ownPhase == .review ? "list.bullet" : "magnifyingglass"
     }
 
     private func dismissMenu() {

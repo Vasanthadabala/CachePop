@@ -124,8 +124,7 @@ private struct SmartScanHero: View {
     private var ring: some View {
         switch scan.phase {
         case .scanning:
-            // One short scan, so there's no fraction worth showing.
-            ProgressRing(progress: nil, size: 164, lineWidth: 15)
+            ProgressRing(progress: scan.scanProgress, size: 164, lineWidth: 15)
         case .cleaning:
             ProgressRing(progress: cleanUp.cleaningProgress, size: 164, lineWidth: 15)
         case .done:

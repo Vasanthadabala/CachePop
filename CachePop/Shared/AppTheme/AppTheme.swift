@@ -38,7 +38,8 @@ enum AppTheme {
         static let sidebarSelection = Color.dynamic(light: 0x000000, lightAlpha: 0.06, dark: 0xFFFFFF, darkAlpha: 0.09)
         /// White in light mode; black in dark mode, on the dark grey window.
         static let card = Color.dynamic(light: 0xFFFFFF, dark: 0x000000)
-        static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x26272D)
+        /// Raised plates and selections: white in light mode, black in dark mode, like cards.
+        static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x000000)
         static let raisedShadow = Color.dynamic(light: 0x1B2233, lightAlpha: 0.10, dark: 0x000000, darkAlpha: 0.35)
         /// Neutral fill for icon tiles, pills and hover.
         static let tile = Color.dynamic(light: 0x000000, lightAlpha: 0.045, dark: 0xFFFFFF, darkAlpha: 0.07)
@@ -47,6 +48,9 @@ enum AppTheme {
         static let track = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.10)
         /// A neutral fill strong enough for a button standing on the bare page.
         static let buttonFill = Color.dynamic(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.20)
+        /// Ordinary buttons and menus (`NeutralButtonStyle`): macOS's own grey for an inactive window.
+        static let neutralButton = Color.dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.075)
+        static let neutralButtonPressed = Color.dynamic(light: 0x000000, lightAlpha: 0.15, dark: 0xFFFFFF, darkAlpha: 0.15)
         static let separator = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.08)
 
         static let textPrimary = Color(nsColor: .labelColor)
@@ -151,10 +155,27 @@ extension View {
             .controlSize(.large)
     }
 
-    /// A secondary action next to the primary one.
+    /// A secondary action next to the primary one: an ordinary button, a size up.
     func secondaryAction() -> some View {
-        buttonStyle(.bordered)
+        buttonStyle(NeutralButtonStyle())
             .controlSize(.large)
+    }
+
+    /// The text colour instead of the section's, for controls macOS tints (icon-only menus).
+    func neutralTint() -> some View {
+        tint(AppTheme.Colors.textPrimary)
+    }
+
+    /// A menu drawn like `NeutralButtonStyle`. macOS's own menu button takes the section's colour
+    /// and changes with the window's state, so the grey is drawn behind a borderless one.
+    func neutralMenu() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return menuStyle(.borderlessButton)
+            .neutralTint()
+            .padding(.horizontal, 10)
+            .frame(minHeight: 24)
+            .background(shape.fill(AppTheme.Colors.neutralButton))
+            .contentShape(shape)
     }
 
     /// Stops a scan or a clean. Often the only button on the screen, so it has to be easy to
@@ -198,6 +219,47 @@ private struct FloatingBarSurface: ViewModifier {
             content
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .shadow(color: AppTheme.Colors.raisedShadow, radius: 14, y: 5)
+        }
+    }
+}
+
+/// The app's ordinary button: a grey capsule with the text colour on it, white in dark mode.
+/// It's drawn here because macOS's own bordered button takes the section's colour and turns
+/// darker while the window is active; this one looks the same either way. Every button that
+/// doesn't choose a style gets it (see `RootView`). Main actions set their own style
+/// (`primaryAction()`, `CapsuleButtonStyle`), so only they carry the section's colour.
+struct NeutralButtonStyle: ButtonStyle {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let metrics = Metrics.of(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return configuration.label
+            .font(.system(size: metrics.fontSize))
+            .foregroundStyle(configuration.role == .destructive ? Color(nsColor: .systemRed) : AppTheme.Colors.textPrimary)
+            .lineLimit(1)
+            .padding(.horizontal, metrics.horizontal)
+            .frame(minHeight: metrics.height)
+            .background(shape.fill(configuration.isPressed ? AppTheme.Colors.neutralButtonPressed : AppTheme.Colors.neutralButton))
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+
+    /// macOS's own sizes for a bordered button.
+    private struct Metrics {
+        let fontSize: CGFloat
+        let horizontal: CGFloat
+        let height: CGFloat
+        let radius: CGFloat
+
+        static func of(_ size: ControlSize) -> Metrics {
+            switch size {
+            case .mini: Metrics(fontSize: 10, horizontal: 7, height: 16, radius: 5)
+            case .small: Metrics(fontSize: 11, horizontal: 9, height: 20, radius: 6)
+            case .large, .extraLarge: Metrics(fontSize: 13, horizontal: 14, height: 28, radius: 14)
+            default: Metrics(fontSize: 13, horizontal: 11, height: 24, radius: 7)
+            }
         }
     }
 }

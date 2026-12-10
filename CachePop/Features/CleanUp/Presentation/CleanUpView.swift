@@ -98,7 +98,8 @@ private struct HistorySummary: View {
                 .monospacedDigit()
                 .lineLimit(1)
             Button("History", action: onShowHistory)
-                .buttonStyle(.link)
+                .buttonStyle(NeutralButtonStyle())
+                .controlSize(.small)
         }
         .font(AppTheme.Typography.callout)
         .help("Last clean \(last.date.formatted(.relative(presentation: .named)))")

@@ -23,16 +23,32 @@ nonisolated struct CleanupEngine: CleanupServicing {
         settings: CleanupSettings = .standard,
         onGroup: @escaping @Sendable (CleanupGroup) async -> Void = { _ in }
     ) async -> CleanupScanResult {
+        await scan(settings: settings, onProgress: { _ in }, onGroup: onGroup)
+    }
+
+    /// The same, saying how far a quick scan has got, from 0 to 1. A scan of everything runs
+    /// its scanners side by side and reports each group as it's ready instead.
+    @concurrent
+    func scan(
+        settings: CleanupSettings,
+        onProgress: @escaping @Sendable (Double) -> Void,
+        onGroup: @escaping @Sendable (CleanupGroup) async -> Void
+    ) async -> CleanupScanResult {
+        let reporter = ScanProgressReporter(onProgress)
+        reporter.report(0.01)
         let processes = await env.processes.snapshot()
         let tools = await env.tools.locate()
-        let context = ScanContext(env: env, processes: processes, tools: tools, settings: settings)
+        var context = ScanContext(env: env, processes: processes, tools: tools, settings: settings)
+        reporter.report(0.05)
 
         // A quick scan runs one scanner and keeps only what comes back by itself.
         if settings.scope == .quick {
+            context.progress = reporter
             var scanned = GeneralScanner.scan(context)
             scanned.items = scanned.items.filter(settings.scope.includes)
             let tuned = RecommendationPolicy.apply(to: scanned, threshold: settings.largeDownloadThreshold)
             let group = CleanupEntryBuilder.populate(settings.neverClean.apply(to: tuned), neverClean: settings.neverClean)
+            reporter.report(1)
             if !Task.isCancelled { await onGroup(group) }
             return CleanupScanResult(groups: [group])
         }

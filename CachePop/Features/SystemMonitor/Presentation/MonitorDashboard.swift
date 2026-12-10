@@ -216,9 +216,11 @@ struct DriveOverview: View {
                 StatRow(label: "BSD name", value: volume.bsdName ?? "—")
                 StatRow(label: "Writable", value: volume.isReadOnly ? "No" : "Yes")
                 StatRow(label: "Encrypted", value: volume.isEncrypted.map { $0 ? "Yes" : "No" } ?? "—")
-                Button("Open Drive in Finder", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: volume.id)) }.buttonStyle(.link)
+                Button("Open Drive in Finder", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: volume.id)) }
+                    .buttonStyle(NeutralButtonStyle())
             }
-            Button("See what's using space", systemImage: "arrow.turn.down.right") { onOpenSection(.diskUsage) }.buttonStyle(.link)
+            Button("See what's using space", systemImage: "arrow.turn.down.right") { onOpenSection(.diskUsage) }
+                .buttonStyle(NeutralButtonStyle())
         }
         MountedVolumesView(environment: snapshot.environment)
         DriveHardwareDetails(hardware: snapshot.environment.hardware)

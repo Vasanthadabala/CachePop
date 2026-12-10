@@ -412,14 +412,12 @@ extension AppModel {
             case .idle:
                 return SidebarStatus(subtitle: "A quick scan of app caches")
             case .scanning:
-                // Its spinner shows only on its own page: elsewhere, Clean Up's row already
-                // shows one for the same scan.
-                return SidebarStatus(subtitle: "Scanning…", isBusy: (self.section ?? .home) == .smartScan)
+                return SidebarStatus(subtitle: "Scanning…", isBusy: true)
             case .results:
                 let safe = smartScan.safeToCleanBytes
                 return SidebarStatus(subtitle: safe > 0 ? "\(ByteSize.string(safe)) safe to clean" : "Scan complete")
             case .cleaning:
-                return SidebarStatus(subtitle: "Cleaning…", isBusy: (self.section ?? .home) == .smartScan)
+                return SidebarStatus(subtitle: "Cleaning…", isBusy: true)
             case .done:
                 return SidebarStatus(subtitle: "Freed \(ByteSize.string(smartScan.freedBytes))")
             }
@@ -429,7 +427,8 @@ extension AppModel {
                                  isBusy: maintenance.isBusy)
 
         case .cleanUp:
-            switch cleanUp.phase {
+            // Only Clean Up's own scan: Smart Scan's quick scan shows on Smart Scan's row.
+            switch cleanUp.ownPhase {
             case .start:
                 return SidebarStatus(subtitle: "Caches & developer junk")
             case .scanning:

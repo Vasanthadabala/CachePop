@@ -6,8 +6,35 @@ nonisolated struct ScanContext: Sendable {
     let processes: ProcessSnapshot
     let tools: ToolPaths
     var settings: CleanupSettings = .standard
+    /// Where a scan that can say how far it has got reports it (Smart Scan's quick scan).
+    var progress: ScanProgressReporter?
 
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// How far the scan has got, from 0 to 1.
+    func report(_ fraction: Double) { progress?.report(fraction) }
+}
+
+/// Hands a scan's progress on at most once per whole percent, and never backwards, so a scan
+/// that measures hundreds of folders doesn't send hundreds of updates.
+nonisolated final class ScanProgressReporter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastPercent = -1
+    private let send: @Sendable (Double) -> Void
+
+    init(_ send: @escaping @Sendable (Double) -> Void) {
+        self.send = send
+    }
+
+    func report(_ fraction: Double) {
+        let percent = Int((min(max(fraction, 0), 1) * 100).rounded(.down))
+        let isNew = lock.withLock {
+            guard percent > lastPercent else { return false }
+            lastPercent = percent
+            return true
+        }
+        if isNew { send(Double(percent) / 100) }
+    }
 }
 
 nonisolated enum ScanFormatting {
@@ -736,9 +763,14 @@ nonisolated enum GeneralScanner {
         // The caches of apps that are open, by app name.
         var openApps: [String: [URL]] = [:]
 
+        // How far a quick scan has got: app caches take about half the time, so they report
+        // folder by folder up to 0.5 themselves, and each later step a share of the rest.
         items += appCaches(context, openApps: &openApps)
+        context.report(0.5)
         if let webCaches = appWebCaches(context, openApps: &openApps) { items.append(webCaches) }
+        context.report(0.6)
         if let macOS = macOSCaches(context) { items.append(macOS) }
+        context.report(0.68)
         let open = openAppCaches(openApps, home: context.env.home, processes: context.processes)
         items += open.items
         if !open.smaller.isEmpty {
@@ -750,11 +782,17 @@ nonisolated enum GeneralScanner {
             let bytes = open.items.reduce(Int64(0)) { $0 + $1.sizeBytes }
             notes.append("\(ByteSize.string(bytes)) more is in the caches of open apps. Quit an app and its row unlocks.")
         }
+        context.report(0.72)
         if let updates = googleUpdateDownloads(context) { items.append(updates) }
+        context.report(0.76)
         if let safari = safariCache(context) { items.append(safari) }
+        context.report(0.8)
         if let mail = mailAttachments(context) { items.append(mail) }
+        context.report(0.84)
         if let logs = oldLogs(context) { items.append(logs) }
+        context.report(0.93)
         if let trash = trash(context) { items.append(trash) }
+        context.report(0.96)
 
         return CleanupGroup(kind: .general, items: recommendedFirst(items), notes: notes)
     }
@@ -883,7 +921,8 @@ nonisolated enum GeneralScanner {
         // Browser caches those of open browsers.
         let isSkipped = context.settings.neverClean.itemIDs.contains("general.appCaches")
         let skipsBrowsers = context.settings.neverClean.itemIDs.contains("general.browserCaches")
-        for folder in folders where FileManager.default.isDirectory(folder) {
+        for (index, folder) in folders.enumerated() where FileManager.default.isDirectory(folder) {
+            context.report(0.05 + 0.45 * Double(index) / Double(folders.count))
             let name = folder.lastPathComponent.lowercased()
             if excluded.contains(name) || name.hasPrefix("com.apple.") || name == ownBundleID { continue }
             let ownerFolder = AppCacheOwnership.ownerFolderName(of: folder)

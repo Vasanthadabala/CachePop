@@ -94,6 +94,7 @@ final class AppModel {
             // what it shows when it finishes on screen.
             switch section ?? .home {
             case .cleanUp: cleanUp.cancelPendingReset()
+            case .smartScan: if cleanUp.scope == .quick { cleanUp.cancelPendingReset() }
             case .apps: apps.cancelPendingReset()
             case .loginItems: loginItems.cancelPendingReset()
             default: break
@@ -329,12 +330,12 @@ final class AppModel {
         case .apps: apps.resetForNavigation()
         case .loginItems: loginItems.resetForNavigation()
         case .maintenance: maintenance.resetForNavigation()
-        // Smart Scan shows what Clean Up's quick scan found, which Clean Up keeps until it is
-        // visited and left: coming back here still shows it. Only the open details and the
-        // clean's confirmation close.
+        // Like Clean Up: leaving Smart Scan clears what its quick scan found, so Clean Up opens
+        // on its own start page. A clean or Put Back still running finishes first, and what it
+        // shows when it finishes waits to be seen.
         case .smartScan:
             smartScan.openedTileID = nil
-            cleanUp.isConfirming = false
+            if cleanUp.scope == .quick { cleanUp.resetForNavigation() } else { cleanUp.isConfirming = false }
         case .systemMonitor:
             monitor.activePage = .cpu
             monitor.processToQuit = nil

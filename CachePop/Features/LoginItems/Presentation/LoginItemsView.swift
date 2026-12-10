@@ -7,7 +7,7 @@ struct LoginItemsView: View {
     var body: some View {
         ZStack {
             if model.isScanning {
-                ProgressPanel(title: "Checking what starts with your Mac…")
+                ProgressPanel(title: "Checking what starts with your Mac…", progress: model.scanProgress)
             } else if !model.hasScanned {
                 LoginItemsStartView(onScan: model.scan)
             } else {
@@ -168,7 +168,7 @@ private extension LoginItemsView {
                 } label: {
                     Label("Login Items Settings", systemImage: "gearshape")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(NeutralButtonStyle())
                 .controlSize(.regular)
             }, visual: { EmptyView() }
         )

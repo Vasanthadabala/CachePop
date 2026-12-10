@@ -38,21 +38,26 @@ struct SystemMonitorView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 16, weight: .medium))
-                            .frame(width: 28, height: 22)
-                            .contentShape(Rectangle())
+                            .font(.system(size: 13, weight: .medium))
                     }
+                    // macOS menus don't take the filled style, so the fill is drawn behind it.
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
+                    .frame(width: 34, height: 20)
+                    .modifier(FilledLikeProminentButton())
                     .help("Monitor options")
                     .accessibilityLabel("Monitor options")
                     .accessibilityIdentifier("monitorOptions")
-                }.controlSize(.small)
+                }
+                .controlSize(.small)
+                // Filled in the page's colour, with white text.
+                .buttonStyle(.borderedProminent)
                 if let exportError { InlineNote(text: exportError, tone: .warning) }
-                Picker("Monitor page", selection: $model.activePage) {
-                    ForEach(MonitorPage.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("monitorPages")
+                PillPicker(title: "Monitor page", selection: $model.activePage,
+                           options: MonitorPage.allCases.map { ($0, $0.rawValue) })
+                    .fixedSize()
+                    .accessibilityIdentifier("monitorPages")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         MonitorPageContent(model: model, fanControl: fanControl, disk: disk, onOpenSection: onOpenSection)
@@ -169,11 +174,8 @@ struct FanControlPanel: View {
             case .unavailable(let reason):
                 InlineNote(text: reason, symbolName: "exclamationmark.triangle", tone: .warning)
             case .ready:
-                Picker("Fan speed", selection: modeBinding) {
-                    ForEach(FanControlViewModel.Mode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                PillPicker(title: "Fan speed", selection: modeBinding,
+                           options: FanControlViewModel.Mode.allCases.map { ($0, $0.title) }, fillsWidth: true)
                 .disabled(control.isWorking)
                 .accessibilityIdentifier("fanControlMode")
 
@@ -243,5 +245,23 @@ struct FanControlPanel: View {
 
     private func targetBinding(_ fan: FanSample) -> Binding<Double> {
         Binding(get: { control.target(for: fan) }, set: { control.targets[fan.index] = $0 })
+    }
+}
+
+/// The look of a small `.borderedProminent` button, for a control that can't take that style
+/// itself: white on System Monitor's colour while the window is active, like the buttons beside
+/// it, and the text colour on grey while it isn't.
+private struct FilledLikeProminentButton: ViewModifier {
+    @Environment(\.controlActiveState) private var activeState
+
+    func body(content: Content) -> some View {
+        let isActive = activeState != .inactive
+        content
+            .tint(isActive ? Color.white : AppTheme.Colors.textPrimary)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isActive ? AppSection.systemMonitor.style.control : AppTheme.Colors.track)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }

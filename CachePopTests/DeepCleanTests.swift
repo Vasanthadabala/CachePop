@@ -594,6 +594,9 @@ struct SmartScanTests {
         #expect(scan.safeToCleanBytes == model.cleanUp.selectedBytes && scan.safeToCleanBytes >= 450_000)
         #expect(scan.junkFoundBytes < 600_000, "Downloads, derived data and project builds aren't counted")
         #expect(model.sidebarStatus(for: .smartScan).subtitle.contains("safe to clean"))
+        // It's Smart Scan's result: Clean Up's row stays as it was before any scan.
+        #expect(model.sidebarStatus(for: .cleanUp) == SidebarStatus(subtitle: "Caches & developer junk"))
+        #expect(model.cleanUp.ownPhase == .start)
 
         let caches = try #require(scan.tiles.first { $0.id == "apps" })
         #expect(caches.state == .found && caches.bytes >= 400_000 && caches.selection == .on)
@@ -611,14 +614,18 @@ struct SmartScanTests {
         #expect(scan.safeToCleanBytes < 400_000)
         model.cleanUp.setSelected(item, true)
 
-        // Looking at another section closes the details but keeps the results.
+        // Leaving Smart Scan clears its results, like leaving Clean Up does.
         model.section = .systemMonitor
+        #expect(scan.phase == .idle && scan.openedTileID == nil)
         model.section = .smartScan
-        #expect(scan.phase == .results && scan.openedTileID == nil)
+        #expect(scan.phase == .idle)
 
-        // Clean Up shows the same quick result, and its own scan covers everything.
+        // So Clean Up opens on its own start page, not on Smart Scan's quick result, and its own
+        // scan covers everything.
+        scan.scan()
+        try await waitFor { scan.phase == .results }
         model.section = .cleanUp
-        #expect(model.cleanUp.phase == .review && model.cleanUp.scope == .quick)
+        #expect(model.cleanUp.phase == .start, "Smart Scan's quick result isn't shown in Clean Up")
         model.cleanUp.scan()
         #expect(model.cleanUp.scope == .everything)
         try await waitFor { model.cleanUp.phase == .review }

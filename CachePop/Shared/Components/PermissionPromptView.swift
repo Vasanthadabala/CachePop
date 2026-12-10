@@ -31,6 +31,7 @@ struct PermissionPromptView: View {
             Spacer(minLength: AppTheme.Spacing.xs)
 
             Button("Open Settings") { PermissionsManager.shared.requestFullDiskAccess() }
+                .buttonStyle(NeutralButtonStyle())
                 .controlSize(.regular)
         }
         .padding(.horizontal, AppTheme.Spacing.m)
