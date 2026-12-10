@@ -53,6 +53,8 @@ final class PhotosViewModel {
     var isConfirming = false
     private(set) var isRemoving = false
     var message: String?
+    /// True when `message` says some ticked photos stayed where they were.
+    private(set) var messageIsWarning = false
     /// Set when the library was part of the scope but Photos access is off.
     private(set) var libraryAccessDenied = false
     /// The library was the only place to look, and Photos access is off: nothing was checked.
@@ -64,6 +66,8 @@ final class PhotosViewModel {
 
     /// Called after files are moved, so the app can refresh its free-space figure.
     var onSpaceChanged: () -> Void = {}
+    /// Hands freed pages back to the system after a scan; `AppModel` wires it.
+    var releaseUnusedMemory: () async -> Void = {}
 
     /// The folders on the Never Clean list. They are not looked in, and no photo in them is moved.
     var neverCleanFolders: () -> [URL] = { [] }
@@ -140,6 +144,9 @@ final class PhotosViewModel {
             self.result = result
             self.tab = Self.firstTab(with: result)
             self.phase = .results
+            // Decoding and comparing photos leaves freed image buffers that the allocator keeps
+            // resident until asked.
+            await self.releaseUnusedMemory()
         }
     }
 
@@ -244,7 +251,6 @@ final class PhotosViewModel {
         guard !photos.isEmpty, !isRemoving else { return }
         isConfirming = false
         isRemoving = true
-        lastMove = nil
         let previous = result
         // Read now, not at the scan: a folder may have been added to the list since.
         let neverClean = NeverCleanList(folders: neverCleanFolders())
@@ -254,10 +260,13 @@ final class PhotosViewModel {
             var removed = Set<String>()
             var trashed: [TrashedItem] = []
             var lines: [String] = []
+            // Photos removed or deleted since the scan: they leave the lists, and aren't failures.
+            var gone = 0
 
             let selectedFiles = photos.compactMap { photo in photo.fileURL.map { (photo.id, $0) } }
             let protectedURLs = await neverClean.protected(among: selectedFiles.map(\.1))
             let protected = Set(selectedFiles.filter { protectedURLs.contains($0.1) }.map(\.0))
+            var keptSome = !protected.isEmpty
             let files = selectedFiles.filter { !protected.contains($0.0) }
             if !files.isEmpty {
                 let reviewed = Dictionary(photos.compactMap { photo -> (String, FileReviewIdentity)? in
@@ -265,13 +274,19 @@ final class PhotosViewModel {
                     return (url.path, identity)
                 }, uniquingKeysWith: { first, _ in first })
                 let outcome = await fileActions.moveToTrash(paths: files.map(\.1.path), reviewed: reviewed)
-                let failed = Set(outcome.errors.map(\.path))
+                let missingFiles = outcome.errors.filter(\.isNotFound).count
+                let failures = outcome.errors.filter { !$0.isNotFound }
+                let failed = Set(failures.map(\.path))
                 removed.formUnion(files.filter { !failed.contains($0.1.path) }.map(\.0))
                 trashed = outcome.trashed
-                lines.append(outcome.hasErrors
-                    ? "Moved \(outcome.itemsRemoved) of \(files.count) photos to the Trash. Some couldn't be moved."
-                    : "Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "photo" : "photos") (\(ByteSize.string(outcome.bytesFreed))) to the Trash.")
-                if outcome.errors.contains(where: \.changedSinceScan) {
+                gone += missingFiles
+                keptSome = keptSome || !failures.isEmpty
+                if !failures.isEmpty {
+                    lines.append("Moved \(outcome.itemsRemoved) of \(files.count - missingFiles) photos to the Trash. Some couldn't be moved.")
+                } else if outcome.itemsRemoved > 0 {
+                    lines.append("Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "photo" : "photos") (\(ByteSize.string(outcome.bytesFreed))) to the Trash.")
+                }
+                if failures.contains(where: \.changedSinceScan) {
                     lines.append("Photos changed since the scan were kept. Check Photos again before removing them.")
                 }
             }
@@ -282,23 +297,45 @@ final class PhotosViewModel {
 
             let library = photos.filter(\.isInLibrary)
             if !library.isEmpty {
-                let identifiers = library.compactMap { photo -> String? in
-                    if case .library(let identifier) = photo.location { return identifier }
-                    return nil
-                }
+                let identifiers = library.compactMap(\.libraryIdentifier)
+                // Favourites at the scan were ticked on purpose; one made since stays.
+                let scanFavourites = Set(library.filter(\.isFavorite).compactMap(\.libraryIdentifier))
                 do {
-                    try await self.library.delete(identifiers)
-                    removed.formUnion(library.map(\.id))
-                    lines.append("Moved \(library.count) \(library.count == 1 ? "photo" : "photos") to Recently Deleted in Photos, where they stay for 30 days.")
+                    let removal = try await self.library.delete(identifiers, scanFavourites: scanFavourites)
+                    let left = removal.deleted.union(removal.missing)
+                    removed.formUnion(library.filter { photo in
+                        photo.libraryIdentifier.map { left.contains($0) } ?? false
+                    }.map(\.id))
+                    gone += removal.missing.count
+                    let deleted = removal.deleted.count
+                    if deleted > 0 {
+                        lines.append("Moved \(deleted) \(deleted == 1 ? "photo" : "photos") to Recently Deleted in Photos, where they stay for 30 days.")
+                    }
+                    if !removal.kept.isEmpty {
+                        let one = removal.kept.count == 1
+                        lines.append("\(removal.kept.count) \(one ? "photo became a favourite" : "photos became favourites") since the scan and \(one ? "was" : "were") kept.")
+                        keptSome = true
+                    }
                 } catch {
                     lines.append("Photos in your library weren't removed.")
+                    keptSome = true
                 }
+            }
+            if gone > 0 {
+                lines.append("\(gone) \(gone == 1 ? "photo was" : "photos were") already gone.")
             }
 
             result.remove(removed)
             selectedIDs.subtract(removed)
-            lastMove = trashed.isEmpty ? nil : (trashed, removed, previous)
+            if !trashed.isEmpty {
+                lastMove = (trashed, removed, previous)
+            } else {
+                // Nothing went to the Trash this time: the last removal can still be put back,
+                // without bringing back what has left the lists since.
+                lastMove?.removed.formUnion(removed)
+            }
             message = lines.joined(separator: " ")
+            messageIsWarning = keptSome
             if !files.isEmpty { onSpaceChanged() }
         }
     }
@@ -325,6 +362,7 @@ final class PhotosViewModel {
             message = outcome.failures.isEmpty
                 ? "Put back \(outcome.restored.count) \(outcome.restored.count == 1 ? "photo" : "photos") from the Trash."
                 : "Put back \(outcome.restored.count) of \(lastMove.trashed.count). \(outcome.failures[0])"
+            messageIsWarning = !outcome.failures.isEmpty
             onSpaceChanged()
         }
     }

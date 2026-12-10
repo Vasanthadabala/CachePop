@@ -27,6 +27,8 @@ final class LargeFilesViewModel {
     var isConfirming = false
     private(set) var isMoving = false
     var message: String?
+    /// True when `message` says some ticked files stayed where they were.
+    private(set) var messageIsWarning = false
 
     /// Filters for the large files list.
     var kindFilter: FileKind? {
@@ -74,6 +76,8 @@ final class LargeFilesViewModel {
 
     /// Called after files are moved, so the app can refresh its free-space figure.
     var onSpaceChanged: () -> Void = {}
+    /// Hands freed pages back to the system after a scan; `AppModel` wires it.
+    var releaseUnusedMemory: () async -> Void = {}
 
     private let classifier: any FileClassifying
     private let scanner: any LargeFilesScanning
@@ -127,6 +131,16 @@ final class LargeFilesViewModel {
         return folders.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
     }
 
+    /// Why a folder the user named shows nothing: it's on the Never Clean list, or inside a folder
+    /// that is.
+    var skippedFoldersNotice: String? {
+        let skipped = result.skippedRoots
+        guard let first = skipped.first else { return nil }
+        return skipped.count == 1
+            ? "Never Clean covers “\(first.lastPathComponent)”, so it wasn't checked."
+            : "Never Clean covers \(skipped.count) of these folders, so they weren't checked."
+    }
+
     func chooseFolder() {
         if let url = desktop.chooseFolder(startingAt: chosenFolder ?? home,
                                           message: "Choose a folder to look for large and duplicate files.") {
@@ -161,19 +175,26 @@ final class LargeFilesViewModel {
         }
         let skipped = managedMedia + (settings?.neverCleanFolders ?? [])
         let threshold = thresholdBytes
+        // Standard home folders on the Never Clean list were left out on purpose; folders the user
+        // named are worth a word when they were left out.
+        let namedRoots = chosenFolder != nil || !(settings?.largeFileFolders ?? []).isEmpty
         phase = .scanning
 
         task = Task { [weak self, scanner] in
-            let result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped) { [weak self] path in
+            var result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped) { [weak self] path in
                 Task { @MainActor [weak self] in
                     guard let self, self.scanRevision == revision else { return }
                     self.currentPath = path
                 }
             }
             guard let self, !Task.isCancelled, self.scanRevision == revision else { return }
+            if !namedRoots { result.skippedRoots = [] }
             self.result = result
             self.tab = result.largeFiles.isEmpty && !result.duplicates.isEmpty ? .duplicates : .large
             self.phase = .results
+            // The walk's file lists and hash buffers are freed by now, but the allocator keeps
+            // their pages resident until asked.
+            await self.releaseUnusedMemory()
         }
     }
 
@@ -349,13 +370,24 @@ final class LargeFilesViewModel {
                                                                   neverClean: neverClean)
             let moving = files.filter { !protected.contains($0.id) && !withoutKeeper.contains($0.id) }
             var lines: [String] = []
+            var keptSome = !protected.isEmpty || !withoutKeeper.isEmpty
 
             if !moving.isEmpty {
                 let reviewed = Dictionary(moving.compactMap { file in file.identity.map { (file.url.path, $0) } },
                                           uniquingKeysWith: { first, _ in first })
                 let outcome = await fileActions.moveToTrash(paths: moving.map(\.url.path), reviewed: reviewed)
-                let moved = Set(moving.map(\.id)).subtracting(outcome.errors.map(\.path))
-                lastMove = outcome.trashed.isEmpty ? nil : (outcome.trashed, moved, previous)
+                // Files already gone since the scan leave the lists too; only real failures stay.
+                let gone = outcome.errors.filter(\.isNotFound).count
+                let failures = outcome.errors.filter { !$0.isNotFound }
+                let moved = Set(moving.map(\.id)).subtracting(failures.map(\.path))
+                if !outcome.trashed.isEmpty {
+                    lastMove = (outcome.trashed, moved, previous)
+                } else {
+                    // Nothing went to the Trash this time: the last move can still be put back,
+                    // without bringing back what has left the lists since.
+                    lastMove?.moved.formUnion(moved)
+                }
+                keptSome = keptSome || !failures.isEmpty
                 var remaining = result
                 remaining.largeFiles.removeAll { moved.contains($0.id) }
                 remaining.duplicates = remaining.duplicates.compactMap { set in
@@ -365,12 +397,16 @@ final class LargeFilesViewModel {
                 result = remaining
                 selectedIDs.subtract(moved)
 
-                if outcome.errors.contains(where: \.changedSinceScan) {
-                    lines.append("Moved \(outcome.itemsRemoved) of \(moving.count) files. Files changed since the scan were kept. Scan again before removing them.")
-                } else if outcome.hasErrors {
-                    lines.append("Moved \(outcome.itemsRemoved) of \(moving.count) files to the Trash. Some couldn't be moved — they may be in use or protected.")
-                } else {
+                let tried = moving.count - gone
+                if failures.contains(where: \.changedSinceScan) {
+                    lines.append("Moved \(outcome.itemsRemoved) of \(tried) files. Files changed since the scan were kept. Scan again before removing them.")
+                } else if !failures.isEmpty {
+                    lines.append("Moved \(outcome.itemsRemoved) of \(tried) files to the Trash. Some couldn't be moved — they may be in use or protected.")
+                } else if outcome.itemsRemoved > 0 {
                     lines.append("Moved \(outcome.itemsRemoved) \(outcome.itemsRemoved == 1 ? "file" : "files") (\(ByteSize.string(outcome.bytesFreed))) to the Trash. Empty the Trash to free the space.")
+                }
+                if gone > 0 {
+                    lines.append("\(gone) \(gone == 1 ? "file was" : "files were") already gone.")
                 }
             }
             if !withoutKeeper.isEmpty {
@@ -382,6 +418,7 @@ final class LargeFilesViewModel {
                 lines.append("\(protected.count) \(one ? "file is" : "files are") in a Never Clean folder and \(one ? "was" : "were") kept.")
             }
             message = lines.joined(separator: " ")
+            messageIsWarning = keptSome
             onSpaceChanged()
         }
     }
@@ -418,6 +455,7 @@ final class LargeFilesViewModel {
             message = outcome.failures.isEmpty
                 ? "Put back \(outcome.restored.count) \(outcome.restored.count == 1 ? "file" : "files") from the Trash."
                 : "Put back \(outcome.restored.count) of \(lastMove.trashed.count). \(outcome.failures[0])"
+            messageIsWarning = !outcome.failures.isEmpty
             onSpaceChanged()
         }
     }

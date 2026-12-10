@@ -53,7 +53,12 @@ nonisolated enum LargeFilesScanner {
             .contentModificationDateKey, .mayShareFileContentKey
         ]
 
-        for root in distinctRoots(roots) where !skipped.covers(root) {
+        for root in distinctRoots(roots) {
+            // Said in the results: otherwise a folder on the list would only show as "nothing found".
+            if skipped.covers(root) {
+                result.skippedRoots.append(root)
+                continue
+            }
             progress(root.path)
             guard FileManager.default.fileExists(atPath: root.path) else {
                 result.unreadableCount += 1
@@ -229,21 +234,46 @@ nonisolated enum LargeFilesScanner {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Bytes read at a time when hashing a whole file.
+    static let hashChunkSize = 512 * 1_024
+
+    /// Reads into one buffer, reused for the whole file. A new 4 MB chunk for every read left
+    /// freed multi-megabyte blocks that the allocator kept resident after the scan.
     static func fullHash(_ url: URL) -> String? {
-        guard !Task.isCancelled, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        return hashContents { try handle.read(upToCount: 4 * 1_048_576) }
+        guard !Task.isCancelled else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: hashChunkSize, alignment: 16)
+        defer { buffer.deallocate() }
+        return digest { hasher in
+            var count: Int
+            repeat { count = read(descriptor, buffer.baseAddress, buffer.count) } while count < 0 && errno == EINTR
+            guard count >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard count > 0 else { return false }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<count]))
+            return true
+        }
     }
 
     /// A failed read is not EOF: a partial digest must never identify two files as duplicates.
     static func hashContents(readChunk: () throws -> Data?) -> String? {
+        digest { hasher in
+            let data = try autoreleasepool { try readChunk() }
+            guard let data, !data.isEmpty else { return false }
+            hasher.update(data: data)
+            return true
+        }
+    }
+
+    /// Feeds `hasher` one chunk at a time until `readChunk` returns false at the end. Nil when a
+    /// read fails or the scan is cancelled.
+    private static func digest(_ readChunk: (inout SHA256) throws -> Bool) -> String? {
         var hasher = SHA256()
         do {
             while true {
                 if Task.isCancelled { return nil }
-                let data = try autoreleasepool { try readChunk() }
-                guard let data, !data.isEmpty else { break }
-                hasher.update(data: data)
+                guard try readChunk(&hasher) else { break }
             }
         } catch {
             return nil

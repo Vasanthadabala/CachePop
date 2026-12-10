@@ -27,6 +27,16 @@ nonisolated struct CleanupEngine: CleanupServicing {
         let tools = await env.tools.locate()
         let context = ScanContext(env: env, processes: processes, tools: tools, settings: settings)
 
+        // A quick scan runs one scanner and keeps only what comes back by itself.
+        if settings.scope == .quick {
+            var scanned = GeneralScanner.scan(context)
+            scanned.items = scanned.items.filter(settings.scope.includes)
+            let tuned = RecommendationPolicy.apply(to: scanned, threshold: settings.largeDownloadThreshold)
+            let group = CleanupEntryBuilder.populate(settings.neverClean.apply(to: tuned), neverClean: settings.neverClean)
+            if !Task.isCancelled { await onGroup(group) }
+            return CleanupScanResult(groups: [group])
+        }
+
         var groups: [CleanupGroup] = []
         await withTaskGroup(of: CleanupGroup.self) { taskGroup in
             taskGroup.addTask { XcodeScanner.scan(context) }
@@ -84,6 +94,11 @@ nonisolated struct CleanupEngine: CleanupServicing {
 
     typealias Selection = CleanupSelection
 
+    static let neverCleanReason = "It's on your Never Clean list."
+    static let changedReason = "It changed since the scan, so it was kept."
+    /// How old the list of open apps may be when a cache folder's app is checked again.
+    static let ownerListAge: Duration = .seconds(1)
+
     /// Cleans the selections in order. `onProgress` receives the index about to run. Folders on
     /// the Never Clean list are skipped even if they were added after the scan.
     /// `@concurrent` so deleting and re-measuring never block the caller's actor.
@@ -109,16 +124,16 @@ nonisolated struct CleanupEngine: CleanupServicing {
             // earlier item finished, so the safety check needs a fresh state for this item.
             // Only what its check reads, though: each list means running a tool or two.
             let check = selection.item.inUseCheck
-            let processes = check.readsProcesses ? await env.processes.snapshot() : ProcessSnapshot()
+            let processes = check.readsProcesses ? await processSnapshot() : ProcessSnapshot()
             let simulators = check.simulatorSets.isEmpty
                 ? SimulatorStates()
-                : await SimulatorStates.load(check.simulatorSets, tools: tools, runner: env.commands)
+                : await simulatorStates(for: check, tools: tools)
 
             if let reason = liveBlockReason(for: selection.item, processes: processes, simulators: simulators) {
                 entries.append(CleanupItemReport(item: selection.item, action: selection.action, outcome: .skipped(reason: reason)))
             } else if neverClean.skips(selection.item) {
                 entries.append(CleanupItemReport(item: selection.item, action: selection.action,
-                                                 outcome: .skipped(reason: "It's on your Never Clean list.")))
+                                                 outcome: .skipped(reason: Self.neverCleanReason)))
             } else if selection.item.affectedFolders.contains(where: neverClean.covers) {
                 // A tool can't be told to leave one folder alone, so it isn't run at all.
                 entries.append(CleanupItemReport(item: selection.item, action: selection.action,
@@ -166,6 +181,23 @@ nonisolated struct CleanupEngine: CleanupServicing {
 
     // MARK: In use
 
+    /// What's running now, read in its own task: Stop cancels the clean's task, and a cancelled
+    /// read stops `ps`, which would make the item in progress look in use.
+    private func processSnapshot() async -> ProcessSnapshot {
+        await Task { [env] in await env.processes.snapshot() }.value
+    }
+
+    /// Which simulators are booted, read in its own task like `processSnapshot()`. Test clones and
+    /// preview simulators are only listed when their folder exists: none can be booted otherwise.
+    private func simulatorStates(for check: InUseCheck, tools: ToolPaths) async -> SimulatorStates {
+        let home = env.home
+        let sets = check.simulatorSets.filter { set in
+            guard check == .anySimulator, let folder = SimulatorScanner.folder(of: set, home: home) else { return true }
+            return FileManager.default.fileExists(atPath: folder.path)
+        }
+        return await Task { [env] in await SimulatorStates.load(sets, tools: tools, runner: env.commands) }.value
+    }
+
     func liveBlockReason(for item: CleanupItem, processes: ProcessSnapshot, simulators: SimulatorStates) -> String? {
         if item.needsFullDiskAccess {
             return item.blockedReason ?? "CachePop needs Full Disk Access for this."
@@ -185,8 +217,9 @@ nonisolated struct CleanupEngine: CleanupServicing {
             }
             return nil
         case .anySimulator:
-            if simulators.uncheckedSets.contains(.standard) { return unchecked }
-            // Test clones and preview simulators share the caches too.
+            // Test clones and preview simulators share the caches too, so a set that couldn't be
+            // listed may have one running.
+            if !simulators.uncheckedSets.isEmpty { return unchecked }
             return simulators.booted.isEmpty && simulators.bootedSets.isEmpty
                 ? nil
                 : "A simulator is running. Shut it down, then clean."
@@ -212,34 +245,53 @@ nonisolated struct CleanupEngine: CleanupServicing {
             // One that has changed since is kept; one that has gone needs nothing.
             let stamps = item.allChangeStamps
             var changed = 0
+            // On the Never Clean list since the scan: kept, and not counted as removed.
+            var kept: [URL] = []
             var failures: [String] = []
             for url in urls {
-                if let scanned = stamps[url.path], let current = FileStamp.read(url), current != scanned {
+                if neverClean.protects(url) {
+                    kept.append(url)
+                } else if let scanned = stamps[url.path], let current = FileStamp.read(url), current != scanned {
                     changed += 1
                 } else {
                     failures += removeSkipping(neverClean, url)
                 }
             }
-            if changed > 0, changed == urls.count {
-                return (.skipped(reason: "It changed since the scan, so it was kept."), [])
+            if !urls.isEmpty, changed + kept.count == urls.count {
+                return (.skipped(reason: changed > 0 ? Self.changedReason : Self.neverCleanReason), [])
             }
             if changed > 0 {
                 failures.append("Kept \(changed) \(changed == 1 ? "item" : "items") that changed since the scan.")
             }
+            let keptBytes = kept.isEmpty ? 0 : await measured(kept)
             // Re-measuring is only needed to report a partial failure.
-            if failures.isEmpty { return (.removed(bytes: item.sizeBytes), []) }
+            if failures.isEmpty { return (.removed(bytes: max(item.sizeBytes - keptBytes, 0)), []) }
             let left = await measured(urls.filter { exists($0) && !neverClean.protects($0) })
             let keptInside = await measured(urls.flatMap(neverClean.protectedFolders(inside:)))
             let remaining = left - keptInside
-            return (outcome(for: item, failures: failures, remaining: SizeInfo(bytes: max(remaining, 0))), [])
+            return (outcome(for: item, failures: failures, remaining: SizeInfo(bytes: max(remaining, 0)),
+                            alreadyExcluded: keptBytes), [])
 
         case .deleteContents(let folders):
             var failures: [String] = []
             var skippedOpenApps: [String] = []
             var touched: [URL] = []
+            // On the Never Clean list since the scan: kept, and not counted as removed.
+            let kept = folders.filter(neverClean.protects)
+            if !folders.isEmpty, kept.count == folders.count {
+                return (.skipped(reason: Self.neverCleanReason), [])
+            }
 
-            for folder in folders where !neverClean.protects(folder) {
-                let currentProcesses = item.inUseCheck.checksCacheOwners ? await env.processes.snapshot() : processes
+            // Each folder's app is checked before it's emptied, against a list of what's running
+            // read again once it's over a second old. Reading it starts `ps` twice, and App caches
+            // can hold hundreds of folders that take a moment each.
+            var currentProcesses = processes
+            var readAt = ContinuousClock.now
+            for folder in folders where !kept.contains(folder) {
+                if item.inUseCheck.checksCacheOwners, ContinuousClock.now - readAt > Self.ownerListAge {
+                    currentProcesses = await processSnapshot()
+                    readAt = .now
+                }
                 if item.inUseCheck.checksCacheOwners,
                    let owner = AppCacheOwnership.runningOwner(ofFolder: AppCacheOwnership.ownerFolderName(of: folder), processes: currentProcesses) {
                     skippedOpenApps.append(owner)
@@ -257,21 +309,22 @@ nonisolated struct CleanupEngine: CleanupServicing {
                 }
             }
 
+            let keptBytes = kept.isEmpty ? 0 : await measured(kept)
             // Re-measuring (including kept Never Clean folders, which can be large) is only
             // needed to report a partial result.
-            if failures.isEmpty, skippedOpenApps.isEmpty { return (.removed(bytes: item.sizeBytes), []) }
-            let kept = await measured(touched.flatMap(neverClean.protectedFolders(inside:)))
+            if failures.isEmpty, skippedOpenApps.isEmpty { return (.removed(bytes: max(item.sizeBytes - keptBytes, 0)), []) }
+            let keptInside = await measured(touched.flatMap(neverClean.protectedFolders(inside:)))
             let left = await measured(touched)
-            let remaining = SizeInfo(bytes: max(left - kept, 0))
+            let remaining = SizeInfo(bytes: max(left - keptInside, 0))
             var skippedBytes: Int64 = 0
             if !skippedOpenApps.isEmpty {
-                skippedBytes = await measured(folders.filter { !touched.contains($0) && !neverClean.protects($0) })
+                skippedBytes = await measured(folders.filter { !touched.contains($0) && !kept.contains($0) })
             }
             if !skippedOpenApps.isEmpty, failures.isEmpty {
-                let removed = max(item.sizeBytes - skippedBytes - remaining.bytes, 0)
+                let removed = max(item.sizeBytes - keptBytes - skippedBytes - remaining.bytes, 0)
                 return (.failed(message: "Skipped caches of apps opened since the scan: \(skippedOpenApps.sorted().joined(separator: ", ")).", removedBytes: removed), [])
             }
-            return (outcome(for: item, failures: failures, remaining: remaining, alreadyExcluded: skippedBytes), [])
+            return (outcome(for: item, failures: failures, remaining: remaining, alreadyExcluded: skippedBytes + keptBytes), [])
 
         case .moveToTrash(let urls):
             // Conversations nobody has continued were picked for what they were at the scan.
@@ -282,9 +335,13 @@ nonisolated struct CleanupEngine: CleanupServicing {
             var moved = 0
             var gone = 0
             var changed = 0
+            var kept = 0
             for url in urls {
                 // A folder can't be half moved, so anything holding a protected folder stays.
-                if neverClean.covers(url) { continue }
+                if neverClean.covers(url) {
+                    kept += 1
+                    continue
+                }
                 // Deleted or moved by hand since the scan: nothing to move, and nothing wrong.
                 if isGone(url) {
                     gone += 1
@@ -304,7 +361,7 @@ nonisolated struct CleanupEngine: CleanupServicing {
                 }
                 // Build output in a project folder passes only while it's still recognisable as that.
                 if let violation = PathSafety.violation(for: url, mode: .trash, home: env.home, appBuildBundleID: appBuildBundleID,
-                                                        isProjectBuild: item.inUseCheck == .projectBuilds) {
+                                                        isProjectBuild: item.inUseCheck.isProjectBuilds) {
                     failures.append(violation)
                     continue
                 }
@@ -317,17 +374,17 @@ nonisolated struct CleanupEngine: CleanupServicing {
                     failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
             }
-            if changed > 0, moved == 0, failures.isEmpty {
-                return (.skipped(reason: "It changed since the scan, so it was kept."), [])
+            if changed + kept > 0, moved == 0, failures.isEmpty {
+                return (.skipped(reason: changed > 0 ? Self.changedReason : Self.neverCleanReason), [])
             }
             if changed > 0 {
                 failures.append("Kept \(changed) \(changed == 1 ? "item" : "items") that changed since the scan.")
             }
             // What did reach the Trash stays in `trashed` either way, so it can be put back.
             guard failures.isEmpty else { return (.failed(message: summary(failures), removedBytes: 0), trashed) }
-            if gone == 0 { return (.movedToTrash(bytes: item.sizeBytes), trashed) }
+            if gone == 0, kept == 0 { return (.movedToTrash(bytes: item.sizeBytes), trashed) }
             if moved == 0 { return (.skipped(reason: "It's no longer there."), []) }
-            // The scanned size included what has gone, so count what was actually moved.
+            // The scanned size included what has gone or was kept, so count what was actually moved.
             let movedBytes = await measured(trashed.map(\.trashed))
             return (.movedToTrash(bytes: movedBytes), trashed)
 

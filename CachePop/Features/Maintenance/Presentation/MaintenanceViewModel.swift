@@ -38,13 +38,30 @@ final class MaintenanceViewModel {
 
     var isBusy: Bool { runningTask != nil }
 
+    /// A job that needs an administrator is running, so its password prompt may be open.
+    var isAskingForPassword: Bool {
+        runningTask.map { MaintenanceTask.task($0).needsAdministrator } ?? false
+    }
+
+    /// Whether another section has a password prompt open. Jobs that ask for one wait until it
+    /// closes, so two prompts never overlap. Set by `AppModel`; it must not ask this model back.
+    @ObservationIgnored var isPasswordPromptOpenElsewhere: () -> Bool = { false }
+
+    /// Shown in place of a job's hint while it waits for another section's password prompt.
+    static let waitingNote = "Waiting for another password prompt to close."
+
+    /// Whether the job has to wait for another section's password prompt.
+    func isWaitingForPrompt(_ task: MaintenanceTask) -> Bool {
+        task.needsAdministrator && isPasswordPromptOpenElsewhere()
+    }
+
     func state(for task: MaintenanceTask) -> RunState {
         states[task.id] ?? .idle
     }
 
     /// Runs the job, asking first when it has a caution.
     func request(_ task: MaintenanceTask) {
-        guard !isBusy else { return }
+        guard !isBusy, !isWaitingForPrompt(task) else { return }
         if task.caution != nil {
             taskToConfirm = task
         } else {
@@ -59,7 +76,7 @@ final class MaintenanceViewModel {
     }
 
     func run(_ maintenance: MaintenanceTask) {
-        guard !isBusy else { return }
+        guard !isBusy, !isWaitingForPrompt(maintenance) else { return }
         runningTask = maintenance.id
         states[maintenance.id] = .running
         task = Task { [runner] in

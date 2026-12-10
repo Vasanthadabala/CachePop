@@ -30,12 +30,14 @@ enum AppTheme {
         static let accent = Color(nsColor: .systemBlue)
         static let accentSoft = accent.opacity(0.12)
 
-        /// Behind sheets: a soft cool grey, so white cards stand off it. The main window uses
-        /// `WindowBackground` instead.
-        static let canvas = Color.dynamic(light: 0xF4F5F8, dark: 0x0F1013)
+        /// Behind sheets: a soft cool grey, so white cards stand off it; black in dark mode,
+        /// like the cards. The main window uses `WindowBackground` instead.
+        static let canvas = Color.dynamic(light: 0xF4F5F8, dark: 0x000000)
+        /// The main window's background in dark mode, sidebar and pages alike.
+        static let darkWindow = Color(nsColor: NSColor(hex: 0x171717, alpha: 1))
         static let sidebarSelection = Color.dynamic(light: 0x000000, lightAlpha: 0.06, dark: 0xFFFFFF, darkAlpha: 0.09)
-        /// In dark mode, the same shade as a selected sidebar row over the black window.
-        static let card = Color.dynamic(light: 0xFFFFFF, dark: 0x171717)
+        /// White in light mode; black in dark mode, on the dark grey window.
+        static let card = Color.dynamic(light: 0xFFFFFF, dark: 0x000000)
         static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x26272D)
         static let raisedShadow = Color.dynamic(light: 0x1B2233, lightAlpha: 0.10, dark: 0x000000, darkAlpha: 0.35)
         /// Neutral fill for icon tiles, pills and hover.
@@ -43,6 +45,8 @@ enum AppTheme {
         static let hover = Color.dynamic(light: 0x000000, lightAlpha: 0.025, dark: 0xFFFFFF, darkAlpha: 0.035)
         /// Track behind bars and rings.
         static let track = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.10)
+        /// A neutral fill strong enough for a button standing on the bare page.
+        static let buttonFill = Color.dynamic(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.20)
         static let separator = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.08)
 
         static let textPrimary = Color(nsColor: .labelColor)
@@ -68,8 +72,6 @@ enum AppTheme {
         })
         static let green = Hue(.systemGreen)
         static let orange = Hue(.systemOrange)
-        static let yellow = Hue(NSColor(hex: 0xE0A800, alpha: 1))
-        static let pink = Hue(NSColor(hex: 0xE0559A, alpha: 1))
         static let turquoise = Hue(NSColor(hex: 0x13BFC8, alpha: 1))
         static let violet = Hue(NSColor(hex: 0x6C68EB, alpha: 1))
     }
@@ -155,6 +157,12 @@ extension View {
             .controlSize(.large)
     }
 
+    /// Stops a scan or a clean. Often the only button on the screen, so it has to be easy to
+    /// find: a neutral capsule that stands out from the page in both appearances.
+    func stopAction() -> some View {
+        buttonStyle(StopButtonStyle())
+    }
+
     /// The surface of a bar that floats over scrolling content: Liquid Glass, which belongs to
     /// controls above content rather than to the content itself.
     func floatingBar(radius: CGFloat = AppTheme.Radius.bar) -> some View {
@@ -196,7 +204,7 @@ private struct FloatingBarSurface: ViewModifier {
 
 /// The main window's background, sidebar and pages alike. In light mode it's macOS's own
 /// sidebar material, which takes a little colour from what's behind the window (macOS draws it
-/// solid under Reduce Transparency); in dark mode it's black.
+/// solid under Reduce Transparency); in dark mode it's a dark grey, with black cards on it.
 struct WindowBackground: View {
     /// Clear at the top, solid from a little over halfway down: for the strip over the bottom
     /// of a list, so the rows fade out and are covered.
@@ -209,12 +217,13 @@ struct WindowBackground: View {
             if colorScheme == .dark {
                 if fadesIn {
                     LinearGradient(
-                        stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black, location: 0.55)],
+                        stops: [.init(color: AppTheme.Colors.darkWindow.opacity(0), location: 0),
+                                .init(color: AppTheme.Colors.darkWindow, location: 0.55)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 } else {
-                    Color.black
+                    AppTheme.Colors.darkWindow
                 }
             } else {
                 WindowMaterial(fadesIn: fadesIn)
@@ -266,10 +275,14 @@ nonisolated struct ModuleStyle: Equatable, Sendable {
     let end: Color
     let tint: Color
     let tintEnd: Color
+    /// A light shade of the colour, the same in both appearances: the second part of a bar
+    /// whose first part is `control`.
+    let light: Color
 
     init(start: UInt, end: UInt, darkStart: UInt, darkEnd: UInt) {
         self.start = Color(nsColor: NSColor(hex: start, alpha: 1))
         self.end = Color(nsColor: NSColor(hex: end, alpha: 1))
+        light = Color(nsColor: NSColor(hex: darkEnd, alpha: 1))
         tint = .dynamic(light: start, dark: darkStart)
         tintEnd = .dynamic(light: end, dark: darkEnd)
     }
@@ -277,11 +290,6 @@ nonisolated struct ModuleStyle: Equatable, Sendable {
     /// For icon tiles.
     var gradient: LinearGradient {
         LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    /// For rings and bars drawn straight on the page.
-    var lineGradient: LinearGradient {
-        LinearGradient(colors: [tint, tintEnd], startPoint: .leading, endPoint: .trailing)
     }
 
     /// A faint tint behind an icon or a selected row.
@@ -295,16 +303,29 @@ nonisolated struct ModuleStyle: Equatable, Sendable {
 extension AppTheme {
     /// One style per section. Gradient starts are dark enough for white text and glyphs.
     nonisolated enum Modules {
-        static let smartScan = ModuleStyle(start: 0x5856F0, end: 0xA259F7, darkStart: 0x8E8CFF, darkEnd: 0xC29BFF)
+        /// The app's main colour: the page it opens on, the disk bar in the sidebar and the menu
+        /// bar panels all use it.
+        static let smartScan = ModuleStyle(start: 0x2466EA, end: 0x4F8DFF, darkStart: 0x6A9DFF, darkEnd: 0x98BDFF)
         static let cleanUp = ModuleStyle(start: 0x0B8F63, end: 0x0FA98F, darkStart: 0x34D399, darkEnd: 0x4FE3C8)
         static let largeFiles = ModuleStyle(start: 0xD9600C, end: 0xF08A24, darkStart: 0xFF9A4D, darkEnd: 0xFFC062)
         static let photos = ModuleStyle(start: 0xDB3E7A, end: 0xF46B63, darkStart: 0xFF6FA3, darkEnd: 0xFF9488)
         static let diskUsage = ModuleStyle(start: 0x8A40D6, end: 0xCC49B4, darkStart: 0xB682F7, darkEnd: 0xEE86D6)
-        static let apps = ModuleStyle(start: 0x2466EA, end: 0x4F8DFF, darkStart: 0x6A9DFF, darkEnd: 0x98BDFF)
+        static let apps = ModuleStyle(start: 0x5856F0, end: 0xA259F7, darkStart: 0x8E8CFF, darkEnd: 0xC29BFF)
         static let loginItems = ModuleStyle(start: 0xB87A00, end: 0xD99A1C, darkStart: 0xF2B844, darkEnd: 0xFFD772)
         static let maintenance = ModuleStyle(start: 0x0A8FB8, end: 0x2FB4DE, darkStart: 0x46C8F0, darkEnd: 0x82DCF7)
         static let systemMonitor = ModuleStyle(start: 0x4F6077, end: 0x7B8DA6, darkStart: 0x93A4BB, darkEnd: 0xB9C5D6)
         static let settings = ModuleStyle(start: 0x646B78, end: 0x8F96A3, darkStart: 0xA3A9B5, darkEnd: 0xC9CDD6)
+
+        /// The section colours in an order where neighbours differ clearly, for a run of icons
+        /// that each take their own.
+        static let iconCycle = [smartScan, largeFiles, cleanUp, photos, apps, loginItems, maintenance, diskUsage]
+
+        /// The colour of the icon at `index` in a run on a page drawn in `style`: the first
+        /// takes the page's own colour and the rest go round the cycle from there.
+        static func iconStyle(at index: Int, on style: ModuleStyle) -> ModuleStyle {
+            let first = iconCycle.firstIndex(of: style) ?? 0
+            return iconCycle[(first + index) % iconCycle.count]
+        }
     }
 }
 

@@ -52,8 +52,10 @@ final class FanService: NSObject, FanHelperProtocol {
         guard ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else {
             return "The Mac is hot, so its fans stay under macOS's control."
         }
-        let minimum = smc.number("F\(fan)Mn") ?? 0
-        let maximum = smc.number("F\(fan)Mx") ?? 0
+        // Never guess the range: a minimum read as 0 would let a fan be stopped.
+        guard let minimum = smc.number("F\(fan)Mn"), let maximum = smc.number("F\(fan)Mx") else {
+            return "Couldn't read fan \(fan + 1)'s speed range."
+        }
         let mask = smc.number("FS! ").map { UInt16($0) }
         guard let writes = FanWritePlan.manual(fan: fan, rpm: rpm, minimum: minimum, maximum: maximum,
                                                keyTypes: smc.fanKeyTypes(fan: fan), forcedMask: mask) else {

@@ -4,11 +4,22 @@ nonisolated extension CleanupItem {
     /// Narrows operations to the scanned entries the user selected. File operations stay
     /// batched; tools that accept one target at a time get one selection per target.
     func scopedSelections(entryIDs: Set<String>, actionID: String?) -> [CleanupSelection] {
-        let action = action(withID: actionID)
         guard !entries.isEmpty else {
-            return entryIDs.contains(id) ? [CleanupSelection(item: self, action: action)] : []
+            return entryIDs.contains(id) ? [CleanupSelection(item: self, action: action(withID: actionID))] : []
         }
-        let chosen = entries.filter { entryIDs.contains($0.id) && $0.operations[action.id] != nil }
+        return scopedSelections(actionID: actionID) { entryIDs.contains($0.id) }
+    }
+
+    /// Every scanned entry: the item ticked whole. Nothing is looked up by ID, which matters for
+    /// an item with tens of thousands of entries.
+    func scopedSelections(actionID: String?) -> [CleanupSelection] {
+        guard !entries.isEmpty else { return [CleanupSelection(item: self, action: action(withID: actionID))] }
+        return scopedSelections(actionID: actionID) { _ in true }
+    }
+
+    private func scopedSelections(actionID: String?, including isChosen: (CleanupEntry) -> Bool) -> [CleanupSelection] {
+        let action = action(withID: actionID)
+        let chosen = entries.filter { isChosen($0) && $0.operations[action.id] != nil }
         guard !chosen.isEmpty else { return [] }
         let operations = chosen.compactMap { $0.operations[action.id] }
         if let combined = Self.combine(operations) {
@@ -29,13 +40,20 @@ nonisolated extension CleanupItem {
 
     private func scopedItem(id: String, title: String, action: CleanupAction,
                             entries: [CleanupEntry], parentID: String?) -> CleanupItem {
-        CleanupItem(id: id, group: group, title: title, explanation: explanation,
-                    detail: detail, sizeBytes: entries.reduce(0) { $0 + ($1.sizeBytes ?? 0) },
-                    sizeIsUpperBound: sizeIsUpperBound, actions: [action], isRecommended: isRecommended,
-                    warning: warning, note: note, blockedReason: blockedReason,
-                    needsFullDiskAccess: needsFullDiskAccess,
-                    inUseCheck: inUseCheck,
-                    entries: entries, parentID: parentID)
+        var item = CleanupItem(id: id, group: group, title: title, explanation: explanation,
+                               detail: detail, sizeBytes: entries.reduce(0) { $0 + ($1.sizeBytes ?? 0) },
+                               sizeIsUpperBound: sizeIsUpperBound, actions: [action], isRecommended: isRecommended,
+                               warning: warning, note: note, blockedReason: blockedReason,
+                               needsFullDiskAccess: needsFullDiskAccess,
+                               inUseCheck: inUseCheck,
+                               entries: entries, parentID: parentID)
+        // What the clean checks again: the parent's stamps (an entry may not carry its own) and
+        // the folders its tool changes.
+        item.changeStamps = changeStamps
+        item.affectedFolders = affectedFolders
+        item.appPath = appPath
+        item.isWebCache = isWebCache
+        return item
     }
 
     private static func combine(_ operations: [CleanupOperation]) -> CleanupOperation? {

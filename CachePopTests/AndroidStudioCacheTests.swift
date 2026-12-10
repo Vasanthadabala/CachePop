@@ -40,8 +40,12 @@ struct AndroidStudioCacheTests {
         try fixture.file("\(chrome)/Default/Cache/data")
         let group = GeneralScanner.scan(await fixture.context(fixture.environment()))
         let generic = try #require(group.item("general.appCaches"))
-        #expect(Set(generic.defaultAction.operation.paths) == Set([canonical(fixture.url(chrome)), canonical(fixture.url("\(version)/index"))]))
-        #expect(generic.detail?.contains("2 apps") == true)
+        #expect(generic.defaultAction.operation.paths == [canonical(fixture.url("\(version)/index"))])
+        #expect(generic.detail?.contains("1 app") == true)
+        // Chrome is a browser: its cache is listed with browsers', still without Google's parent.
+        let browsers = try #require(group.item("general.browserCaches"))
+        #expect(browsers.defaultAction.operation.paths == [canonical(fixture.url(chrome))])
+        #expect(browsers.detail?.contains("1 browser") == true && browsers.isWebCache)
         #expect(group.item("general.androidStudioCaches") == nil)
     }
 

@@ -153,7 +153,7 @@ nonisolated private enum FixtureBuilder {
         func file(_ path: String, mb: Double, daysOld: Double? = nil) throws {
             let url = home.appendingPathComponent(path)
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(repeating: 0x5A, count: Int(mb * Double(megabyte))).write(to: url)
+            try filled(url, byte: 0x5A, count: Int(mb * Double(megabyte)))
             if let daysOld {
                 try fileManager.setAttributes([.modificationDate: Date().addingTimeInterval(-daysOld * 86_400)], ofItemAtPath: url.path)
             }
@@ -250,7 +250,7 @@ nonisolated private enum FixtureBuilder {
         for (id, megabytes, days) in [("7b0e4c1a-2f3d-4a5b-8c6d-9e0f1a2b3c4d", 14.0, 75.0), ("8c1f5d2b-3a4e-4b6c-9d7e-0f1a2b3c4d5e", 3.0, 1.0)] {
             let transcript = home.appendingPathComponent("\(claudeProject)/\(id).jsonl")
             try fileManager.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try (Data(cwdLine.utf8) + Data(repeating: 0x20, count: Int(megabytes * Double(megabyte)))).write(to: transcript)
+            try filled(transcript, prefix: Data(cwdLine.utf8), byte: 0x20, count: Int(megabytes * Double(megabyte)))
             try file("\(claudeProject)/\(id)/tool-results/output.txt", mb: 1)
             age(transcript, days: days)
             age(home.appendingPathComponent("\(claudeProject)/\(id)"), days: days)
@@ -302,6 +302,23 @@ nonisolated private enum FixtureBuilder {
             .write(to: home.appendingPathComponent("\(avd)/config.ini"), atomically: true, encoding: .utf8)
         try file("Library/Android/sdk/system-images/android-34/google_apis_playstore/arm64-v8a/system.img", mb: 22)
         try file("Library/Android/sdk/system-images/android-30/google_apis/x86_64/system.img", mb: 31)
+    }
+
+    /// Writes `count` copies of `byte` a megabyte at a time. One buffer the size of the file would
+    /// be freed afterwards but kept by malloc for reuse: about 300 MB that showed up in every
+    /// memory reading of the demo.
+    private static func filled(_ url: URL, prefix: Data = Data(), byte: UInt8, count: Int) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: prefix) else { throw CocoaError(.fileWriteUnknown) }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        let chunk = Data(repeating: byte, count: min(count, megabyte))
+        var remaining = count
+        while remaining > 0 {
+            let size = min(remaining, chunk.count)
+            try handle.write(contentsOf: size == chunk.count ? chunk : chunk.prefix(size))
+            remaining -= size
+        }
     }
 
     /// Valid camera images make the Photos review grid testable without the real library.
@@ -360,7 +377,8 @@ nonisolated private struct DemoProcesses: ProcessInspecting {
     func snapshot() async -> ProcessSnapshot {
         ProcessSnapshot(
             runningAppBundleIDs: ["com.tinyspeck.slackmacgap"],
-            runningAppNames: ["com.tinyspeck.slackmacgap": "Slack"]
+            runningAppNames: ["com.tinyspeck.slackmacgap": "Slack"],
+            runningAppPaths: ["com.tinyspeck.slackmacgap": ["/Applications/Slack.app"]]
         )
     }
 }

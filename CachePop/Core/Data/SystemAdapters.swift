@@ -221,35 +221,51 @@ nonisolated struct LiveProcessInspector: ProcessInspecting {
     var runner: any CommandRunning = ProcessCommandRunner()
 
     func snapshot() async -> ProcessSnapshot {
-        var snapshot = ProcessSnapshot(executableListAvailable: false, commandLinesAvailable: false)
-
         let ps = URL(fileURLWithPath: "/bin/ps")
-        if let names = try? await runner.run(ToolCommand(executable: ps, arguments: ["-axo", "comm="]), timeout: 10),
-           names.succeeded {
+        let names = try? await runner.run(ToolCommand(executable: ps, arguments: ["-axo", "comm="]), timeout: 10)
+        let lines = try? await runner.run(ToolCommand(executable: ps, arguments: ["-axww", "-o", "args="]), timeout: 10)
+        // Only what AppKit has to answer on the main thread is read there.
+        let apps = await MainActor.run {
+            NSWorkspace.shared.runningApplications.compactMap { app -> RunningApp? in
+                guard !app.isTerminated, let id = app.bundleIdentifier else { return nil }
+                return RunningApp(identifier: id, name: app.localizedName, bundleURL: app.bundleURL)
+            }
+        }
+        return await Self.snapshot(names: names?.succeeded == true ? names?.stdout : nil,
+                                   commandLines: lines?.succeeded == true ? lines?.stdout : nil, apps: apps)
+    }
+
+    /// A running app as AppKit reports it, before its path is resolved.
+    nonisolated struct RunningApp: Sendable {
+        let identifier: String
+        let name: String?
+        let bundleURL: URL?
+    }
+
+    /// Splits `ps`'s output and resolves each app's location, off the caller's actor: resolving
+    /// links reads every folder in each path, for a few hundred running apps, and this runs
+    /// whenever an app opens or quits while a review is showing.
+    @concurrent
+    static func snapshot(names: String?, commandLines: String?, apps: [RunningApp]) async -> ProcessSnapshot {
+        var snapshot = ProcessSnapshot(executableListAvailable: false, commandLinesAvailable: false)
+        if let names {
             snapshot.executableListAvailable = true
             snapshot.executableNames = Set(
-                names.stdout
+                names
                     .split(separator: "\n")
                     .map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespaces)).lastPathComponent }
             )
         }
-        if let lines = try? await runner.run(ToolCommand(executable: ps, arguments: ["-axww", "-o", "args="]), timeout: 10),
-           lines.succeeded {
+        if let commandLines {
             snapshot.commandLinesAvailable = true
-            snapshot.commandLines = lines.stdout.split(separator: "\n").map(String.init)
+            snapshot.commandLines = commandLines.split(separator: "\n").map(String.init)
         }
-
-        let apps = await MainActor.run {
-            NSWorkspace.shared.runningApplications.compactMap { app -> (String, String, String?)? in
-                guard !app.isTerminated, let id = app.bundleIdentifier?.lowercased() else { return nil }
-                return (id, app.localizedName ?? id, app.bundleURL?.resolvingSymlinksInPath().path)
-            }
-        }
-        snapshot.runningAppBundleIDs = Set(apps.map(\.0))
-        snapshot.runningAppNames = Dictionary(apps.map { ($0.0, $0.1) }, uniquingKeysWith: { first, _ in first })
         for app in apps {
+            let id = app.identifier.lowercased()
+            snapshot.runningAppBundleIDs.insert(id)
+            if snapshot.runningAppNames[id] == nil { snapshot.runningAppNames[id] = app.name ?? id }
             // A missing path must keep the identifier blocked, even if another copy has a path.
-            snapshot.runningAppPaths[app.0, default: []].insert(app.2 ?? "")
+            snapshot.runningAppPaths[id, default: []].insert(app.bundleURL?.resolvingSymlinksInPath().path ?? "")
         }
         return snapshot
     }
@@ -335,7 +351,8 @@ nonisolated struct LiveAppCatalog: AppCataloging {
         ]
         var ids = Set<String>()
         func add(_ url: URL) {
-            if let id = Bundle(url: url)?.bundleIdentifier { ids.insert(id.lowercased()) }
+            // Read from the Info.plist: a `Bundle` for each app would be kept until CachePop quits.
+            if let id = BundleInfoReader.identifier(at: url) { ids.insert(id.lowercased()) }
         }
         for folder in folders {
             guard !Task.isCancelled else { return ids }

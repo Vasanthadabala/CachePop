@@ -110,8 +110,10 @@ struct FanControlViewModelTests {
     @Test func heatHandsFansBackToMacOS() async {
         let controller = RecordingFanController()
         let control = FanControlViewModel(controller: controller)
-        await control.applyMaximum(fans)
-        #expect(controller.speeds == [0: 5_800, 1: 6_200])
+        // Below full speed, so macOS may well run them faster once they're handed back.
+        control.targets = [0: 3_000, 1: 3_000]
+        await control.apply(fans)
+        #expect(controller.speeds == [0: 3_000, 1: 3_000])
 
         await control.checkSafety(temperatures: TemperatureSample(chip: 70, chipMax: 80), thermalState: .nominal)
         #expect(control.isCustom)

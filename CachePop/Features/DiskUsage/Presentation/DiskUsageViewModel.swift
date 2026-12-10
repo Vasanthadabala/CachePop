@@ -22,6 +22,12 @@ final class DiskUsageViewModel {
     let home: URL
     let applications: URL
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    /// Listings of folders left behind are kept, so going back to one is instant, up to this many
+    /// rows in all (a few MB). Past it the least recently shown go, and are measured again if
+    /// opened. The overview, the folders in the path and folders being measured always stay.
+    @ObservationIgnored var keptRowBudget = 20_000
+    /// Listed folders, least recently shown first.
+    @ObservationIgnored private var shownKeys: [String] = []
 
     init(home: URL, applications: URL, measurer: any DiskUsageMeasuring) {
         self.measurer = measurer
@@ -55,8 +61,26 @@ final class DiskUsageViewModel {
     func rescan() {
         cancel()
         listings = [:]
+        shownKeys = []
         path = []
         start()
+    }
+
+    /// Measures the folder shown again, staying in it; on the overview, measures everything again.
+    /// The folders above it in the path include it, so they're measured again when shown. The
+    /// overview keeps its figures until it is measured again.
+    func remeasureCurrent() {
+        guard let folder = path.last else {
+            rescan()
+            return
+        }
+        for url in path {
+            tasks[url.path]?.cancel()
+            tasks[url.path] = nil
+            measuringFolders.remove(url.path)
+            listings[url.path] = nil
+        }
+        measure(folder, key: folder.path)
     }
 
     func open(_ entry: UsageEntry) {
@@ -65,6 +89,7 @@ final class DiskUsageViewModel {
         if listings[entry.url.path] == nil {
             measure(entry.url, key: entry.url.path)
         }
+        noteShown(entry.url.path)
     }
 
     /// Goes back to the overview (`index` nil) or to the folder at `index` in the path.
@@ -84,6 +109,7 @@ final class DiskUsageViewModel {
         if let shown = kept.last, listings[shown.path] == nil, !measuringFolders.contains(shown.path) {
             measure(shown, key: shown.path)
         }
+        noteShown(currentKey)
     }
 
     func cancel() {
@@ -95,6 +121,7 @@ final class DiskUsageViewModel {
     func resetForNavigation() {
         cancel()
         listings = [:]
+        shownKeys = []
         path = []
         phase = .start
     }
@@ -104,6 +131,25 @@ final class DiskUsageViewModel {
     func releaseInactiveListings() {
         let retained = measuringFolders.union([Self.overviewKey, currentKey])
         listings = listings.filter { retained.contains($0.key) }
+    }
+
+    private func noteShown(_ key: String) {
+        shownKeys.removeAll { $0 == key }
+        shownKeys.append(key)
+        trimLeftListings()
+    }
+
+    /// Keeps the listings of folders left behind within `keptRowBudget`, most recently shown first.
+    /// Without a limit, every folder opened stayed in memory until the window closed.
+    private func trimLeftListings() {
+        let active = measuringFolders.union(path.map(\.path)).union([Self.overviewKey])
+        var rows = 0
+        for key in shownKeys.reversed() where !active.contains(key) {
+            guard let count = listings[key]?.count else { continue }
+            rows += count
+            if rows > keptRowBudget { listings[key] = nil }
+        }
+        shownKeys.removeAll { listings[$0] == nil }
     }
 
     /// Lists `folder` (after `extra`) and measures every entry, both off the main actor.

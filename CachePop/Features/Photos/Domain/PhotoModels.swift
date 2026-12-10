@@ -38,6 +38,12 @@ nonisolated struct AnalyzedPhoto: Identifiable, Sendable, Hashable {
         if case .file(let url) = location { return url }
         return nil
     }
+
+    /// The Photos library's identifier for the photo; nil for a file.
+    var libraryIdentifier: String? {
+        if case .library(let identifier) = location { return identifier }
+        return nil
+    }
 }
 
 
@@ -55,6 +61,8 @@ nonisolated struct PhotoScanResult: Sendable {
     /// Photos with an issue that aren't in a similar group.
     var issues: [PhotoIssue: [AnalyzedPhoto]] = [:]
     var analyzedCount = 0
+    /// Folders, or parts of them, that couldn't be read, so their photos weren't checked.
+    var unreadableCount = 0
 
     static let empty = PhotoScanResult()
 

@@ -65,7 +65,14 @@ struct LoginItemsView: View {
             symbol: "gearshape.2",
             items: model.agents,
             model: model
-        )
+        ) {
+            if model.daemonsWaitForPrompt {
+                InlineNote(text: "Launch daemons wait while another password prompt is open.", symbolName: "lock")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, AppTheme.Spacing.s)
+            }
+        }
     }
 
     private var appsSection: some View {
@@ -107,9 +114,9 @@ private struct LoginItemsStartView: View {
         FeatureIntroScreen(
             points: [
                 FeatureIntroPoint(symbolName: "macwindow", title: "Login apps", subtitle: "Apps that open automatically when you log in."),
-                FeatureIntroPoint(symbolName: "gearshape.2", title: "Launch agents", subtitle: "Optional helpers and updaters that start with your Mac."),
+                FeatureIntroPoint(symbolName: "gearshape.2.fill", title: "Launch agents", subtitle: "Optional helpers and updaters that start with your Mac."),
                 FeatureIntroPoint(symbolName: "switch.2", title: "Choose what starts", subtitle: "Turn items on or off after reviewing the list. The scan changes nothing."),
-                FeatureIntroPoint(symbolName: "shield", title: "Essential helpers stay hidden", subtitle: "On-demand helpers and required app services are left out.")
+                FeatureIntroPoint(symbolName: "shield.fill", title: "Essential helpers stay hidden", subtitle: "On-demand helpers and required app services are left out.")
             ],
             pointsTitle: "What the scan covers"
         ) {
@@ -144,11 +151,13 @@ private extension LoginItemsView {
             unit: model.onCount == 1 ? "starts on its own" : "start on their own",
             detail: "Switch off the helpers and apps you don't need at startup. Login gets quicker and memory is freed. It doesn't free disk space.",
             tape: model.items.isEmpty ? nil : Tape(
+                // Three shades of the page's yellow: strong for agents, light for apps and very
+                // light for what's off.
                 segments: [
-                    // The same yellow as the switches; the labels tell agents from apps.
                     Tape.Segment(from: 0, to: a, color: AppSection.loginItems.style.control),
-                    Tape.Segment(from: a, to: b, color: AppSection.loginItems.style.control)
+                    Tape.Segment(from: a, to: b, color: AppSection.loginItems.style.light)
                 ],
+                track: AppSection.loginItems.style.tint.opacity(0.18),
                 leading: "\(agentsOn) \(agentsOn == 1 ? "agent" : "agents") on",
                 center: "\(appsOn) \(appsOn == 1 ? "app" : "apps") on",
                 trailing: "\(off) off"
@@ -209,7 +218,7 @@ private struct StartupSection<Footer: View>: View {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     if index > 0 { RowDivider(leadingInset: 48) }
                     StartupRow(item: item, isBusy: model.busyIDs.contains(item.id), isLocked: model.isLocked(item),
-                               onSet: { model.set(item, on: $0) })
+                               lockReason: model.lockReason(for: item), onSet: { model.set(item, on: $0) })
                 }
             }
 
@@ -231,6 +240,8 @@ private struct StartupRow: View {
     let isBusy: Bool
     /// See `LoginItemsViewModel.isLocked`.
     let isLocked: Bool
+    /// Why the switch waits, for its tooltip.
+    let lockReason: String?
     let onSet: (Bool) -> Void
 
     var body: some View {
@@ -244,18 +255,10 @@ private struct StartupRow: View {
                     .font(AppTheme.Typography.headline)
                     .foregroundStyle(item.isOn ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
                     .lineLimit(1)
-                if item.isBlocked {
-                    Text(LoginItem.blockedNote)
-                        .font(AppTheme.Typography.caption)
-                        .foregroundStyle(AppTheme.Status.warning)
-                        // The note says where to go, so it wraps rather than being cut off.
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(LoginItem.blockedNote)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(detail)
+            // Why macOS isn't loading it is in the tooltip, so every row is one quiet line.
+            .help(item.isBlocked ? "\(LoginItem.blockedNote)\n\(detail)" : detail)
 
             Text(item.typeLabel)
                 .font(AppTheme.Typography.callout)
@@ -265,12 +268,13 @@ private struct StartupRow: View {
 
             control
                 .frame(width: StartupColumns.control, alignment: .trailing)
-
-            RevealButton(path: item.path)
         }
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, 8)
         .hoverHighlight()
+        .contextMenu {
+            Button("Show in Finder") { NSWorkspace.shared.revealInFinder(item.path) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.title)
     }
@@ -301,7 +305,8 @@ private struct StartupRow: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .disabled(isBusy || isLocked)
-                .help(item.isOn ? "Turn off" : "Turn on")
+                .help(lockReason ?? (item.isOn ? "Turn off" : "Turn on"))
+                .accessibilityHint(lockReason ?? (item.isBlocked ? LoginItem.blockedNote : ""))
         }
     }
 }

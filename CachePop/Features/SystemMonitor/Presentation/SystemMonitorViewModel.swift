@@ -11,8 +11,17 @@ nonisolated struct MonitorDemand {
     let processView: Bool
     let preloadsProcesses: Bool
     let network: Bool
+    /// Temperatures are used each second: on screen, by the temperature item, a recording or the
+    /// fan heat check. Menu bar items that show none read them only now and then.
+    let temperatures: Bool
 
-    init(clients: Set<String>, visibleWindow: Bool, visibleMainWindow: Bool) {
+    /// `presentable` is false while the displays sleep or another user's session is in front:
+    /// nothing on screen needs readings then, only the fan heat check and a recording.
+    init(clients allClients: Set<String>, visibleWindow anyWindow: Bool, visibleMainWindow mainWindow: Bool,
+         presentable: Bool = true) {
+        let clients = presentable ? allClients : allClients.intersection(["fans", "recording"])
+        let visibleWindow = anyWindow && presentable
+        let visibleMainWindow = mainWindow && presentable
         let processPopup = !clients.isDisjoint(with: ["cpuMenu", "memoryMenu"])
         let popup = !clients.isDisjoint(with: ["cpuMenu", "memoryMenu", "driveMenu", "gpuMenu", "batteryMenu", "sensorsMenu", "networkMenu", "menu", "temperatureMenu", "fanMenu"])
         let section = clients.contains("section") && visibleMainWindow
@@ -25,6 +34,8 @@ nonisolated struct MonitorDemand {
         network = details || !clients.isDisjoint(with: ["networkMenu", "networkMenuBar"])
         sampling = popup || preloadsProcesses || network || !clients.isDisjoint(with: ["fans", "recording", "menuBar", "driveMenuBar", "gpuMenuBar", "batteryMenuBar", "sensorMenuBar", "sensorsMenuBar"])
             || (visibleWindow && !clients.isEmpty)
+        temperatures = popup || (visibleWindow && !clients.isEmpty)
+            || !clients.isDisjoint(with: ["fans", "recording", "sensorMenuBar"])
     }
 }
 
@@ -79,8 +90,11 @@ final class SystemMonitorViewModel {
     private(set) var peakCPU: Double = 0
     private(set) var peakMemory: Double = 0
     private(set) var isRecording = false
-    private(set) var logRecords: [MonitorLogRecord] = []
-    static let logLimit = 1_800
+    /// One reading a second, so a recording keeps its last 30 minutes.
+    nonisolated static let logLimit = 1_800
+    private(set) var recordingLog = MonitorLog(limit: SystemMonitorViewModel.logLimit)
+    /// The recording, oldest first.
+    var logRecords: [MonitorLogRecord] { recordingLog.records }
     var processSort: ProcessSort = .cpu
     var processToQuit: ProcessUsage?
     /// Set to scroll System Monitor to the process list (used by the screenshot tour).
@@ -94,12 +108,20 @@ final class SystemMonitorViewModel {
     /// (switching sections quickly) can appear before the copy it replaces has disappeared.
     @ObservationIgnored private var clients: [String: Int] = [:]
     @ObservationIgnored private var windowObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var workspaceObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private let workspaceNotifications: NotificationCenter
+    @ObservationIgnored private var screensAsleep = false
+    @ObservationIgnored private var sessionInactive = false
+    /// Whether anyone can see readings: the displays are awake and this user's session is in front.
+    var isPresentable: Bool { !screensAsleep && !sessionInactive }
     private let processApplications: any ProcessApplicationControlling
     @ObservationIgnored private let batteryHistoryStore: (any BatteryChargeHistoryStoring)?
     @ObservationIgnored private let batteryHistoryReader: (any BatteryChargeHistoryReading)?
     @ObservationIgnored private let networkUsageStore: (any NetworkUsageStoring)?
     @ObservationIgnored private var lastNetworkUsageSave: Date?
     @ObservationIgnored private var networkUsageNeedsSave = false
+    @ObservationIgnored private var lastBatteryHistorySave: Date?
+    @ObservationIgnored private var batteryHistoryNeedsSave = false
     @ObservationIgnored private var batteryHistoryTask: Task<Void, Never>?
     @ObservationIgnored private var lastBatteryHistoryRefresh: Date?
     @ObservationIgnored private var lastBatteryReading: Date?
@@ -108,6 +130,7 @@ final class SystemMonitorViewModel {
     /// When the charts last got a reading of each kind, to tell a pause from the next reading.
     @ObservationIgnored private var lastReading: Date?
     @ObservationIgnored private var lastNetworkRate: Date?
+    @ObservationIgnored private var lastLiveTemperatures: Date?
     @ObservationIgnored private var lastDetailedReading: Date?
     @ObservationIgnored private var lastPerformanceReading: Date?
     /// Readings more than this many seconds apart are not drawn as one continuous chart.
@@ -122,8 +145,10 @@ final class SystemMonitorViewModel {
          batteryHistoryStore: (any BatteryChargeHistoryStoring)? = nil,
          batteryHistoryReader: (any BatteryChargeHistoryReading)? = nil,
          networkUsageStore: (any NetworkUsageStoring)? = nil,
-         calendar: Calendar = .autoupdatingCurrent, now: @escaping () -> Date = { Date() }) {
+         calendar: Calendar = .autoupdatingCurrent, now: @escaping () -> Date = { Date() },
+         workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.processApplications = processApplications
+        self.workspaceNotifications = workspaceNotifications
         self.sampler = sampler
         self.batteryHistoryStore = batteryHistoryStore
         self.batteryHistoryReader = batteryHistoryReader
@@ -138,11 +163,15 @@ final class SystemMonitorViewModel {
     }
     isolated deinit {
         task?.cancel()
+        firstReading?.cancel()
         batteryHistoryTask?.cancel()
         if networkUsageNeedsSave { networkUsageStore?.save(networkUsage) }
+        if batteryHistoryNeedsSave { batteryHistoryStore?.save(chargeHistory.readings) }
         for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
+        for observer in workspaceObservers { workspaceNotifications.removeObserver(observer) }
     }
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var firstReading: Task<Void, Never>?
     /// Counts the reading loops started, so one that's ending knows whether another replaced it.
     @ObservationIgnored private var loopRevision = 0
     @ObservationIgnored private var isSamplingDetails = false
@@ -154,13 +183,35 @@ final class SystemMonitorViewModel {
         clients[client, default: 0] += 1
         watchWindows()
         updateSampling()
+        takeFirstReadingIfNeeded()
+    }
+
+    /// A window that can't be seen (covered, or behind a locked screen) starts no readings, so a
+    /// page opened there would show "Reading sensors…", or an old reading, until it's seen. Take
+    /// one reading for it instead, of what the page reads when it can be seen.
+    private func takeFirstReadingIfNeeded() {
+        guard firstReading == nil, !readingDemand.sampling else { return }
+        firstReading = Task { [weak self, sampler] in
+            // Asked for once the views appearing together (window, page, list) have all begun.
+            guard let request = self?.singleReadingRequest() else { return }
+            let reading = await sampler.sample(request: request)
+            guard let self, !Task.isCancelled else { return }
+            self.firstReading = nil
+            // A reading loop that started meanwhile has newer readings.
+            if !self.readingDemand.sampling { self.apply(reading) }
+        }
+    }
+
+    private func singleReadingRequest() -> MonitorReadRequest {
+        let shown = MonitorDemand(clients: Set(clients.keys), visibleWindow: true, visibleMainWindow: true)
+        return MonitorReadRequest(processes: false, details: shown.details, network: shown.network)
     }
 
     func end(_ client: String) {
         guard let count = clients[client] else { return }
         clients[client] = count > 1 ? count - 1 : nil
         updateSampling()
-        if !readingDemand.network { flushNetworkUsage() }
+        flushHistoriesNoLongerRead()
     }
 
     /// Keep the same live cadence for visible readings and menu-bar-only mode. Stop when no
@@ -220,8 +271,9 @@ final class SystemMonitorViewModel {
     }
 
     private var readingDemand: MonitorDemand {
-        MonitorDemand(clients: Set(clients.keys), visibleWindow: Self.hasVisibleWindow,
-                      visibleMainWindow: Self.hasVisibleMainWindow)
+        let visibility = windowVisibility()
+        return MonitorDemand(clients: Set(clients.keys), visibleWindow: visibility.window,
+                             visibleMainWindow: visibility.main, presentable: isPresentable)
     }
 
     /// Enabled CPU/memory items keep these rows fresh even before the first opening.
@@ -234,6 +286,11 @@ final class SystemMonitorViewModel {
 
     /// Whether any CachePop window (the main window or the menu bar panel) is on screen and not
     /// fully covered. The menu bar icon's own window is always there, so it doesn't count.
+    /// Whether any CachePop window, and the main window, can be seen. Replaced in tests.
+    @ObservationIgnored var windowVisibility: @MainActor () -> (window: Bool, main: Bool) = {
+        (SystemMonitorViewModel.hasVisibleWindow, SystemMonitorViewModel.hasVisibleMainWindow)
+    }
+
     private static var hasVisibleWindow: Bool {
         (NSApp?.windows ?? []).contains { window in
             window.isVisible && window.occlusionState.contains(.visible) && !window.className.contains("StatusBar")
@@ -256,13 +313,34 @@ final class SystemMonitorViewModel {
         }
         windowObservers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                                      object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.flushNetworkUsage() }
+            MainActor.assumeIsolated { self?.flushNetworkUsage(); self?.flushBatteryHistory() }
         })
+        let presentation = [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+                            NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification]
+        workspaceObservers = presentation.map { name in
+            workspaceNotifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.presentationChanged(name) }
+            }
+        }
+    }
+
+    /// Menu bar readings can't be seen while the displays sleep or another user's session is in
+    /// front, so only the fan heat check and a recording keep reading then.
+    private func presentationChanged(_ name: Notification.Name) {
+        switch name {
+        case NSWorkspace.screensDidSleepNotification: screensAsleep = true
+        case NSWorkspace.screensDidWakeNotification: screensAsleep = false
+        case NSWorkspace.sessionDidResignActiveNotification: sessionInactive = true
+        case NSWorkspace.sessionDidBecomeActiveNotification: sessionInactive = false
+        default: return
+        }
+        updateSampling()
+        flushHistoriesNoLongerRead()
     }
 
     private func tick(includeDetails: Bool) async {
         let snapshot = await sampler.sample(request: readRequest(
-            includeDetails: includeDetails, visibleMainWindow: Self.hasVisibleMainWindow))
+            includeDetails: includeDetails, visibleMainWindow: windowVisibility().main))
         guard !Task.isCancelled else { return }
         apply(snapshot)
     }
@@ -270,17 +348,28 @@ final class SystemMonitorViewModel {
     /// What the next reading should include, and how often to start the commands it needs.
     func readRequest(includeDetails: Bool, visibleMainWindow: Bool) -> MonitorReadRequest {
         let demand = readingDemand
-        let visible = visibleMainWindow && clients["monitorDetails"] != nil
-        let showsEnergy = clients["batteryMenu"] != nil || (visible && activePage == .battery)
+        // Nobody sees a menu's or page's list while the displays sleep.
+        let shown = isPresentable
+        let visible = shown && visibleMainWindow && clients["monitorDetails"] != nil
+        let showsEnergy = shown && (clients["batteryMenu"] != nil || (visible && activePage == .battery))
+        let showsGPUProcesses = shown && (clients["gpuMenu"] != nil || (visible && activePage == .gpu))
         return MonitorReadRequest(
             processes: demand.processes, details: includeDetails,
-            gpuProcesses: clients["gpuMenu"] != nil || clients["gpuMenuBar"] != nil || (visible && activePage == .gpu),
+            gpuProcesses: showsGPUProcesses || (shown && clients["gpuMenuBar"] != nil),
             // Only the Drive page lists these, and reading them means asking about every process.
             driveProcesses: visible && activePage == .drive,
-            energyProcesses: showsEnergy || clients["batteryMenuBar"] != nil,
+            energyProcesses: showsEnergy || (shown && clients["batteryMenuBar"] != nil),
             network: demand.network,
+            // Auto Boost's GPU rules, while the fans are held.
+            gpuTemperatures: clients["fans"] != nil,
+            // Frequencies, power and display activity: the CPU and GPU popups and System Monitor.
+            performance: shown && (clients["cpuMenu"] != nil || clients["gpuMenu"] != nil || visible),
+            temperatures: demand.temperatures,
+            // Volumes and drive health: the Drive popup, kept ready by its item, and System Monitor.
+            environment: shown && (clients["driveMenu"] != nil || clients["driveMenuBar"] != nil || visible),
             processInterval: demand.processView ? MonitorReadRequest.visibleProcessInterval : MonitorReadRequest.backgroundProcessInterval,
-            energyInterval: showsEnergy ? MonitorReadRequest.visibleEnergyInterval : MonitorReadRequest.backgroundEnergyInterval
+            energyInterval: showsEnergy ? MonitorReadRequest.visibleEnergyInterval : MonitorReadRequest.backgroundEnergyInterval,
+            gpuProcessInterval: showsGPUProcesses ? MonitorReadRequest.visibleProcessInterval : MonitorReadRequest.backgroundInterval
         )
     }
 
@@ -291,9 +380,7 @@ final class SystemMonitorViewModel {
         var usage = networkUsage
         if usage.record(snapshot.networkReading, at: now, calendar: historyCalendar) { networkUsageNeedsSave = true }
         networkUsage = usage
-        if networkUsageNeedsSave, lastNetworkUsageSave.map({ now.timeIntervalSince($0) >= 30 || now < $0 }) ?? true {
-            flushNetworkUsage()
-        }
+        if networkUsageNeedsSave, Self.isSaveDue(after: lastNetworkUsageSave, at: now) { flushNetworkUsage() }
         if snapshot.cpu.total > peakCPU { peakCPU = snapshot.cpu.total }
         if snapshot.memory.usedFraction > peakMemory { peakMemory = snapshot.memory.usedFraction }
         for sensor in snapshot.temperatures.sensors {
@@ -301,10 +388,7 @@ final class SystemMonitorViewModel {
                 sensorMaximums[sensor.id] = sensor.celsius
             }
         }
-        if isRecording {
-            logRecords.append(MonitorLogRecord(snapshot: snapshot))
-            if logRecords.count > Self.logLimit { logRecords.removeFirst() }
-        }
+        if isRecording { recordingLog.append(MonitorLogRecord(snapshot: snapshot)) }
         // Only on a change, so views showing heat aren't invalidated on every reading.
         let thermal = ProcessInfo.processInfo.thermalState
         if thermalState != thermal { thermalState = thermal }
@@ -315,14 +399,17 @@ final class SystemMonitorViewModel {
         if let battery = snapshot.battery { append(Double(battery.percent) / 100, to: &batteryHistory) }
         var history = chargeHistory
         if history.record(percent: snapshot.battery?.percent, at: historyNow(), calendar: historyCalendar) {
+            // The chart's window moves every minute; only the readings themselves are saved.
+            if history.readings != chargeHistory.readings { batteryHistoryNeedsSave = true }
             chargeHistory = history
-            batteryHistoryStore?.save(history.readings)
         }
+        if batteryHistoryNeedsSave, Self.isSaveDue(after: lastBatteryHistorySave, at: now) { flushBatteryHistory() }
         if snapshot.battery != nil { refreshBatteryHistoryIfNeeded() }
         if let power = snapshot.electricalSensors.first(where: { $0.id == "PSTR" }) { append(power.value, to: &powerHistory) }
         if let frames = snapshot.performance.displayFramesPerSecond { append(frames, to: &displayFrameHistory) }
         if let watts = snapshot.performance.neuralWatts { append(watts, to: &neuralPowerHistory) }
-        if let chip = snapshot.temperatures.chip { append(chip, to: &temperatureHistory) }
+        // A reused reading would draw flat steps into the chart.
+        if snapshot.hasLiveTemperatures, let chip = snapshot.temperatures.chip { append(chip, to: &temperatureHistory) }
         if snapshot.hasNetworkReadings {
             append(snapshot.network.inPerSecond, to: &networkInHistory)
             append(snapshot.network.outPerSecond, to: &networkOutHistory)
@@ -383,6 +470,29 @@ final class SystemMonitorViewModel {
         lastNetworkUsageSave = historyNow()
     }
 
+    /// Totals and charge readings that are no longer being read are saved now, not 5 minutes later.
+    private func flushHistoriesNoLongerRead() {
+        let demand = readingDemand
+        if !demand.network { flushNetworkUsage() }
+        if !demand.details { flushBatteryHistory() }
+    }
+
+    /// Save new charge readings when detailed readings stop or the app exits.
+    func flushBatteryHistory() {
+        guard batteryHistoryNeedsSave else { return }
+        batteryHistoryStore?.save(chargeHistory.readings)
+        batteryHistoryNeedsSave = false
+        lastBatteryHistorySave = historyNow()
+    }
+
+    /// Each save rewrites CachePop's whole preferences file, so totals and charge readings are
+    /// saved at most this often while readings go on, and again when they stop or CachePop quits.
+    static let saveInterval: TimeInterval = 300
+
+    private static func isSaveDue(after last: Date?, at now: Date) -> Bool {
+        last.map { now.timeIntervalSince($0) >= saveInterval || now < $0 } ?? true
+    }
+
     /// Imports macOS's readings after launch, and after a gap in our own (such as sleep), at most
     /// once an hour. While CachePop records every minute the log has nothing to add, and reading
     /// it takes seconds of CPU time. Never slows the live sampler.
@@ -402,7 +512,8 @@ final class SystemMonitorViewModel {
             var restored = self.chargeHistory
             if restored.merge(readings, at: self.historyNow(), calendar: self.historyCalendar) {
                 self.chargeHistory = restored
-                self.batteryHistoryStore?.save(restored.readings)
+                self.batteryHistoryNeedsSave = true
+                self.flushBatteryHistory()
             }
             self.batteryHistoryTask = nil
         }
@@ -416,9 +527,9 @@ final class SystemMonitorViewModel {
 
     func startRecording() {
         guard !isRecording else { return }
-        logRecords = []
+        recordingLog.removeAll()
         isRecording = true
-        if let snapshot { logRecords.append(MonitorLogRecord(snapshot: snapshot)) }
+        if let snapshot { recordingLog.append(MonitorLogRecord(snapshot: snapshot)) }
         begin("recording")
     }
 
@@ -443,7 +554,10 @@ final class SystemMonitorViewModel {
             return last.map { now.timeIntervalSince($0) > Self.chartGap } ?? false
         }
         if resumes(&lastReading) {
-            cpuHistory = []; memoryHistory = []; memoryPressureHistory = []; swapHistory = []; temperatureHistory = []
+            cpuHistory = []; memoryHistory = []; memoryPressureHistory = []; swapHistory = []
+        }
+        if snapshot.hasLiveTemperatures, resumes(&lastLiveTemperatures) {
+            temperatureHistory = []
         }
         if snapshot.hasNetworkReadings, resumes(&lastNetworkRate) {
             networkInHistory = []; networkOutHistory = []

@@ -53,7 +53,7 @@ private struct CleanUpStartView: View {
         let free = ByteSize.parts(disk.availableBytes)
         FeatureIntroScreen(
             points: CleanupGroupKind.allCases.map {
-                FeatureIntroPoint(symbolName: $0.symbolName, title: $0.title, subtitle: $0.scanDescription)
+                FeatureIntroPoint(symbolName: $0.tileSymbolName, title: $0.title, subtitle: $0.scanDescription, style: $0.style)
             },
             pointsTitle: "What the scan covers"
         ) {
@@ -125,7 +125,7 @@ private struct CleanUpScanningView: View {
                 }
             }
             Button("Stop", action: model.cancelScan)
-                .secondaryAction()
+                .stopAction()
                 .keyboardShortcut(.cancelAction)
                 .padding(.vertical, AppTheme.Spacing.m)
         }
@@ -134,13 +134,13 @@ private struct CleanUpScanningView: View {
     private var content: some View {
         VStack(spacing: AppTheme.Spacing.l) {
             ZStack {
-                // Each completed category fills one arc.
-                ForEach(Array(CleanupGroupKind.allCases.enumerated()), id: \.element) { index, kind in
-                    let count = Double(CleanupGroupKind.allCases.count)
+                // Each completed category fills one arc, in its icon's colour.
+                ForEach(Array(model.scope.kinds.enumerated()), id: \.element) { index, kind in
+                    let count = Double(model.scope.kinds.count)
                     let isDone = model.finishedGroups[kind] != nil
                     Circle()
                         .trim(from: Double(index) / count + 0.02, to: Double(index + 1) / count - 0.02)
-                        .stroke(kind.hue.solid.opacity(isDone ? 1 : 0.22),
+                        .stroke(kind.style.tint.opacity(isDone ? 1 : 0.22),
                                 style: StrokeStyle(lineWidth: 12, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(AppTheme.Motion.standard, value: isDone)
@@ -164,7 +164,7 @@ private struct CleanUpScanningView: View {
             }
 
             VStack(spacing: 0) {
-                ForEach(Array(CleanupGroupKind.allCases.enumerated()), id: \.element) { index, kind in
+                ForEach(Array(model.scope.kinds.enumerated()), id: \.element) { index, kind in
                     if index > 0 { RowDivider(leadingInset: 48) }
                     ScanningRow(kind: kind, group: model.finishedGroups[kind])
                 }
@@ -182,7 +182,7 @@ private struct ScanningRow: View {
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            IconTile(symbolName: kind.symbolName, hue: kind.hue)
+            IconTile(symbolName: kind.tileSymbolName, style: kind.style)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title)
@@ -372,7 +372,11 @@ private struct ResultRow: View {
 
     private var title: String {
         guard entry.item.actions.count > 1 else { return entry.item.title }
-        let verb = entry.action.id == "erase" ? "erased" : "deleted"
+        let verb = switch entry.action.id {
+        case "erase": "erased"
+        case "wipe": "wiped"
+        default: "deleted"
+        }
         return "\(entry.item.title) — \(verb)"
     }
 

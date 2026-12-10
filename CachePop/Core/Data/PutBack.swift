@@ -19,7 +19,9 @@ nonisolated enum PutBack {
                 || (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
         }
         var outcome = Outcome()
-        for item in items {
+        // Last moved, first back: a folder that held something moved before it must be in place
+        // before that goes back into it, or putting the folder back finds its place taken.
+        for item in items.reversed() {
             guard exists(item.trashed) else {
                 outcome.failures.append("\(item.original.lastPathComponent) is no longer in the Trash.")
                 continue
@@ -39,6 +41,9 @@ nonisolated enum PutBack {
                 outcome.failures.append("\(item.original.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        // Reported in the order they were moved.
+        outcome.restored.reverse()
+        outcome.failures.reverse()
         return outcome
     }
 }

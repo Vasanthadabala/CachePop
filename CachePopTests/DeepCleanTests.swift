@@ -173,7 +173,7 @@ struct ProjectBuildTests {
         let group = await ProjectBuildScanner.scan(await fixture.context(fixture.environment()))
 
         #expect(Set(group.items.map(\.title)) == ["Timer", "Shop"])
-        #expect(group.items.allSatisfy { $0.inUseCheck == .projectBuilds })
+        #expect(group.items.allSatisfy { $0.inUseCheck.isProjectBuilds })
     }
 
     @Test func projectBuildsNeverStartTicked() {
@@ -569,39 +569,158 @@ struct SmartScanTests {
         #expect(Set(AppSection.navigation.map(\.shortcut.character)).count == AppSection.navigation.count)
     }
 
-    @Test func oneScanFillsInTheSectionsAndCountsOnlyWhatIsTicked() async throws {
+    @Test func aQuickScanLooksOnlyAtAppCachesAndLogs() async throws {
         let h = try Harness()
         let model = h.model
         try h.fixture.file("Library/Caches/com.example.app/data", bytes: 400_000)
+        try h.fixture.file("Library/Logs/old.log", bytes: 50_000, modified: daysAgo(40))
+        // Deeper things a quick scan leaves to their own sections, and things that don't come back.
         try h.fixture.file("Downloads/Film.mkv", bytes: 900_000)
-        try h.fixture.file("Movies/Recording.mov", bytes: 3_000_000)
-        model.settings.largeFileMinimumMB = 1
+        try h.fixture.file(".Trash/thrown-away.zip", bytes: 700_000)
+        try h.fixture.file("Library/Developer/Xcode/DerivedData/App-abcdefghijklmnopqrstuvwxyzab/Build/product", bytes: 800_000)
+        try h.fixture.file("Projects/Web/package.json", bytes: 100)
+        try h.fixture.file("Projects/Web/node_modules/react/index.js", bytes: 600_000)
         #expect(model.section == .smartScan && model.smartScan.phase == .idle)
+        #expect(model.smartScan.tiles.allSatisfy { $0.state == .waiting && !$0.hasDetails })
 
         model.smartScan.scan()
-        #expect(model.smartScan.phase == .scanning)
-        #expect(model.smartScan.steps == [.junk, .apps, .largeFiles], "A fixture home raises no access questions")
+        #expect(model.smartScan.phase == .scanning && model.cleanUp.scope == .quick)
         try await waitFor { model.smartScan.phase == .results }
 
         let scan = model.smartScan
-        #expect(scan.progress == 1)
-        #expect(scan.safeToCleanBytes == model.cleanUp.selectedBytes && scan.safeToCleanBytes >= 400_000)
-        #expect(scan.junkFoundBytes > scan.safeToCleanBytes, "Downloads are found, but never ticked")
-        #expect(scan.toReviewBytes >= 900_000 + 3_000_000)
-        #expect(scan.summary(for: .cleanUp).hasFindings && scan.summary(for: .largeFiles).hasFindings)
+        #expect(model.cleanUp.result.groups.map(\.kind) == [.general], "One category, nothing deep")
+        #expect(Set(model.cleanUp.result.allItems.map(\.id)) == ["general.appCaches", "general.logs"],
+                "No Trash: only what comes back by itself")
+        #expect(scan.safeToCleanBytes == model.cleanUp.selectedBytes && scan.safeToCleanBytes >= 450_000)
+        #expect(scan.junkFoundBytes < 600_000, "Downloads, derived data and project builds aren't counted")
         #expect(model.sidebarStatus(for: .smartScan).subtitle.contains("safe to clean"))
 
-        // Looking at another section doesn't throw the results away; visiting one and leaving it does.
+        let caches = try #require(scan.tiles.first { $0.id == "apps" })
+        #expect(caches.state == .found && caches.bytes >= 400_000 && caches.selection == .on)
+        #expect(scan.tiles.first { $0.id == "web" }?.state == .nothing)
+
+        // A tile opens what it found on this page; one with nothing behind it doesn't open.
+        scan.open(try #require(scan.tiles.first { $0.id == "web" }))
+        #expect(scan.openedTileID == nil)
+        scan.open(caches)
+        #expect(scan.openedItems.map(\.id) == ["general.appCaches"] && model.section == .smartScan)
+        // Unticking part of it there is the same choice Clean Up holds.
+        let item = try #require(scan.openedItems.first)
+        model.cleanUp.setSelected(item, false)
+        #expect(scan.tiles.first { $0.id == "apps" }?.selection == .off)
+        #expect(scan.safeToCleanBytes < 400_000)
+        model.cleanUp.setSelected(item, true)
+
+        // Looking at another section closes the details but keeps the results.
         model.section = .systemMonitor
         model.section = .smartScan
-        #expect(scan.phase == .results && model.cleanUp.phase == .review)
-        model.section = .cleanUp
-        #expect(model.cleanUp.phase == .review, "Review opens on what the scan found")
-        model.section = .smartScan
-        #expect(model.cleanUp.phase == .start)
+        #expect(scan.phase == .results && scan.openedTileID == nil)
 
-        scan.startOver()
-        #expect(scan.phase == .idle && !model.apps.hasScanned && model.largeFiles.phase == .start)
+        // Clean Up shows the same quick result, and its own scan covers everything.
+        model.section = .cleanUp
+        #expect(model.cleanUp.phase == .review && model.cleanUp.scope == .quick)
+        model.cleanUp.scan()
+        #expect(model.cleanUp.scope == .everything)
+        try await waitFor { model.cleanUp.phase == .review }
+        #expect(model.cleanUp.result.groups.map(\.kind) == CleanupGroupKind.allCases)
+        #expect(model.cleanUp.result.allItems.contains { $0.id == "general.trash" })
+        model.section = .smartScan
+        #expect(scan.phase == .idle && model.cleanUp.scope == .everything)
+    }
+
+    @Test func everythingAQuickScanFindsIsOnOneOfFourTiles() async throws {
+        let h = try Harness()
+        let model = h.model
+        try h.fixture.file("Library/Caches/com.example.app/data", bytes: 400_000)
+        // A browser's caches are web caches, like the ones a web-based app keeps.
+        try h.fixture.file("Library/Caches/Google/Chrome/Default/Cache/data_1", bytes: 300_000)
+        try h.fixture.file("Library/Caches/Firefox/Profiles/main/cache2/entry", bytes: 200_000)
+        try h.fixture.file("Library/Application Support/Slack/Cache/Cache_Data/x", bytes: 150_000)
+        try h.fixture.file("Library/Application Support/Slack/Local Storage/leveldb", bytes: 100)
+        try h.fixture.file("Library/Logs/old.log", bytes: 50_000, modified: daysAgo(40))
+        // Mail's copies of opened attachments are left to a full scan.
+        try h.fixture.file("Library/Containers/com.apple.mail/Data/Library/Mail Downloads/AAA/invoice.pdf", bytes: 250_000)
+
+        model.smartScan.scan()
+        try await waitFor { model.smartScan.phase == .results }
+        let scan = model.smartScan
+
+        #expect(scan.tiles.map(\.id) == ["apps", "web", "macOS", "logs"])
+        let found = model.cleanUp.result.allItems
+        #expect(Set(found.map(\.id)) == ["general.appCaches", "general.browserCaches", "general.appWebCaches", "general.logs"])
+        #expect(found.first { $0.id == "general.appCaches" }?.entries.count == 1, "Browsers aren't listed with apps")
+        #expect(found.first { $0.id == "general.browserCaches" }?.entries.count == 2)
+
+        let web = try #require(scan.tiles.first { $0.id == "web" })
+        #expect(web.state == .found && web.bytes >= 650_000 && web.selection == .on && web.caption == "2 items")
+        #expect(scan.tiles.first { $0.id == "apps" }?.caption == "1 app")
+        #expect(scan.tiles.first { $0.id == "macOS" }?.state == .nothing)
+        #expect(scan.tiles.first { $0.id == "logs" }?.state == .found)
+
+        // Nothing the scan would clean is off the page.
+        var shown: [String] = []
+        for tile in scan.tiles where tile.hasDetails {
+            scan.open(tile)
+            shown += scan.openedItems.map(\.id)
+        }
+        #expect(shown.sorted() == found.map(\.id).sorted())
+        scan.openedTileID = "web"
+        #expect(Set(scan.openedItems.map(\.id)) == ["general.browserCaches", "general.appWebCaches"])
+
+        // Unticking one of the two leaves the tile partly ticked.
+        model.cleanUp.setSelected(try #require(scan.openedItems.first), false)
+        #expect(scan.tiles.first { $0.id == "web" }?.selection == .mixed)
+
+        // A full scan of the same Mac does list Mail's attachments.
+        model.section = .cleanUp
+        model.cleanUp.scan()
+        try await waitFor { model.cleanUp.phase == .review && model.cleanUp.scope == .everything }
+        #expect(model.cleanUp.result.allItems.contains { $0.id == "general.mailAttachments" })
+    }
+
+    @Test func browsersAreToldFromOtherApps() {
+        #expect(["Google Chrome", "Chrome", "com.google.Chrome", "BraveSoftware", "Brave Browser", "Firefox", "org.mozilla.firefox",
+                 "Microsoft Edge", "com.microsoft.edgemac", "Arc", "company.thebrowser.Browser", "Opera", "com.vivaldi.Vivaldi",
+                 "Safari"].allSatisfy(AppCacheOwnership.isBrowser))
+        #expect(!["Slack", "com.spotify.client", "com.google.android.studio", "Claude", "Archive Utility", "org.mozilla.thunderbird",
+                  "Operator"].contains(where: AppCacheOwnership.isBrowser))
+    }
+
+    @Test func aQuickScanNeverAsksToolsOrListsWhatGoesForGood() async throws {
+        let fixture = try Fixture()
+        try fixture.file("Library/Caches/com.example.app/data", bytes: 400_000)
+        try fixture.file(".Trash/thrown-away.zip", bytes: 700_000)
+        let runner = FakeCommandRunner { _ in CommandOutput(status: 0, stdout: "2026-11-01-101530\n", stderr: "") }
+        let engine = CleanupEngine(env: fixture.environment(runner: runner))
+
+        let quick = await engine.scan(settings: CleanupSettings(scope: .quick))
+
+        #expect(quick.groups.map(\.kind) == [.general])
+        #expect(quick.allItems.map(\.id) == ["general.appCaches"])
+        #expect(quick.allItems.allSatisfy { CleanupScanScope.quick.includes($0) })
+        #expect(runner.calls.isEmpty, "No tmutil, simctl or brew: nothing slow, nothing deep")
+
+        let trash = CleanupItem(id: "general.trash", group: .general, title: "Trash", explanation: "", sizeBytes: 1,
+                                actions: [CleanupAction(id: "empty", title: "", operation: .deleteContents([]),
+                                                        regeneration: .permanent, explanation: "")],
+                                isRecommended: false)
+        #expect(!CleanupScanScope.quick.includes(trash) && CleanupScanScope.everything.includes(trash))
+        #expect(CleanupScanScope.quick.kinds == [.general] && CleanupScanScope.everything.kinds == CleanupGroupKind.allCases)
+    }
+
+    @Test func aFullCleanSeenFromSmartScanShowsNoTiles() async throws {
+        let h = try Harness()
+        let model = h.model
+        try h.fixture.file("Library/Developer/Xcode/DerivedData/App-abcdefghijklmnopqrstuvwxyzab/Build/product", bytes: 800_000)
+        model.section = .cleanUp
+        model.cleanUp.scan()
+        try await waitFor { model.cleanUp.phase == .review }
+        model.cleanUp.confirmClean()
+        // Opened while Clean Up's own clean is still running or just finished.
+        model.section = .smartScan
+        try await waitFor { model.cleanUp.phase == .done || model.cleanUp.phase == .start }
+        #expect(model.smartScan.tiles.allSatisfy { !$0.hasDetails }, "A full scan's findings aren't a quick scan's")
+        #expect(model.smartScan.tiles.count == SmartScanViewModel.Category.allCases.count)
     }
 
     @Test func cleaningFromSmartScanGoesThroughCleanUpsConfirmation() async throws {
@@ -616,8 +735,10 @@ struct SmartScanTests {
         model.cleanUp.confirmClean()
         try await waitFor { model.smartScan.phase == .done }
         #expect(!h.fixture.exists("Library/Caches/com.example.app/data"))
-        #expect(model.smartScan.summary(for: .cleanUp).caption == "Freed just now")
+        #expect(model.smartScan.freedBytes >= 0 && model.cleanUp.report != nil)
         #expect(model.history.records.count == 1)
+        model.smartScan.startOver()
+        #expect(model.smartScan.phase == .idle && model.cleanUp.scope == .everything)
     }
 
     @Test func stoppingAScanReturnsToTheEmptyPage() async throws {

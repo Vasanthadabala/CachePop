@@ -22,7 +22,7 @@ final class FileActionService: FileActionPerforming {
                 autoreleasepool {
                     let url = URL(fileURLWithPath: path)
                     if let expected = reviewed[path], !expected.matches(url) {
-                        errors.append(.changedSinceScan(path))
+                        errors.append(Self.reviewError(for: path))
                         return
                     }
 
@@ -41,7 +41,7 @@ final class FileActionService: FileActionPerforming {
                     do {
                         // Size measurement can take time. Check again immediately before the move.
                         if let expected = reviewed[path], !expected.matches(url) {
-                            errors.append(.changedSinceScan(path))
+                            errors.append(Self.reviewError(for: path))
                             return
                         }
                         var resulting: NSURL?
@@ -65,6 +65,13 @@ final class FileActionService: FileActionPerforming {
 
             return FileActionResult(bytesFreed: bytesFreed, itemsRemoved: itemsRemoved, errors: errors, trashed: trashed)
         }.value
+    }
+
+    /// Why a reviewed file no longer matches its review: nothing is at the path any more (it was
+    /// removed after the scan), or something else is.
+    nonisolated static func reviewError(for path: String) -> FileActionError {
+        var info = stat()
+        return lstat(path, &info) != 0 && errno == ENOENT ? .notFound(path) : .changedSinceScan(path)
     }
 
     /// Total allocated size of a file, or the recursive size of a directory.

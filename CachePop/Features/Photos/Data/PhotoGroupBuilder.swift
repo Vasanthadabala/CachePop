@@ -6,13 +6,23 @@ nonisolated struct PhotoGroupBuilder<Feature> {
     private var neighbours: [(group: Int, date: Date, feature: Feature)] = []
     private var analyzedCount = 0
 
+    /// Shots still held, for tests.
+    var retainedPhotoCount: Int { groups.reduce(0) { $0 + $1.count } }
+
     mutating func append(_ photo: AnalyzedPhoto, feature: Feature?, distance: (Feature, Feature) -> Float?) {
         analyzedCount += 1
         guard let date = photo.date, let feature else {
-            groups.append([photo])
+            // Never grouped, so only kept for a problem. An empty slot keeps the order.
+            groups.append(photo.issue == nil ? [] : [photo])
             return
         }
-        neighbours.removeAll { date.timeIntervalSince($0.date) > PhotoAnalyzer.similarWindow }
+        var expired: [Int] = []
+        neighbours.removeAll { neighbour in
+            let isExpired = date.timeIntervalSince(neighbour.date) > PhotoAnalyzer.similarWindow
+            if isExpired { expired.append(neighbour.group) }
+            return isExpired
+        }
+        expired.forEach { releaseIfLone($0) }
 
         var matches: [Int: (count: Int, largestDistance: Float)] = [:]
         for previous in neighbours {
@@ -33,7 +43,14 @@ nonisolated struct PhotoGroupBuilder<Feature> {
         if group == groups.count { groups.append([]) }
         groups[group].append(photo)
         neighbours.append((group, date, feature))
-        if neighbours.count > PhotoAnalyzer.neighbours { neighbours.removeFirst() }
+        if neighbours.count > PhotoAnalyzer.neighbours { releaseIfLone(neighbours.removeFirst().group) }
+    }
+
+    /// A group that has lost a feature print can't take another shot. A lone shot without a
+    /// problem would be dropped by `finish`; dropping it now keeps a library's worth of shots
+    /// from being held until the scan ends.
+    private mutating func releaseIfLone(_ group: Int) {
+        if groups[group].count == 1, groups[group][0].issue == nil { groups[group] = [] }
     }
 
     mutating func finish() -> PhotoScanResult {

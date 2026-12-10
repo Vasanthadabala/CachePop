@@ -90,8 +90,14 @@ final class AppModel {
             let previous = oldValue ?? .home
             guard previous != (section ?? .home) else { return }
             resetSection(previous)
-            // Back on Clean Up while its clean or Put Back still runs: keep the result on screen.
-            if (section ?? .home) == .cleanUp { cleanUp.cancelPendingReset() }
+            // Back on a page while its clean, Put Back, uninstall or switch still runs: keep
+            // what it shows when it finishes on screen.
+            switch section ?? .home {
+            case .cleanUp: cleanUp.cancelPendingReset()
+            case .apps: apps.cancelPendingReset()
+            case .loginItems: loginItems.cancelPendingReset()
+            default: break
+            }
         }
     }
     let settings: AppSettings
@@ -166,10 +172,11 @@ final class AppModel {
         maintenance = MaintenanceViewModel(runner: maintenanceRunner ?? LiveMaintenanceRunner())
         maintenance.saveLastRun = { [settings] in settings.maintenanceLastRun = $0 }
         maintenance.savedLastRun = { [settings] in settings.maintenanceLastRun }
-        // Scanning personal folders asks for access to each of them unless Full Disk Access
-        // is on, so Smart Scan only does it when nothing would be asked.
-        smartScan = SmartScanViewModel(cleanUp: cleanUp, largeFiles: largeFiles, apps: apps,
-                                       canScanPersonalFolders: { !usesLiveHome || PermissionsManager.shared.hasFullDiskAccess })
+        smartScan = SmartScanViewModel(cleanUp: cleanUp)
+
+        // One password prompt at a time across the app.
+        maintenance.isPasswordPromptOpenElsewhere = { [weak loginItems] in loginItems?.isAskingForPassword ?? false }
+        loginItems.isPasswordPromptOpenElsewhere = { [weak maintenance] in maintenance?.isAskingForPassword ?? false }
 
         // While fans are on a fixed speed, keep reading temperatures so heat releases them.
         // Weak both ways: each view model's callback would otherwise keep the other alive.
@@ -190,8 +197,12 @@ final class AppModel {
         cleanUp.onAlwaysSkip = { [settings] item in settings.neverClean(item: item) }
         largeFiles.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         photos.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
+        // A scan's freed buffers stay resident until the allocator is asked to let them go.
+        largeFiles.releaseUnusedMemory = { await MemoryResources.releaseUnusedPages() }
+        photos.releaseUnusedMemory = { await MemoryResources.releaseUnusedPages() }
         // Photos skips the user's Never Clean folders, like Clean Up and Large Files.
         photos.neverCleanFolders = { [settings] in settings.neverCleanFolders }
+        apps.neverCleanFolders = { [settings] in settings.neverCleanFolders }
         apps.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in
@@ -318,15 +329,21 @@ final class AppModel {
         case .apps: apps.resetForNavigation()
         case .loginItems: loginItems.resetForNavigation()
         case .maintenance: maintenance.resetForNavigation()
-        // Smart Scan shows where the other sections stand. They keep what its scan found until
-        // they're visited and left, so coming back here still shows it.
-        case .smartScan: break
+        // Smart Scan shows what Clean Up's quick scan found, which Clean Up keeps until it is
+        // visited and left: coming back here still shows it. Only the open details and the
+        // clean's confirmation close.
+        case .smartScan:
+            smartScan.openedTileID = nil
+            cleanUp.isConfirming = false
         case .systemMonitor:
             monitor.activePage = .cpu
             monitor.processToQuit = nil
             monitor.processSort = .cpu
             monitor.scrollToProcesses = false
-        case .settings: settings.selectedTab = .general
+        case .settings:
+            settings.selectedTab = .general
+            // Smart Scan's results were found under the old log age or download size.
+            cleanUp.discardResultsIfSettingsChanged(settings.cleanupSettings)
         }
     }
 
@@ -424,13 +441,19 @@ final class AppModel {
         case .photos:
             if photos.phase != .scanning { photos.scan() }
         case .diskUsage:
-            diskUsage.rescan()
+            // Held down, ⌘R repeats: each one started the measuring over. While the folder shown
+            // is being measured, that's already what ⌘R asks for.
+            guard !diskUsage.isMeasuringCurrent else { break }
+            // Inside a folder, measure that folder again rather than starting from the top.
+            if diskUsage.path.isEmpty { diskUsage.rescan() } else { diskUsage.remeasureCurrent() }
         case .systemMonitor:
             break
         case .apps:
             apps.scan()
         case .loginItems:
-            loginItems.scan()
+            // Held down, ⌘R repeats: each new scan replaced the last, whose launchctl calls
+            // ran on regardless. A scan that's under way is already reading what ⌘R asks for.
+            if !loginItems.isScanning { loginItems.scan() }
         case .maintenance, .settings:
             break
         }

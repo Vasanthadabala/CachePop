@@ -134,10 +134,38 @@ struct RollingBatteryHistoryTests {
         for _ in 0..<10 { model.apply(snapshot) }
         #expect(store.saves == 1)
         #expect(model.chargeHistory.readings.count == 2)
+        // Each save rewrites the preferences file, so new minutes are saved every 5 minutes.
+        now = now.addingTimeInterval(60)
+        model.apply(snapshot)
+        #expect(store.saves == 1)
+        #expect(model.chargeHistory.readings.count == 3)
+        now = now.addingTimeInterval(240)
+        model.apply(snapshot)
+        #expect(store.saves == 2)
+        #expect(store.readings.count == 4)
+        // And whatever is new when readings stop or CachePop quits.
         now = now.addingTimeInterval(60)
         model.apply(snapshot)
         #expect(store.saves == 2)
-        #expect(store.readings.count == 3)
+        model.flushBatteryHistory()
+        #expect(store.saves == 3)
+        #expect(store.readings.count == 5)
+    }
+
+    @MainActor @Test func aMacWithoutABatteryNeverSavesItsEmptyHistory() {
+        let c = calendar()
+        var now = date(calendar: c)
+        let store = BatteryHistoryTestStore(readings: [])
+        let model = SystemMonitorViewModel(sampler: BatteryHistoryTestSampler(),
+                                          processor: ProcessorIdentity(name: "Fixture", performanceCores: 1, efficiencyCores: 1, topology: [:]),
+                                          processApplications: BatteryHistoryTestProcesses(), batteryHistoryStore: store,
+                                          calendar: c, now: { now })
+        for _ in 0..<20 {
+            model.apply(SystemSnapshot())
+            now = now.addingTimeInterval(60)
+        }
+        model.flushBatteryHistory()
+        #expect(store.saves == 0, "Only the chart's window moved")
     }
 
     @MainActor @Test func systemImportMergesWithNewLiveReadingsAndRunsAtMostHourly() async throws {

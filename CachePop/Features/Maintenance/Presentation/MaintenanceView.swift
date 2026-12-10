@@ -1,21 +1,30 @@
 import SwiftUI
 
-/// A short list of specific fixes. Each card says what the job does, when it's worth running
-/// and what you'll notice afterwards, so nothing here is run "just in case".
+/// A short list of specific fixes: a name, one line saying when to use it, and a Run button.
+/// What each one does, and what follows, is in its tooltip, so the page itself stays quiet.
 struct MaintenanceView: View {
     @Bindable var model: MaintenanceViewModel
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
-                intro
-                    .revealOnAppear(0)
-
-                VStack(spacing: AppTheme.Spacing.m) {
-                    ForEach(model.tasks) { card($0) }
+            VStack(spacing: 0) {
+                ForEach(Array(model.tasks.enumerated()), id: \.element.id) { index, task in
+                    if index > 0 { RowDivider(leadingInset: MaintenanceRow.textInset) }
+                    let isWaiting = model.isWaitingForPrompt(task)
+                    MaintenanceRow(
+                        task: task,
+                        iconStyle: AppTheme.Modules.iconStyle(at: index, on: AppTheme.Modules.maintenance),
+                        state: model.state(for: task),
+                        lastRun: model.lastRun[task.id],
+                        isLocked: model.isBusy || isWaiting,
+                        waitingNote: isWaiting ? MaintenanceViewModel.waitingNote : nil,
+                        onRun: { model.request(task) }
+                    )
                 }
-                .revealOnAppear(1)
             }
+            .card()
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
+            .revealOnAppear(0)
             .padding(AppTheme.Spacing.xl)
             .frame(maxWidth: .infinity)
         }
@@ -30,130 +39,107 @@ struct MaintenanceView: View {
             Text(task.caution ?? "")
         }
     }
-
-    private func card(_ task: MaintenanceTask) -> some View {
-        MaintenanceCard(
-            task: task,
-            state: model.state(for: task),
-            lastRun: model.lastRun[task.id],
-            isLocked: model.isBusy,
-            onRun: { model.request(task) }
-        )
-    }
-
-    private var intro: some View {
-        HStack(alignment: .center, spacing: AppTheme.Spacing.l) {
-            IconTile(symbolName: AppSection.maintenance.tileSymbolName, size: 54, style: AppSection.maintenance.style)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Fixes for when something misbehaves")
-                    .font(AppTheme.Typography.largeTitle)
-                    .accessibilityAddTraits(.isHeader)
-                Text("macOS looks after itself, so none of these needs running on a schedule. Each one fixes a specific problem and says what you'll notice afterwards. Nothing here deletes your files.")
-                    .font(AppTheme.Typography.body)
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 20)
-        .card(radius: 20)
-    }
 }
 
-private struct MaintenanceCard: View {
+/// One fix on a line: its icon and name, when to use it, and its button.
+private struct MaintenanceRow: View {
     let task: MaintenanceTask
+    /// Each fix has its own colour, so one is quick to find again.
+    let iconStyle: ModuleStyle
     let state: MaintenanceViewModel.RunState
     let lastRun: Date?
     let isLocked: Bool
+    /// Why it can't run now: another section's password prompt is open.
+    var waitingNote: String?
     let onRun: () -> Void
+
+    private static let margin: CGFloat = 14
+    private static let icon: CGFloat = 32
+    private static let spacing: CGFloat = 12
+    /// Where the name starts, so the dividers start there too.
+    static let textInset = margin + icon + spacing
 
     @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-            HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-                IconTile(symbolName: task.symbolName, size: 36, tone: .accent)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title)
-                        .font(AppTheme.Typography.title2)
-                    Text(task.summary)
-                        .font(AppTheme.Typography.callout)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+        HStack(spacing: Self.spacing) {
+            IconTile(symbolName: task.symbolName, size: Self.icon, style: iconStyle)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title)
+                    .font(AppTheme.Typography.headline)
+                Text(line)
+                    .font(AppTheme.Typography.callout)
+                    .foregroundStyle(isFailure ? AppTheme.Status.warning : AppTheme.Colors.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                FactLine(label: "Use it when", text: task.whenToUse)
-                FactLine(label: "Afterwards", text: task.afterwards)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: AppTheme.Radius.medium, style: .continuous).fill(AppTheme.Colors.tile))
+            Spacer(minLength: AppTheme.Spacing.s)
 
-            HStack(spacing: AppTheme.Spacing.s) {
-                status
-                Spacer(minLength: AppTheme.Spacing.s)
+            mark
+                .frame(width: 16)
+
+            ZStack {
                 if state == .running {
                     Spinner(size: 14, color: moduleStyle.tint)
                 } else {
-                    Button(state == .done ? "Run Again" : "Run", action: onRun)
+                    Button("Run", action: onRun)
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                         .disabled(isLocked)
                         .accessibilityLabel("Run \(task.title)")
+                        .accessibilityHint(task.detail)
                 }
             }
+            // The spinner takes the button's place without moving the row.
+            .frame(minWidth: 52)
         }
-        .padding(AppTheme.Spacing.l)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .padding(.horizontal, Self.margin)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+        .hoverHighlight()
+        .help(tooltip)
         .animation(AppTheme.Motion.quick, value: state)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("maintenance.\(task.id.rawValue)")
     }
 
+    private var isFailure: Bool {
+        guard waitingNote == nil else { return false }
+        if case .failed = state { return true } else { return false }
+    }
+
+    /// When to use it, why it's waiting, or what went wrong the last time it ran.
+    private var line: String {
+        if let waitingNote { return waitingNote }
+        if case .failed(let message) = state { return message }
+        return task.hint
+    }
+
+    /// Beside the button: done, or a lock for a fix that asks for a password.
     @ViewBuilder
-    private var status: some View {
-        switch state {
-        case .running:
-            Text(task.needsAdministrator ? "Waiting for macOS…" : "Running…")
-                .font(AppTheme.Typography.caption)
-                .foregroundStyle(AppTheme.Colors.textSecondary)
-        case .done:
-            Pill(text: "Done", symbolName: "checkmark", tone: .success)
-        case .cancelled:
-            Pill(text: "Cancelled", symbolName: "xmark")
-        case .failed(let message):
-            InlineNote(text: message, symbolName: "exclamationmark.triangle", tone: .warning)
-        case .idle:
-            HStack(spacing: 6) {
-                if task.needsAdministrator {
-                    Pill(text: "Asks for your password", symbolName: "lock")
-                }
-                Text(lastRun.map { "Last run \($0.formatted(.relative(presentation: .named)))" } ?? task.duration)
-                    .font(AppTheme.Typography.caption)
-                    .foregroundStyle(AppTheme.Colors.textTertiary)
-                    .lineLimit(1)
-            }
+    private var mark: some View {
+        if state == .done {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(AppTheme.Status.success)
+                .transition(.scale.combined(with: .opacity))
+                .accessibilityLabel("Done")
+        } else if task.needsAdministrator, state != .running {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(AppTheme.Colors.textTertiary)
+                .accessibilityLabel("Asks for your password")
         }
     }
-}
 
-/// "Use it when  A site won't load…": a label and what it says, on one wrapped line.
-private struct FactLine: View {
-    let label: String
-    let text: String
-
-    var body: some View {
-        Text("\(Text(label).fontWeight(.semibold).foregroundStyle(AppTheme.Colors.textPrimary))  \(Text(text).foregroundStyle(AppTheme.Colors.textSecondary))")
-            .font(AppTheme.Typography.caption)
-            .lineSpacing(1.5)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .combine)
+    /// Everything the page leaves out, for whoever wants it.
+    private var tooltip: String {
+        var parts = [task.detail]
+        if task.needsAdministrator { parts.append("Asks for your password.") }
+        if let lastRun { parts.append("Last run \(lastRun.formatted(.relative(presentation: .named))).") }
+        return parts.joined(separator: " ")
     }
 }

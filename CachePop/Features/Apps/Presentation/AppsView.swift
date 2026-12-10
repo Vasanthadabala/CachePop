@@ -17,6 +17,8 @@ struct AppsView: View {
                 HStack(spacing: 0) {
                     AppListPane(model: model)
                         .frame(width: 280)
+                        // The app being removed stays the one picked, and the one named.
+                        .disabled(model.isUninstalling || model.isPuttingBack)
                     Rectangle()
                         .fill(AppTheme.Colors.separator)
                         .frame(width: 1)
@@ -36,9 +38,9 @@ private struct AppsStartView: View {
     var body: some View {
         FeatureIntroScreen(
             points: [
-                FeatureIntroPoint(symbolName: "square.grid.2x2", title: "Installed apps", subtitle: "Apps in Applications and your home folder."),
-                FeatureIntroPoint(symbolName: "folder", title: "Related files", subtitle: "Settings, caches and support files, measured with each app."),
-                FeatureIntroPoint(symbolName: "clock", title: "Unused apps", subtitle: "Find apps you haven't opened for 60 days or more."),
+                FeatureIntroPoint(symbolName: "square.grid.2x2.fill", title: "Installed apps", subtitle: "Apps in Applications and your home folder."),
+                FeatureIntroPoint(symbolName: "folder.fill", title: "Related files", subtitle: "Settings, caches and support files, measured with each app."),
+                FeatureIntroPoint(symbolName: "clock.fill", title: "Unused apps", subtitle: "Find apps you haven't opened for 60 days or more."),
                 FeatureIntroPoint(symbolName: "checklist", title: "Review before removing", subtitle: "Choose an app and its related files before moving them to the Trash.")
             ],
             pointsTitle: "What the scan covers"
@@ -150,16 +152,7 @@ private struct AppDetailPane: View {
             ZStack(alignment: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-                        if let result = model.lastUninstallResult {
-                            NoticeBanner(
-                                text: "Moved \(result.app.name) and \(max(result.filesRemoved - 1, 0)) leftover \(result.filesRemoved - 1 == 1 ? "item" : "items") (\(result.formattedBytesFreed)) to the Trash.",
-                                tone: .success,
-                                onDismiss: { model.lastUninstallResult = nil }
-                            )
-                        }
-                        if let error = model.errorMessage {
-                            NoticeBanner(text: error, tone: .warning, onDismiss: { model.errorMessage = nil })
-                        }
+                        notices
 
                         hero(app)
 
@@ -199,7 +192,35 @@ private struct AppDetailPane: View {
                 }
             }
         } else {
-            EmptyStateView(symbolName: "square.grid.2x2", title: "Select an app", message: "See its size, when you last opened it, and the files it keeps in your Library.")
+            // Removing the last app a filter showed leaves nothing picked: what happened still shows.
+            VStack(spacing: 0) {
+                if model.lastUninstallResult != nil || model.putBackMessage != nil || model.errorMessage != nil {
+                    VStack(spacing: AppTheme.Spacing.m) { notices }
+                        .padding(.horizontal, AppTheme.Spacing.xl)
+                        .padding(.top, AppTheme.Spacing.m)
+                }
+                EmptyStateView(symbolName: "square.grid.2x2", title: "Select an app", message: "See its size, when you last opened it, and the files it keeps in your Library.")
+            }
+        }
+    }
+
+    /// What the last uninstall or Put Back did, and anything that went wrong.
+    @ViewBuilder
+    private var notices: some View {
+        if let result = model.lastUninstallResult {
+            NoticeBanner(
+                text: "Moved \(result.app.name) and \(max(result.filesRemoved - 1, 0)) leftover \(result.filesRemoved - 1 == 1 ? "item" : "items") (\(result.formattedBytesFreed)) to the Trash.",
+                tone: .success,
+                actionTitle: model.canPutBack ? "Put Back" : nil,
+                action: model.putBack,
+                onDismiss: { model.lastUninstallResult = nil }
+            )
+        }
+        if let message = model.putBackMessage {
+            NoticeBanner(text: message, tone: .success, onDismiss: { model.putBackMessage = nil })
+        }
+        if let error = model.errorMessage {
+            NoticeBanner(text: error, tone: .warning, onDismiss: { model.errorMessage = nil })
         }
     }
 
@@ -251,7 +272,7 @@ private struct AppDetailPane: View {
 
             TapeView(tape: Tape(
                 segments: [
-                    Tape.Segment(from: 0, to: appEnd, color: AppTheme.Palette.blue.solid),
+                    Tape.Segment(from: 0, to: appEnd, color: AppSection.apps.style.tint),
                     Tape.Segment(from: appEnd, to: totalEnd, color: AppTheme.Palette.graphite.solid, striped: true)
                 ],
                 leading: app.isProtected && app.sizeBytes == 0 ? "App: part of macOS" : "App \(app.formattedSize)",
@@ -275,8 +296,8 @@ private struct AppDetailPane: View {
                 subtitle: leftoverSubtitle,
                 symbolName: "folder"
             ) {
-                if !model.relatedFiles.isEmpty && !app.isProtected {
-                    Button(model.selectedRelatedFileIDs.count == model.relatedFiles.count ? "Deselect All" : "Select All",
+                if !model.selectableRelatedFiles.isEmpty && !app.isProtected {
+                    Button(model.allRelatedFilesSelected ? "Deselect All" : "Select All",
                            action: model.toggleAllRelatedFiles)
                         .buttonStyle(.link)
                         .font(AppTheme.Typography.callout)
@@ -295,6 +316,13 @@ private struct AppDetailPane: View {
             if model.selectedAppSharesFiles && !model.selectedAppHasAnotherCopy && !app.isProtected {
                 InlineNote(text: "Another installed app keeps its data in some of these files, so those start unticked.",
                            symbolName: "exclamationmark.triangle", tone: .warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, AppTheme.Spacing.s)
+            }
+
+            if !model.neverCleanFileIDs.isEmpty && !model.isLoadingRelatedFiles && !app.isProtected {
+                InlineNote(text: "Files on your Never Clean list stay.")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.m)
                     .padding(.vertical, AppTheme.Spacing.s)
@@ -321,7 +349,7 @@ private struct AppDetailPane: View {
                     LeftoverRow(
                         file: file,
                         isSelected: model.selectedRelatedFileIDs.contains(file.id),
-                        isDisabled: app.isProtected
+                        isDisabled: app.isProtected || model.neverCleanFileIDs.contains(file.id)
                     ) { model.toggleRelatedFile(file) }
                 }
             }

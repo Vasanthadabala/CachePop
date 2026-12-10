@@ -31,9 +31,11 @@ struct SystemMonitorView: View {
                         if model.isRecording { model.stopRecording() } else { model.startRecording() }
                     }.accessibilityIdentifier("monitorRecording")
                     Menu {
-                        Button("Export CSV", systemImage: "square.and.arrow.up", action: exportLog).disabled(model.logRecords.isEmpty)
+                        Button("Export CSV", systemImage: "square.and.arrow.up", action: exportLog).disabled(model.recordingLog.isEmpty)
                         Button("Menu Bar Settings", systemImage: "menubar.rectangle", action: onOpenMenuBarSettings)
-                        if !model.logRecords.isEmpty { Text("\(model.logRecords.count) recorded readings") }
+                        if !model.recordingLog.isEmpty {
+                            Text("\(model.recordingLog.count) readings · keeps the last \(SystemMonitorViewModel.logLimit / 60) minutes")
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                             .font(.system(size: 16, weight: .medium))
@@ -200,7 +202,8 @@ struct FanControlPanel: View {
                         Spacer()
                     }
                 }
-                if control.mode == .autoBoost {
+                // While cooling down after heat, the note below says what's happening.
+                if control.mode == .autoBoost, !control.isBoostCoolingDown {
                     Text(control.activeBoostPercent.map { "Boosting to \(Int($0))% of maximum." }
                          ?? "Watching temperatures. macOS controls the fans until a rule matches.")
                         .font(AppTheme.Typography.caption)

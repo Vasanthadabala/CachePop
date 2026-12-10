@@ -16,10 +16,15 @@ final class CleanUpViewModel {
     /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
     private(set) var result: CleanupScanResult = .empty {
-        didSet { savedSelections = nil }
+        didSet {
+            savedSelections = nil
+            wholeItems = [:]
+        }
     }
     /// Groups that have finished scanning, for the live scanning list.
     private(set) var finishedGroups: [CleanupGroupKind: CleanupGroup] = [:]
+    /// What the scan on screen looked at: every category, or only what a quick scan covers.
+    private(set) var scope: CleanupScanScope = .everything
 
     private(set) var selectedIDs: Set<String> = [] {
         didSet { savedSelections = nil }
@@ -35,6 +40,17 @@ final class CleanUpViewModel {
     /// `selections`, until something it depends on changes. The page reads it over a dozen times
     /// per tick, and with thousands of old logs ticked, building it each time took 100 ms.
     @ObservationIgnored private var savedSelections: [CleanupSelection]?
+    /// What an item ticked whole comes to, by item and action ID, until the result changes. Every
+    /// row, tile and the page's bar read it on each redraw, and an item can hold tens of
+    /// thousands of entries, such as old logs.
+    @ObservationIgnored private var wholeItems: [String: WholeItem] = [:]
+
+    private struct WholeItem {
+        /// Each entry can be cleaned with the action.
+        let supportsEveryEntry: Bool
+        /// The entries that can, together.
+        let bytes: Int64
+    }
 
     var isConfirming = false
     /// The category whose dialog is open.
@@ -58,6 +74,8 @@ final class CleanUpViewModel {
     private let engine: any CleanupServicing
     private let restorer: any TrashRestoring
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The Settings the scan on screen was made with.
+    @ObservationIgnored private var scannedSettings: CleanupSettings?
     @ObservationIgnored private var scanRevision = UUID()
     @ObservationIgnored private var resetWhenIdle = false
     @ObservationIgnored private var isRefreshingRunningApps = false
@@ -73,8 +91,19 @@ final class CleanUpViewModel {
 
     // MARK: Scan
 
+    /// Scans every category.
     func scan() {
+        scan(.everything)
+    }
+
+    /// Smart Scan's scan: app caches and logs only.
+    func quickScan() {
+        scan(.quick)
+    }
+
+    private func scan(_ scope: CleanupScanScope) {
         guard phase != .cleaning, !isPuttingBack else { return }
+        self.scope = scope
         task?.cancel()
         let revision = UUID()
         scanRevision = revision
@@ -86,7 +115,9 @@ final class CleanUpViewModel {
         openedGroup = nil
         phase = .scanning
 
-        let settings = settingsProvider()
+        var settings = settingsProvider()
+        settings.scope = scope
+        scannedSettings = settings
         task = Task { [weak self, engine] in
             let result = await engine.scan(settings: settings) { [weak self] group in
                 await MainActor.run { [weak self] in
@@ -109,6 +140,15 @@ final class CleanUpViewModel {
         chosenActionIDs = [:]
         selectedEntryIDs = [:]
         phase = .review
+    }
+
+    /// Call when Settings is left. A result found with another log age or re-download size would
+    /// still clean by the old one (Smart Scan keeps it across sections), so it's dropped.
+    func discardResultsIfSettingsChanged(_ settings: CleanupSettings) {
+        guard phase == .review, let scanned = scannedSettings,
+              scanned.logAge != settings.logAge || scanned.largeDownloadThreshold != settings.largeDownloadThreshold
+        else { return }
+        startOver()
     }
 
     func cancelScan() {
@@ -163,15 +203,64 @@ final class CleanUpViewModel {
     }
 
     func setSelected(_ item: CleanupItem, _ selected: Bool) {
-        guard phase == .review, result.allItems.first(where: { $0.id == item.id })?.isBlocked == false else { return }
+        guard phase == .review, scannedItem(item.id)?.isBlocked == false else { return }
         selectedEntryIDs.removeValue(forKey: item.id)
         if selected { selectedIDs.insert(item.id) } else { selectedIDs.remove(item.id) }
     }
 
     func selectionState(for item: CleanupItem) -> SelectionState {
         guard isSelected(item) else { return .off }
-        let entries = selectedEntries(for: item)
-        return entries.count == item.inspectionEntries.count ? .on : .mixed
+        let actionID = action(for: item).id
+        guard selectedEntryIDs[item.id] != nil else {
+            return wholeItem(item, actionID: actionID).supportsEveryEntry ? .on : .mixed
+        }
+        var count = 0
+        forEachSelectedEntry(of: item) { _ in count += 1 }
+        // An item without entries of its own is its only entry.
+        return count == max(item.entries.count, 1) ? .on : .mixed
+    }
+
+    private func wholeItem(_ item: CleanupItem, actionID: String) -> WholeItem {
+        let key = item.id + "\n" + actionID
+        if let known = wholeItems[key] { return known }
+        var supports = true
+        var bytes: Int64 = 0
+        for entry in item.inspectionEntries {
+            if entry.operations[actionID] != nil {
+                bytes += entry.sizeBytes ?? 0
+            } else {
+                supports = false
+            }
+        }
+        let whole = WholeItem(supportsEveryEntry: supports, bytes: bytes)
+        wholeItems[key] = whole
+        return whole
+    }
+
+    /// The item with this ID in the result, found without copying every item into one list.
+    private func scannedItem(_ id: String) -> CleanupItem? {
+        for group in result.groups {
+            if let item = group.items.first(where: { $0.id == id }) { return item }
+        }
+        return nil
+    }
+
+    /// How many of the item's entries are selected.
+    func selectedEntryCount(for item: CleanupItem) -> Int {
+        var count = 0
+        forEachSelectedEntry(of: item) { _ in count += 1 }
+        return count
+    }
+
+    /// The item's selected entries one by one, without copying them into a new list: the page
+    /// reads several figures per item on every change, and an item can hold tens of thousands.
+    private func forEachSelectedEntry(of item: CleanupItem, _ body: (CleanupEntry) -> Void) {
+        guard isSelected(item) else { return }
+        let ids = selectedEntryIDs[item.id]
+        let actionID = action(for: item).id
+        for entry in item.inspectionEntries where (ids?.contains(entry.id) ?? true) && entry.operations[actionID] != nil {
+            body(entry)
+        }
     }
 
     func toggle(_ item: CleanupItem) {
@@ -190,7 +279,7 @@ final class CleanUpViewModel {
     }
 
     func setSelected(_ entry: CleanupEntry, in item: CleanupItem, _ selected: Bool) {
-        guard phase == .review, result.allItems.first(where: { $0.id == item.id })?.isBlocked == false,
+        guard phase == .review, scannedItem(item.id)?.isBlocked == false,
               item.inspectionEntries.contains(where: { $0.id == entry.id }),
               entry.operations[action(for: item).id] != nil else { return }
         var ids = Set(selectedEntries(for: item).map(\.id))
@@ -202,7 +291,10 @@ final class CleanUpViewModel {
     func selectedBytes(for item: CleanupItem) -> Int64 {
         guard isSelected(item) else { return 0 }
         if item.entries.isEmpty { return item.sizeBytes }
-        return selectedEntries(for: item).reduce(0) { $0 + ($1.sizeBytes ?? 0) }
+        guard selectedEntryIDs[item.id] != nil else { return wholeItem(item, actionID: action(for: item).id).bytes }
+        var bytes: Int64 = 0
+        forEachSelectedEntry(of: item) { bytes += $0.sizeBytes ?? 0 }
+        return bytes
     }
 
     func action(for item: CleanupItem) -> CleanupAction {
@@ -249,7 +341,10 @@ final class CleanUpViewModel {
         let selections = result.allItems
             .filter { selectedIDs.contains($0.id) && !$0.isBlocked }
             .flatMap { item in
-                item.scopedSelections(entryIDs: Set(selectedEntries(for: item).map(\.id)), actionID: action(for: item).id)
+                let actionID = action(for: item).id
+                // Ticked whole, as most are: every entry, without hashing each one's ID twice.
+                guard let ids = selectedEntryIDs[item.id] else { return item.scopedSelections(actionID: actionID) }
+                return item.scopedSelections(entryIDs: ids, actionID: actionID)
             }
         savedSelections = selections
         return selections
@@ -388,6 +483,8 @@ final class CleanUpViewModel {
         cleaningIndex = 0
         cleaningTotal = 0
         cleaningTitle = ""
+        scope = .everything
+        scannedSettings = nil
         phase = .start
     }
 

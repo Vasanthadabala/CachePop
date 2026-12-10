@@ -17,6 +17,12 @@ nonisolated enum FileActionError: Error, Sendable {
         if case .changedSinceScan = self { return true }
         return false
     }
+
+    /// Nothing is at the path any more: it was removed or moved after the scan.
+    var isNotFound: Bool {
+        if case .notFound = self { return true }
+        return false
+    }
 }
 
 nonisolated struct FileActionResult: Sendable {

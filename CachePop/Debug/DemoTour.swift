@@ -66,6 +66,17 @@ enum DemoTour {
         snap("00c-smart-scan-results-dark", folder)
         NSApp.appearance = NSAppearance(named: .aqua)
         await pause(0.5)
+        // A tile's details, opened in place.
+        model.smartScan.openedTileID = SmartScanViewModel.Category.apps.rawValue
+        await pause(1.2)
+        snapSheet("00d-smart-scan-details", folder)
+        model.smartScan.openedTileID = nil
+        await pause(0.8)
+        model.smartScan.openedTileID = SmartScanViewModel.Category.web.rawValue
+        await pause(1.2)
+        snapSheet("00e-smart-scan-details-web", folder)
+        model.smartScan.openedTileID = nil
+        await pause(0.8)
         model.smartScan.startOver()
 
         model.section = .cleanUp

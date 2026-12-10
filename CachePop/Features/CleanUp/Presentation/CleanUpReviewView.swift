@@ -22,6 +22,15 @@ struct CleanUpReviewView: View {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
                             ReviewSummary(model: model)
 
+                            // Smart Scan's result, seen from here: say so, and offer the rest.
+                            if model.scope == .quick {
+                                NoticeBanner(
+                                    text: "This is a quick scan: app caches and logs only. Scan everything to include Xcode data, project builds, downloads and the rest.",
+                                    actionTitle: "Scan Everything",
+                                    action: model.scan
+                                )
+                            }
+
                             if model.result.needsFullDiskAccess && !PermissionsManager.shared.hasFullDiskAccess {
                                 PermissionPromptView(
                                     reason: "macOS keeps the Trash and device backups private, so CachePop can't see or clean them without access.",
@@ -103,16 +112,23 @@ private struct ReviewSummary: View {
                 .secondaryAction()
             }
 
-            let segments = segments
+            // Each category's share of what was found, in its icon's colour: solid where ticked,
+            // faint where not. The rows below, in the same order, are the legend.
+            let found = model.result.reclaimableBytes
+            let ticked = min(model.selectedBytes, found)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 BreakdownBar(segments: segments, showsUnselectedColors: true)
-                FlowLayout(spacing: AppTheme.Spacing.l, lineSpacing: AppTheme.Spacing.xs) {
-                    ForEach(segments.filter { $0.total > 0 }) { segment in
-                        LegendItem(segment: segment)
-                            .accessibilityElement(children: .combine)
-                            .help("\(ByteSize.string(segment.selected)) selected in \(segment.title)")
-                    }
+                HStack(spacing: AppTheme.Spacing.s) {
+                    Text("\(ByteSize.string(ticked)) ticked")
+                        .foregroundStyle(AppTheme.Colors.textPrimary)
+                    Spacer(minLength: AppTheme.Spacing.s)
+                    Text("\(ByteSize.string(found - ticked)) left for you to decide")
                 }
+                .font(AppTheme.Typography.caption)
+                .foregroundStyle(AppTheme.Colors.textSecondary)
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .accessibilityElement(children: .combine)
             }
         }
         .padding(AppTheme.Spacing.l)
@@ -121,14 +137,11 @@ private struct ReviewSummary: View {
     }
 
     private var segments: [BreakdownSegment] {
-        // Favor the primary colors, then gray, and keep the extra purple category last.
-        let order: [CleanupGroupKind] = [.xcode, .simulators, .developerCaches, .projects, .assistants, .general, .downloads, .devices, .leftovers]
-        return order.compactMap { kind in model.result.groups.first { $0.kind == kind } }.map { group in
-            BreakdownSegment(id: group.kind.id, title: group.kind.title, color: group.kind.hue.solid,
+        model.result.groups.map { group in
+            BreakdownSegment(id: group.kind.id, title: group.kind.title, color: group.kind.style.tint,
                              total: group.totalBytes, selected: model.selectedBytes(in: group))
         }
     }
-
 }
 
 private struct CleanupSelectionBar: View {
@@ -204,7 +217,6 @@ private struct CleanupGroupRow: View {
     /// Where the name starts, so the dividers start there too.
     static let titleInset = margin + checkbox + spacing + icon + spacing
 
-    private var state: SelectionState { model.selectionState(in: group) }
     private var isLocked: Bool { model.selectableItems(in: group).isEmpty }
     private var count: String { "\(group.items.count.formatted()) \(group.items.count == 1 ? "item" : "items")" }
     /// Shown when there's no size: everything is locked, or nothing could be measured.
@@ -214,6 +226,8 @@ private struct CleanupGroupRow: View {
     }
 
     var body: some View {
+        // Read once: it goes through every entry of every item in the category.
+        let state = model.selectionState(in: group)
         HStack(spacing: Self.spacing) {
             SelectionBox(state: state, isDisabled: isLocked) {
                 withAnimation(AppTheme.Motion.quick) { model.toggleAll(in: group) }
@@ -223,7 +237,8 @@ private struct CleanupGroupRow: View {
 
             Button { model.openedGroup = group.kind } label: {
                 HStack(spacing: Self.spacing) {
-                    IconTile(symbolName: group.kind.symbolName, size: Self.icon, hue: group.kind.hue)
+                    // The same icon as on the scanning page: white on its category's colour.
+                    IconTile(symbolName: group.kind.tileSymbolName, size: Self.icon, style: group.kind.style)
 
                     Text(group.kind.title)
                         .font(AppTheme.Typography.title2)

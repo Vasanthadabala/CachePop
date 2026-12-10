@@ -4,17 +4,21 @@ import Foundation
 
 nonisolated enum OldFiles {
     /// Regular files anywhere under `folder` last changed before `cutoff`, and their total size.
-    static func find(in folder: URL, before cutoff: Date) -> (files: [URL], bytes: Int64) {
+    /// With `stamps`, also what each looked like, from the same reading: reading tens of
+    /// thousands of logs a second time took about as long as finding them.
+    static func find(in folder: URL, before cutoff: Date,
+                     stamps readsStamps: Bool = false) -> (files: [URL], bytes: Int64, stamps: [String: FileStamp]) {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .totalFileAllocatedSizeKey, .fileSizeKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: Array(keys),
             options: [],
             errorHandler: { _, _ in true }
-        ) else { return ([], 0) }
+        ) else { return ([], 0, [:]) }
 
         var files: [URL] = []
         var total: Int64 = 0
+        var stamps: [String: FileStamp] = [:]
         var done = false
         while !done && !Task.isCancelled {
             // Simulator and crash logs can number tens of thousands; drain each file's
@@ -29,11 +33,13 @@ nonisolated enum OldFiles {
                       let modified = values.contentModificationDate,
                       modified < cutoff else { return }
                 total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+                // As `FileStamp.read` reads a file.
+                if readsStamps { stamps[url.path] = FileStamp(modified: modified, bytes: Int64(values.fileSize ?? 0)) }
                 url.removeAllCachedResourceValues()
                 files.append(url)
             }
         }
-        return (files, total)
+        return (files, total, stamps)
     }
 }
 
@@ -76,7 +82,8 @@ extension GeneralScanner {
                 actions: [action],
                 isRecommended: false,
                 blockedReason: "CachePop needs Full Disk Access to see Safari's cache.",
-                needsFullDiskAccess: true
+                needsFullDiskAccess: true,
+                isWebCache: true
             )
         }
 
@@ -91,7 +98,8 @@ extension GeneralScanner {
             actions: [action],
             isRecommended: true,
             blockedReason: inUseReason(for: safariCheck, processes: context.processes),
-            inUseCheck: safariCheck
+            inUseCheck: safariCheck,
+            isWebCache: true
         )
     }
 
@@ -187,10 +195,12 @@ extension XcodeScanner {
 
         var files: [URL] = []
         var bytes: Int64 = 0
+        var stamps: [String: FileStamp] = [:]
         for name in deviceLogFolders {
-            let found = OldFiles.find(in: xcode.appendingPathComponent(name), before: cutoff)
+            let found = OldFiles.find(in: xcode.appendingPathComponent(name), before: cutoff, stamps: true)
             files += found.files
             bytes += found.bytes
+            stamps.merge(found.stamps) { first, _ in first }
         }
         guard bytes > 0 else { return nil }
 
@@ -209,7 +219,7 @@ extension XcodeScanner {
                 regeneration: .automatic,
                 explanation: "Deleted. Reports from the last \(period.replacingOccurrences(of: "a ", with: "")) stay."
             )],
-            isRecommended: true, changeStamps: FileStamp.read(all: files)
+            isRecommended: true, changeStamps: stamps
         )
     }
 }

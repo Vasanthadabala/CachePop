@@ -143,18 +143,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// Explicit Quit (including the Dock's Quit), logout and shutdown all exit completely.
-    /// Custom fan speeds return to macOS before terminating. ⌘Q enters menu-bar-only mode
-    /// directly, without asking the application to terminate.
+    /// Custom fan speeds return to macOS before terminating. A clean stops after the item in
+    /// progress, so its report, history and Put Back are kept; an uninstall gets to finish.
+    /// ⌘Q enters menu-bar-only mode directly, without asking the application to terminate.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let fanControl = Self.model?.fanControl, fanControl.needsMonitoring else { return .terminateNow }
-        // Whichever comes first: the fans are released, or three seconds pass.
+        guard let model = Self.model else { return .terminateNow }
+        let releasesFans = model.fanControl.needsMonitoring
+        let isBusy = { @MainActor in
+            model.cleanUp.phase == .cleaning || model.cleanUp.isPuttingBack
+                || model.apps.isUninstalling || model.apps.isPuttingBack
+        }
+        let wasBusy = isBusy()
+        guard releasesFans || wasBusy else { return .terminateNow }
+        // Whichever comes first: everything has wound down, or a few seconds pass.
         let reply = ReplyOnce { sender.reply(toApplicationShouldTerminate: true) }
         Task { @MainActor in
-            await fanControl.setAutomatic()
+            if model.cleanUp.phase == .cleaning { model.cleanUp.stopCleaning() }
+            if releasesFans { await model.fanControl.setAutomatic() }
+            while isBusy() {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             reply.send()
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(wasBusy ? 10 : 3))
             reply.send()
         }
         return .terminateLater
@@ -169,10 +181,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// With a menu bar item showing, closing the window leaves CachePop running for alerts; so
-    /// does closing it to start hidden at login.
+    /// does closing it to start hidden at login, while recording, or while it holds the fans.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !isStartingHidden && !(Self.model?.settings.showsAnyMenuBarItem ?? false)
             && !(Self.model?.monitor.isRecording ?? false)
+            && !(Self.model?.fanControl.needsMonitoring ?? false)
     }
 
     nonisolated func userNotificationCenter(

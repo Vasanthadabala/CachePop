@@ -205,6 +205,12 @@ nonisolated enum ProjectBuildScanner {
 
     // MARK: Scan
 
+    /// Whether a process's command line names `folder` or something in it, as a dev server
+    /// (`node …/node_modules/.bin/next dev`) or the compiler of a Cargo build (`--out-dir …/target`) does.
+    static func mentions(_ commandLine: String, folder: String) -> Bool {
+        commandLine.contains(folder + "/") || commandLine.contains(folder + " ") || commandLine.hasSuffix(folder)
+    }
+
     static func scan(_ context: ScanContext) async -> CleanupGroup {
         var visited = Set<String>()
         var budget = folderBudget
@@ -214,7 +220,12 @@ nonisolated enum ProjectBuildScanner {
         // rather than skipped as too deep below a folder that holds many projects.
         let roots = projectRoots(context).sorted { $0.path.count > $1.path.count }
         for root in roots {
-            guard !Task.isCancelled, budget > 0 else { break }
+            guard !Task.isCancelled else { break }
+            // Below zero: folders were left unlooked at.
+            guard budget > 0 else {
+                budget = -1
+                break
+            }
             for found in artefacts(in: root, visited: &visited, budget: &budget) {
                 let project = projectFolder(of: found.url, within: root)
                 byProject[project.path, default: (project, [])].found.append(found)
@@ -223,12 +234,15 @@ nonisolated enum ProjectBuildScanner {
 
         // Measuring is most of the work (a project's derived data can be tens of gigabytes), so
         // the projects are measured side by side.
-        let blocked = inUseReason(for: .projectBuilds, processes: context.processes)
+        let processes = context.processes
         let home = context.env.home
         var items: [CleanupItem] = []
         await withTaskGroup(of: CleanupItem?.self) { group in
             for project in byProject.values {
-                group.addTask { item(project: project.folder, found: project.found, home: home, blockedReason: blocked) }
+                group.addTask {
+                    let blocked = inUseReason(for: .projectBuilds(folder: project.folder.path), processes: processes)
+                    return item(project: project.folder, found: project.found, home: home, blockedReason: blocked)
+                }
             }
             for await item in group {
                 if let item { items.append(item) }
@@ -236,17 +250,24 @@ nonisolated enum ProjectBuildScanner {
         }
         // Size first, then name, so the order is the same on every scan.
         items.sort { ($0.sizeBytes, $1.title) > ($1.sizeBytes, $0.title) }
-        return CleanupGroup(kind: .projects, items: items)
+        let notes = budget < 0 ? ["Stopped after \(folderBudget.formatted()) folders, so some projects may be missing."] : []
+        return CleanupGroup(kind: .projects, items: items, notes: notes)
     }
 
-    /// Every piece of build output under `root`, without going inside any of them.
+    /// Every piece of build output under `root`, without going inside any of them. `budget`
+    /// ends below zero when folders were left unlooked at.
     static func artefacts(in root: URL, visited: inout Set<String>, budget: inout Int) -> [Found] {
         var found: [Found] = []
         // A root that is itself build output is someone's working folder, not a project.
         guard kind(of: root) == nil else { return [] }
         var pending: [(folder: URL, depth: Int)] = [(canonical(root), 0)]
         while let (folder, depth) = pending.popLast() {
-            guard !Task.isCancelled, budget > 0, visited.insert(folder.path).inserted else { continue }
+            guard !Task.isCancelled else { break }
+            guard visited.insert(folder.path).inserted else { continue }
+            guard budget > 0 else {
+                budget = -1
+                break
+            }
             budget -= 1
             let evidence = hasDerivedDataEvidence(folder)
             for listed in FileManager.default.children(of: folder) where isRealDirectory(listed) {
@@ -396,7 +417,7 @@ nonisolated enum ProjectBuildScanner {
             )],
             isRecommended: false,
             blockedReason: blockedReason,
-            inUseCheck: .projectBuilds,
+            inUseCheck: .projectBuilds(folder: project.path),
             entries: entries
         )
     }
