@@ -16,22 +16,12 @@ A native macOS app that finds the gigabytes developers and everyday apps leave b
 
 <p align="center">
   <img src="docs/screenshots/smart-scan.png" width="48%" alt="Smart Scan: a quick scan of app caches and logs, with what's safe to clean on four tiles" />
-  <img src="docs/screenshots/clean-up.png" width="48%" alt="Clean Up: everything found, grouped by type, with what's ticked and what's left for you to decide" />
-</p>
-
-<p align="center">
   <img src="docs/screenshots/large-files.png" width="48%" alt="Large Files: big files and exact duplicates, with the newest copy kept" />
-  <img src="docs/screenshots/disk-usage.png" width="48%" alt="Disk Usage: what's taking up space, folder by folder, with links to the section that frees it" />
 </p>
 
 <p align="center">
   <img src="docs/screenshots/system-monitor.png" width="48%" alt="System Monitor: CPU, GPU, memory, drive, battery and sensors, with live histories" />
   <img src="docs/screenshots/maintenance.png" width="48%" alt="Maintenance: six fixes, each with when to use it and Run" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/smart-scan-dark.png" width="48%" alt="Smart Scan in dark mode" />
-  <img src="docs/screenshots/clean-up-dark.png" width="48%" alt="Clean Up in dark mode" />
 </p>
 
 ---
@@ -40,6 +30,7 @@ A native macOS app that finds the gigabytes developers and everyday apps leave b
 
 - [Why CachePop](#why-cachepop)
 - [What's inside](#whats-inside)
+- [How it works](#how-it-works)
 - [How a clean works](#how-a-clean-works)
 - [Getting started](#getting-started)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -187,6 +178,95 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Disk Usage:** the capacity summary distinguishes Applications, Home folder, macOS & other, and Free. Size bars beneath individual folders stay blue. The compact folder-list heading avoids repeating the measurement status shown above.
 - **Progress and labels:** Smart Scan, Photos, Applications and Login Items share circular loading indicators. Smart Scan, Applications and Login Items show a percentage in the middle: Smart Scan as its quick scan measures each folder, Applications of the app candidates measured (including ones it cannot read), and Login Items through its steps. The photo source label remains fully visible beside or below **Check Photos**.
 - **Window layout:** the sidebar stays visible when resizing or reopening. Intro cards fill the available detail width. Applications use the section's color for the app and gray for Library files, with a neutral Library folder icon. Login Items has compact section headings and one-line rows, with Login Items Settings at the top-right of its summary card. Why macOS isn't loading an item is in the row's tooltip, and Show in Finder is in its right-click menu. The redundant Applications footer is removed. Large Files rows omit location/date subtext, with the full path available on hover and through Show in Finder. Duplicate headers show a copies-count chip beside the reclaimable size, without secondary subtitle lines.
+
+## How it works
+
+```mermaid
+flowchart LR
+    You["🙂 You"] --> Window["🪟 Main window<br/>ten sections"]
+    You --> Bar["📊 Menu bar items"]
+    Window --> Model["🧭 AppModel<br/>navigation and shared state"]
+    Bar --> Model
+    Model --> VMs["🧩 Feature view models"]
+    VMs --> Engines["⚙️ Scanners and engines"]
+    VMs --> Sampler["📈 System sampler"]
+    Engines --> Mac["💻 macOS<br/>files, Trash, Photos, launchd"]
+    Sampler --> Mac
+    VMs -->|XPC| Helper["🌀 Fan helper<br/>runs as root"]
+    Helper --> SMC["Fans"]
+```
+
+Every section is a SwiftUI page with its own view model. `AppModel` creates them all once, at launch, and clears each section's state when you leave it. The menu bar items read the same view models, so the window and the menu bar never disagree. The code is split into three layers inside each feature, plus shared code:
+
+| Layer | Holds | Example |
+|---|---|---|
+| **Domain** | Plain values, rules and protocols. Foundation only, no UI. | `CleanupItem`, `RecommendationPolicy`, `CleanupServicing` |
+| **Data** | The real work: scanning, measuring, moving to the Trash, hardware readers, storage. | `CleanupEngine`, `PathSafety`, `SystemSampler` |
+| **Presentation** | SwiftUI views and their observable view models (MVVM). | `CleanUpView`, `CleanUpViewModel` |
+| **Core / Shared** | What several features use: files, commands, disk, permissions; the theme and components. | `FileActionService`, `NeutralButtonStyle` |
+| **App** | Composition, navigation and the window and app lifecycle. | `AppModel`, `FeatureComposition` |
+
+`python3 scripts/check-architecture.py --typecheck` checks these boundaries, and [Architecture](docs/architecture.md) has the rules.
+
+### Smart Scan and Clean Up
+
+```mermaid
+flowchart LR
+    SS["✨ Smart Scan"] -->|quick scan| VM["🗂️ Clean Up's view model<br/>one result, one selection"]
+    CU["🗑️ Clean Up"] -->|full scan| VM
+    VM --> Engine["⚙️ CleanupEngine"]
+    Engine -->|quick| General["General scanner<br/>only what comes back"]
+    Engine -->|full| All["Every scanner<br/>at the same time"]
+    VM --> Confirm["✅ One confirmation"]
+    Confirm --> Check["🛡️ Checked again<br/>paths, apps in use, Never Clean"]
+    Check --> Result["📋 Result, Put Back<br/>and History"]
+```
+
+Smart Scan keeps no results of its own. It runs Clean Up's scanner in its quick mode and works every tile and figure out from Clean Up's view model, so the two can't disagree, and both clean through the same confirmation and the same checks. A quick scan belongs to Smart Scan: Clean Up's sidebar row ignores it, and leaving Smart Scan clears it.
+
+### Work that needs more than your account
+
+```mermaid
+flowchart LR
+    App["🖥️ CachePop<br/>runs as you"] -->|XPC| Helper["🌀 CachePopFanHelper<br/>launch daemon, root"]
+    Helper --> SMC["Fan speeds"]
+    App -->|starts| Copy["🔁 Second copy of CachePop<br/>one fixed request"]
+    Copy -->|password prompt| Admin["🔐 launchctl or a<br/>maintenance tool"]
+```
+
+- **Fans.** The only code that runs as root is `CachePopFanHelper`, a launch daemon registered with ServiceManagement. The app and the helper check each other's code signature over XPC. The helper only accepts a fan number and a speed within that fan's limits, and hands the fans back to macOS when CachePop quits, crashes or loses the connection.
+- **Password prompts.** Switching a launch daemon and three maintenance fixes need an administrator. CachePop starts a second copy of itself for that one job. That copy asks macOS for the password, accepts only a launch daemon's label or a fix's name (never a command), and exits with CachePop. Only one password prompt is open at a time.
+
+### Live readings
+
+```mermaid
+flowchart LR
+    Who["👀 Who's looking<br/>window, popups, menu items,<br/>fan heat check, recording"] --> Sampler["📈 SystemSampler<br/>one loop"]
+    Sources["IOReport · SMC and HID sensors<br/>ps · top · pmset<br/>DiskArbitration · SMART · battery"] --> Sampler
+    Sampler --> Snap["Snapshot"]
+    Snap --> Views["System Monitor pages<br/>and menu bar items"]
+    Snap --> Heat["Fan heat check"]
+```
+
+One loop reads the Mac for everything that shows a reading. It reads only what's on screen: readings nobody can see are taken every 5 seconds, and while the displays sleep only the fan heat check and a recording keep it going. Menu bar images are redrawn only when their reading changes.
+
+<details>
+<summary><b>Tech stack</b></summary>
+
+| Area | Technology |
+|---|---|
+| UI | SwiftUI, with AppKit for status items, popups and windows. Swift 5 language mode, `MainActor` by default |
+| Scanning and cleaning | Foundation file APIs, `CryptoKit` for duplicate checks, `PathSafety` before every removal |
+| Photos | PhotoKit, Vision and ImageIO |
+| History | SwiftData |
+| Settings | UserDefaults |
+| Hardware | IOKit (SMC, HID sensors, IOReport, battery), DiskArbitration, SystemConfiguration |
+| Privileged work | ServiceManagement launch daemon over XPC; `osascript` for password prompts |
+| Login items | `launchctl` and System Events |
+| Alerts | UserNotifications |
+| Tests | Swift Testing for unit tests, XCTest for UI tests |
+
+</details>
 
 ## How a clean works
 
