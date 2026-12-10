@@ -86,7 +86,7 @@ private struct MaintenanceRow: View {
                     Spinner(size: 14, color: moduleStyle.tint)
                 } else {
                     Button("Run", action: onRun)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(NeutralButtonStyle())
                         .controlSize(.regular)
                         .disabled(isLocked)
                         .accessibilityLabel("Run \(task.title)")

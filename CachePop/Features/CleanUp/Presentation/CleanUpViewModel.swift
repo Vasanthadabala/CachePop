@@ -23,8 +23,14 @@ final class CleanUpViewModel {
     }
     /// Groups that have finished scanning, for the live scanning list.
     private(set) var finishedGroups: [CleanupGroupKind: CleanupGroup] = [:]
+    /// How far a quick scan has got, from 0 to 1, for Smart Scan's ring.
+    private(set) var scanProgress: Double = 0
     /// What the scan on screen looked at: every category, or only what a quick scan covers.
     private(set) var scope: CleanupScanScope = .everything
+
+    /// Where Clean Up's own scan stands. Smart Scan's quick scan runs through this model but
+    /// belongs to Smart Scan, so Clean Up's sidebar row and the menu bar don't show it.
+    var ownPhase: Phase { scope == .quick ? .start : phase }
 
     private(set) var selectedIDs: Set<String> = [] {
         didSet { savedSelections = nil }
@@ -108,6 +114,7 @@ final class CleanUpViewModel {
         let revision = UUID()
         scanRevision = revision
         finishedGroups = [:]
+        scanProgress = 0
         result = .empty
         report = nil
         // A dialog left open (⌘R while it shows) must not reappear over the new results.
@@ -119,7 +126,12 @@ final class CleanUpViewModel {
         settings.scope = scope
         scannedSettings = settings
         task = Task { [weak self, engine] in
-            let result = await engine.scan(settings: settings) { [weak self] group in
+            let result = await engine.scan(settings: settings, onProgress: { [weak self] fraction in
+                Task { @MainActor [weak self] in
+                    guard let self, self.scanRevision == revision, self.phase == .scanning else { return }
+                    self.scanProgress = max(self.scanProgress, fraction)
+                }
+            }) { [weak self] group in
                 await MainActor.run { [weak self] in
                     // A stopped or replaced scan must not fill in the next one's list.
                     guard let self, self.scanRevision == revision, !Task.isCancelled else { return }
@@ -136,6 +148,7 @@ final class CleanUpViewModel {
 
     func apply(_ result: CleanupScanResult) {
         self.result = result
+        scanProgress = 1
         selectedIDs = Set(result.allItems.filter { $0.isRecommended && !$0.isBlocked }.map(\.id))
         chosenActionIDs = [:]
         selectedEntryIDs = [:]

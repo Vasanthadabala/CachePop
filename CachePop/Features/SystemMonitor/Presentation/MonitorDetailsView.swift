@@ -19,20 +19,23 @@ struct MonitorDetailsView: View {
             HStack {
                 Text("Sensors & Status").font(.title2.bold())
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.borderedProminent)
             }
-            Picker("Details", selection: $tab) {
-                Text("Temperatures & Peaks").tag(0)
-                Text("Status Checks").tag(1)
-            }.pickerStyle(.segmented)
+            PillPicker(title: "Details", selection: $tab, options: [(0, "Temperatures & Peaks"), (1, "Status Checks")])
+                .fixedSize()
             if tab == 0 {
                 HStack {
                     Picker("Component", selection: $group) {
                         Text("All components").tag(Optional<SensorGroup>.none)
                         ForEach(SensorGroup.allCases) { Text($0.title).tag(Optional($0)) }
-                    }.frame(width: 175)
+                    }
+                    .frame(width: 175)
+                    .neutralTint()
                     TextField("Find a sensor", text: $search).textFieldStyle(.roundedBorder)
                     Button("Reset Peaks") { model.resetMaximums() }
+                        .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("resetMonitorPeaks")
                 }
                 HStack {
@@ -90,6 +93,9 @@ struct MonitorDetailsView: View {
             Text("Peaks are recorded during this app session. CSV recordings keep up to \(SystemMonitorViewModel.logLimit) readings and are saved only when you choose Export CSV.")
                 .font(AppTheme.Typography.caption).foregroundStyle(AppTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-        }.padding(24).frame(width: 680, height: 520)
+        }
+        .padding(24).frame(width: 680, height: 520)
+        // A sheet may not carry the page's colour: its filled buttons take System Monitor's.
+        .tint(AppSection.systemMonitor.style.control)
     }
 }

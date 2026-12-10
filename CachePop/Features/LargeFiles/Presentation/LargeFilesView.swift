@@ -60,6 +60,7 @@ private struct ScopePicker: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+        .neutralMenu()
         .frame(maxWidth: 200, alignment: .leading)
         .accessibilityLabel("Scan location, \(model.scopeName)")
         .help(model.scopeName)
@@ -93,12 +94,10 @@ private struct LargeFilesResultsView: View {
                     }
 
                     HStack(spacing: AppTheme.Spacing.xs) {
-                        Picker("Show", selection: $model.tab) {
-                            Text("Large files  \(model.result.largeFiles.count)").tag(LargeFilesViewModel.Tab.large)
-                            Text("Duplicates  \(model.result.duplicates.count)").tag(LargeFilesViewModel.Tab.duplicates)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+                        PillPicker(title: "Show", selection: $model.tab, options: [
+                            (LargeFilesViewModel.Tab.large, "Large files  \(model.result.largeFiles.count)"),
+                            (LargeFilesViewModel.Tab.duplicates, "Duplicates  \(model.result.duplicates.count)")
+                        ])
                         .fixedSize()
 
                         Spacer(minLength: AppTheme.Spacing.s)
@@ -258,8 +257,7 @@ private struct LargeFilesResultsView: View {
             } label: {
                 Label(model.kindFilter?.title ?? "All kinds", systemImage: "line.3.horizontal.decrease")
             }
-            .menuStyle(.button)
-            .buttonStyle(.bordered)
+            .neutralMenu()
             .fixedSize()
             .help("Show only one kind of file")
 
@@ -272,8 +270,7 @@ private struct LargeFilesResultsView: View {
             } label: {
                 Label(model.ageFilter == .any ? "Any date" : model.ageFilter.title, systemImage: "calendar")
             }
-            .menuStyle(.button)
-            .buttonStyle(.bordered)
+            .neutralMenu()
             .fixedSize()
             .help("Show only files you haven't changed in a while")
         }

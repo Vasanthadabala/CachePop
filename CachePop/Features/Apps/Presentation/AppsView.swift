@@ -70,11 +70,8 @@ private struct AppListPane: View {
             // The top bar names the section and counts the apps; the list starts with its filters.
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 HStack {
-                    Picker("Filter", selection: $model.filter) {
-                        ForEach(AppFilter.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    PillPicker(title: "Filter", selection: $model.filter,
+                               options: AppFilter.allCases.map { ($0, $0.title) }, fillsWidth: true)
 
                     Menu {
                         Picker("Sort By", selection: $model.sortOrder) {
@@ -85,6 +82,7 @@ private struct AppListPane: View {
                         Image(systemName: "arrow.up.arrow.down")
                     }
                     .menuStyle(.borderlessButton)
+                    .neutralTint()
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .help("Sort by \(model.sortOrder.title.lowercased())")
@@ -299,8 +297,7 @@ private struct AppDetailPane: View {
                 if !model.selectableRelatedFiles.isEmpty && !app.isProtected {
                     Button(model.allRelatedFilesSelected ? "Deselect All" : "Select All",
                            action: model.toggleAllRelatedFiles)
-                        .buttonStyle(.link)
-                        .font(AppTheme.Typography.callout)
+                        .buttonStyle(NeutralButtonStyle())
                 }
             }
             RowDivider(leadingInset: 0)

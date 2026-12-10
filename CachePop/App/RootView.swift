@@ -33,6 +33,8 @@ struct RootView: View {
                     // Everything in the section takes its colour from here.
                     .environment(\.moduleStyle, section.style)
                     .tint(section.style.control)
+                    // Except ordinary buttons, which stay neutral.
+                    .buttonStyle(NeutralButtonStyle())
                 }
                 .ignoresSafeArea(.container, edges: .top)
                 .background(WindowBackground())

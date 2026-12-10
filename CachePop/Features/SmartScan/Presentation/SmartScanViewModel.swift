@@ -227,6 +227,9 @@ final class SmartScanViewModel {
 
     var movedToTrashBytes: Int64 { cleanUp.report?.movedToTrashBytes ?? 0 }
 
+    /// How far the quick scan has got, from 0 to 1.
+    var scanProgress: Double { cleanUp.scanProgress }
+
     /// Found, but locked: open apps' caches, or ones macOS keeps private.
     var lockedCount: Int { quickItems.filter(\.isBlocked).count }
 

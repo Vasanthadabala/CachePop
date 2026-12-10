@@ -65,6 +65,7 @@ private struct ScopeMenu: View {
             } label: {
                 label
             }
+            .neutralMenu()
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("Photo source, \(model.scope.title)")
         } else {
@@ -114,14 +115,9 @@ private struct PhotosResultsView: View {
                     // "None found" would be wrong when nothing was checked.
                     if !model.nothingWasChecked {
                         HStack(spacing: AppTheme.Spacing.xs) {
-                            Picker("Show", selection: $model.tab) {
-                                ForEach(PhotosViewModel.Tab.allCases) { tab in
-                                    Text("\(tab.title)  \(model.count(in: tab))").tag(tab)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .fixedSize()
+                            PillPicker(title: "Show", selection: $model.tab,
+                                       options: PhotosViewModel.Tab.allCases.map { ($0, "\($0.title)  \(model.count(in: $0))") })
+                                .fixedSize()
 
                             Spacer(minLength: AppTheme.Spacing.s)
 

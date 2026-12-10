@@ -11,6 +11,8 @@ final class LoginItemsViewModel {
     /// files. Switching them would break apps or do nothing.
     private(set) var hiddenCount = 0
     private(set) var isScanning = false
+    /// How far the check has got, from 0 to 1.
+    private(set) var scanProgress: Double = 0
     private(set) var hasScanned = false
     private(set) var appsAccess: AppsAccess = .unknown
     /// Items whose change is in progress; their switches wait.
@@ -91,17 +93,22 @@ final class LoginItemsViewModel {
         }
         task?.cancel()
         isScanning = true
+        scanProgress = 0
         let remembered = rememberedOffApps()
         task = Task { [weak self, control, listing] in
             let overrides = await control.overrides()
             guard !Task.isCancelled else { return }
+            self?.scanProgress = 0.1
             var agents = await listing.agents(overrides: overrides)
             guard !Task.isCancelled else { return }
+            self?.scanProgress = 0.3
             // Its file and launchd's record aren't the whole story: macOS has its own switch
             // in System Settings, and what is off there is never loaded. Those show as off.
-            for index in agents.indices where agents[index].isListed && agents[index].isOn {
+            let checked = agents.indices.filter { agents[$0].isListed && agents[$0].isOn }
+            for (step, index) in checked.enumerated() {
                 let loaded = await control.isLoaded(agents[index])
                 guard !Task.isCancelled else { return }
+                self?.scanProgress = 0.3 + 0.5 * Double(step + 1) / Double(checked.count)
                 if !loaded {
                     agents[index].isOn = false
                     agents[index].isBlocked = true
@@ -111,9 +118,11 @@ final class LoginItemsViewModel {
             var appItems: [LoginItem] = []
             var access: AppsAccess = .unknown
             var retainedOffApps: [String]?
+            self?.scanProgress = 0.8
             do {
                 let openAtLogin = try await control.openAtLoginApps()
                 guard !Task.isCancelled else { return }
+                self?.scanProgress = 0.9
                 access = .allowed
                 let listed = await listing.apps(openAtLogin, remembering: remembered)
                 appItems = listed.items
@@ -130,6 +139,7 @@ final class LoginItemsViewModel {
             self.items = (listedAgents + appItems)
                 .filter { seen.insert($0.path.lowercased()).inserted }
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            self.scanProgress = 1
             self.isScanning = false
             self.hasScanned = true
             self.task = nil
