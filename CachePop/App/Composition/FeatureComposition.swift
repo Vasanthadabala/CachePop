@@ -45,6 +45,11 @@ extension SystemMonitorViewModel {
                   batteryHistoryReader: historyStore == nil ? nil : PowerLogBatteryHistoryReader(), networkUsageStore: networkStore)
     }
 }
+extension AppsViewModel {
+    convenience init(engine: any ApplicationManaging, catalog: any AppCataloging) {
+        self.init(engine: engine, catalog: catalog, restorer: LiveTrashRestorer())
+    }
+}
 extension AppSettings {
     convenience init(defaults: UserDefaults = .standard, canChangeLoginItem: Bool = true) {
         self.init(store: UserDefaultsSettingsStore(defaults: defaults), loginItem: SystemAppLoginController(),

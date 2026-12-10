@@ -10,6 +10,28 @@ struct OpenAppCachesTests {
         runningAppNames: ["com.brave.browser": "Brave Browser", "com.brave.browser.helper": "Brave Browser Helper (Aperitif)"]
     )
 
+    @Test func anOpenAppsCachesCarryWhereTheAppIsForItsIcon() async throws {
+        let helper = "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Helpers/Brave Browser Helper.app"
+        var open = braveOpen
+        open.runningAppPaths = ["com.brave.browser": ["/Applications/Brave Browser.app"], "com.brave.browser.helper": [helper]]
+        let fixture = try Fixture()
+        try fixture.file(braveCache, bytes: 12_000_000)
+        let engine = CleanupEngine(env: fixture.environment(processes: FakeProcessInspector(open)))
+        let item = try #require(await engine.scan().item("general.openApp.bravebrowser"))
+        #expect(item.appPath == "/Applications/Brave Browser.app")
+
+        // With only a helper left running, the icon is still the app's.
+        let helperOnly = ProcessSnapshot(
+            runningAppBundleIDs: ["com.brave.browser.helper"],
+            runningAppNames: ["com.brave.browser.helper": "Brave Browser Helper (Aperitif)"],
+            runningAppPaths: ["com.brave.browser.helper": [helper]]
+        )
+        #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Brave Browser", processes: helperOnly) == "/Applications/Brave Browser.app")
+        // Where the app is isn't known: no icon rather than a wrong one.
+        #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Brave Browser", processes: braveOpen) == nil)
+        #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Slack", processes: open) == nil)
+    }
+
     @Test func anOpenAppsCachesAreShownLockedAndUnlockWhenItQuits() async throws {
         let fixture = try Fixture()
         try fixture.file(braveCache, bytes: 12_000_000)

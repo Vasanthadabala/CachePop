@@ -68,6 +68,7 @@ struct RootView: View {
             model.refreshDisk()
             PermissionsManager.shared.refresh()
             model.fanControl.refreshStatus()
+            model.settings.refreshLoginItem()
         }
         .task { await model.finishLaunchIfStuck(reduceMotion: reduceMotion) }
         #if DEBUG
@@ -79,10 +80,7 @@ struct RootView: View {
     private var detail: some View {
         switch model.section ?? .home {
         case .smartScan:
-            SmartScanView(scan: model.smartScan, cleanUp: model.cleanUp, monitor: model.monitor, disk: model.disk,
-                          history: model.history,
-                          onOpen: { section in withAnimation(AppTheme.Motion.standard) { model.section = section } },
-                          onShowHistory: model.showHistory)
+            SmartScanView(scan: model.smartScan, cleanUp: model.cleanUp, disk: model.disk, history: model.history)
         case .maintenance:
             MaintenanceView(model: model.maintenance)
         case .cleanUp:

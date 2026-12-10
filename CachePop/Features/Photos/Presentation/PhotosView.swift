@@ -9,11 +9,11 @@ struct PhotosView: View {
             case .start:
                 FeatureIntroScreen(
                     points: [
-                        FeatureIntroPoint(symbolName: "square.on.square", title: "Similar shots", subtitle: "Retakes and bursts of the same moment. The best one is kept."),
+                        FeatureIntroPoint(symbolName: "square.fill.on.square.fill", title: "Similar shots", subtitle: "Retakes and bursts of the same moment. The best one is kept."),
                         FeatureIntroPoint(symbolName: PhotoIssue.blurry.symbolName, title: "Blurry", subtitle: "Shake or missed focus, with nothing sharp in the frame."),
-                        FeatureIntroPoint(symbolName: PhotoIssue.dark.symbolName, title: "Too dark", subtitle: "Shots where almost nothing can be seen."),
-                        FeatureIntroPoint(symbolName: PhotoIssue.overexposed.symbolName, title: "Overexposed", subtitle: "Washed out, with most of the picture white."),
-                        FeatureIntroPoint(symbolName: "heart", title: "Favourites are safe", subtitle: "Photos you've marked as favourites are never suggested.")
+                        FeatureIntroPoint(symbolName: "moon.fill", title: "Too dark", subtitle: "Shots where almost nothing can be seen."),
+                        FeatureIntroPoint(symbolName: "sun.max.fill", title: "Overexposed", subtitle: "Washed out, with most of the picture white."),
+                        FeatureIntroPoint(symbolName: "heart.fill", title: "Favourites are safe", subtitle: "Photos you've marked as favourites are never suggested.")
                     ],
                     pointsTitle: "What it looks for"
                 ) {
@@ -97,10 +97,14 @@ private struct PhotosResultsView: View {
                         )
                     }
 
+                    if model.result.unreadableCount > 0 {
+                        NoticeBanner(text: "Some folders couldn't be read, so their photos weren't checked.", tone: .warning)
+                    }
+
                     if let message = model.message {
                         NoticeBanner(
                             text: message,
-                            tone: .success,
+                            tone: model.messageIsWarning ? .warning : .success,
                             actionTitle: model.canPutBack ? "Put Back" : nil,
                             action: model.canPutBack ? { model.putBack() } : nil,
                             onDismiss: { model.message = nil }

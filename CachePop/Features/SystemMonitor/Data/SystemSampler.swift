@@ -13,7 +13,14 @@ actor SystemSampler: SystemSampling {
     /// Kept once made, even while nothing needs it: making one takes over 250 ms of CPU time,
     /// and letting it go gives almost none of its few megabytes back.
     private var telemetry: PerformanceTelemetry?
+    /// When IOReport was last sampled, read or only as a baseline.
+    private var lastPerformanceSample: ContinuousClock.Instant?
+    /// The last temperature reading, reused while nothing shows temperatures each second.
+    private var cachedTemperatures: TemperatureSample?
+    private var lastTemperatureRead: ContinuousClock.Instant?
     private var gpuProcessReader: GPUProcessReader?
+    private var gpuProcesses: [GPUProcessUsage] = []
+    private var lastGPUProcessRead: ContinuousClock.Instant?
     private var driveProcessReader: DriveProcessReader?
     private var energyTask: Task<Void, Never>?
     private var lastEnergyRefresh: ContinuousClock.Instant?
@@ -65,6 +72,8 @@ actor SystemSampler: SystemSampling {
         lastEnergyRefresh = nil
         energyProcesses = []
         gpuProcessReader = nil
+        gpuProcesses = []
+        lastGPUProcessRead = nil
         driveProcessReader = nil
         processStatus = .idle
         environmentTask?.cancel()
@@ -121,7 +130,15 @@ actor SystemSampler: SystemSampling {
         snapshot.memory = MemoryReader.read()
         if includeDetails || includeProcesses {
             if telemetry == nil { telemetry = PerformanceTelemetry() }
-            snapshot.performance = telemetry?.read() ?? PerformanceSample()
+            let clock = ContinuousClock.now
+            if request.performance {
+                snapshot.performance = telemetry?.read(at: clock) ?? PerformanceSample()
+                lastPerformanceSample = clock
+            } else if Self.isDue(lastPerformanceSample, every: MonitorReadRequest.backgroundInterval, at: clock) {
+                // Nothing shows these now. A recent sample lets a popup that opens show them at once.
+                telemetry?.keepBaseline(at: clock)
+                lastPerformanceSample = clock
+            }
         }
 
         if includeDetails {
@@ -142,7 +159,7 @@ actor SystemSampler: SystemSampling {
             refreshBatteryHealthIfNeeded()
             snapshot.battery = BatteryReader.read(maximumCapacity: batteryHealth)
             snapshot.gpus = GPUReader.read()
-            refreshEnvironmentIfNeeded()
+            if request.environment { refreshEnvironmentIfNeeded() }
             snapshot.environment = environment
         }
         if includeDetails || request.network {
@@ -160,8 +177,19 @@ actor SystemSampler: SystemSampling {
         }
         if request.gpuProcesses {
             if gpuProcessReader == nil { gpuProcessReader = GPUProcessReader() }
-            snapshot.gpuProcesses = gpuProcessReader?.read() ?? []
-        } else { gpuProcessReader = nil }
+            // Every GPU client's properties are copied for this, so the GPU item's background
+            // list is refreshed less often; its popup and page ask for it each second.
+            let clock = ContinuousClock.now
+            if Self.isDue(lastGPUProcessRead, every: request.gpuProcessInterval, at: clock) {
+                gpuProcesses = gpuProcessReader?.read(at: clock) ?? []
+                lastGPUProcessRead = clock
+            }
+            snapshot.gpuProcesses = gpuProcesses
+        } else {
+            gpuProcessReader = nil
+            gpuProcesses = []
+            lastGPUProcessRead = nil
+        }
         if request.driveProcesses {
             if driveProcessReader == nil { driveProcessReader = DriveProcessReader() }
             snapshot.driveProcesses = driveProcessReader?.read() ?? []
@@ -169,7 +197,6 @@ actor SystemSampler: SystemSampling {
         snapshot.energyProcesses = energyProcesses
         lastTime = now
 
-        snapshot.temperatures = temperatureReader?.read() ?? TemperatureSample()
         if memoryKeys == nil {
             let keys = smc?.allKeys() ?? []
             availableSMCKeys = Set(keys)
@@ -177,23 +204,16 @@ actor SystemSampler: SystemSampling {
             memoryKeys = MemoryTemperature.keys(in: keys)
             cpuTemperatureSensors = CPUTemperature.sensors(chipName: CPUReader.name, availableKeys: keys)
         }
-        snapshot.temperatures.applyCPU(CPUTemperature.read(cpuTemperatureSensors) { smc?.number($0) })
-        var memoryReadings: [Double] = []
-        for (index, key) in (memoryKeys ?? []).enumerated() {
-            if let value = smc?.number(key), value > 1, value < 130 {
-                memoryReadings.append(value)
-                snapshot.temperatures.sensors.append(TemperatureSensor(id: "smc.\(key)", name: "Memory sensor \(index + 1)", group: .memory, celsius: value))
-            }
+        // Dozens of HID and SMC calls. While nothing shows temperatures each second (only CPU or
+        // network items, say), read them every few seconds and reuse the last reading in between.
+        let clock = ContinuousClock.now
+        if request.temperatures || cachedTemperatures == nil
+            || Self.isDue(lastTemperatureRead, every: MonitorReadRequest.backgroundInterval, at: clock) {
+            cachedTemperatures = readTemperatures(includesGPU: includeDetails || request.gpuTemperatures)
+            lastTemperatureRead = clock
         }
-        snapshot.temperatures.memory = MemoryTemperature.average(memoryReadings)
-        if includeDetails {
-            let gpu = gpuTemperatureKeys.enumerated().compactMap { index, key -> TemperatureSensor? in
-                guard let value = smc?.number(key), value.isFinite, (10...120).contains(value) else { return nil }
-                return TemperatureSensor(id: "smc.\(key)", name: "GPU sensor \(index + 1)", group: .gpu, celsius: value)
-            }
-            snapshot.temperatures.sensors += gpu
-            if !gpu.isEmpty { snapshot.temperatures.gpu = gpu.map(\.celsius).reduce(0, +) / Double(gpu.count) }
-        }
+        snapshot.temperatures = cachedTemperatures ?? TemperatureSample()
+        snapshot.hasLiveTemperatures = request.temperatures
         if includeDetails { snapshot.electricalSensors = ElectricalSensors.read(keys: availableSMCKeys) { smc?.number($0) } }
         if let batteryTemperature = snapshot.battery?.temperatureCelsius { snapshot.temperatures.battery = batteryTemperature }
         snapshot.fans = fanSource?() ?? smc?.fans() ?? []
@@ -202,6 +222,29 @@ actor SystemSampler: SystemSampling {
         pendingProcesses = nil
         snapshot.processStatus = processStatus
         return snapshot
+    }
+
+    /// The HID sensors, then the SMC's CPU, memory and (when asked) GPU sensors.
+    private func readTemperatures(includesGPU: Bool) -> TemperatureSample {
+        var temperatures = temperatureReader?.read() ?? TemperatureSample()
+        temperatures.applyCPU(CPUTemperature.read(cpuTemperatureSensors) { smc?.number($0) })
+        var memoryReadings: [Double] = []
+        for (index, key) in (memoryKeys ?? []).enumerated() {
+            if let value = smc?.number(key), value > 1, value < 130 {
+                memoryReadings.append(value)
+                temperatures.sensors.append(TemperatureSensor(id: "smc.\(key)", name: "Memory sensor \(index + 1)", group: .memory, celsius: value))
+            }
+        }
+        temperatures.memory = MemoryTemperature.average(memoryReadings)
+        if includesGPU {
+            let gpu = gpuTemperatureKeys.enumerated().compactMap { index, key -> TemperatureSensor? in
+                guard let value = smc?.number(key), value.isFinite, (10...120).contains(value) else { return nil }
+                return TemperatureSensor(id: "smc.\(key)", name: "GPU sensor \(index + 1)", group: .gpu, celsius: value)
+            }
+            temperatures.sensors += gpu
+            if !gpu.isEmpty { temperatures.gpu = gpu.map(\.celsius).reduce(0, +) / Double(gpu.count) }
+        }
+        return temperatures
     }
 
     private func refreshEnergyProcessesIfNeeded(requested: Bool, interval: Duration) {

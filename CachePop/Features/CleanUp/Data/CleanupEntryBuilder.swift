@@ -36,7 +36,8 @@ nonisolated enum CleanupEntryBuilder {
             return sorted(urls.compactMap { url in
                 guard neverClean.protectedFolders(inside: url).isEmpty else { return nil }
                 return make(title: name(url, item: item), urls: [url], operation: .moveToTrash([url]),
-                            actionID: action.id, neverClean: neverClean, location: url, measured: measured(urls))
+                            actionID: action.id, neverClean: neverClean, location: url, measured: measured(urls),
+                            changeStamps: item.changeStamps[url.path].map { [url.path: $0] } ?? [:])
             })
         case .deleteContents(let folders):
             if item.inUseCheck == .appCacheOwners {
@@ -69,10 +70,11 @@ nonisolated enum CleanupEntryBuilder {
             let protected = DirectorySizer.size(ofAll: neverClean.protectedFolders(inside: url)).bytes
             return total + max(DirectorySizer.size(of: url).bytes - protected, 0)
         }
-        // Empty files can still belong to a selected cache folder.
-        let paths = kept.map(\.path).sorted()
-        return CleanupEntry(id: paths.joined(separator: "\n"), title: title,
-                            detail: paths.joined(separator: "\n"), sizeBytes: bytes,
+        // Empty files can still belong to a selected cache folder. One string for both: there
+        // can be tens of thousands of entries, such as old logs.
+        let paths = kept.map(\.path).sorted().joined(separator: "\n")
+        return CleanupEntry(id: paths, title: title,
+                            detail: paths, sizeBytes: bytes,
                             operations: [actionID: operation], location: location,
                             changeStamps: changeStamps)
     }

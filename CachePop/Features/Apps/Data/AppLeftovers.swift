@@ -1,4 +1,6 @@
+import Darwin
 import Foundation
+import Synchronization
 
 /// Where an app keeps files in ~/Library, for "Uninstall completely". Read-only and pure, so
 /// tests can run it on a fixture home.
@@ -73,9 +75,12 @@ nonisolated enum AppLeftovers {
         "openai", "anthropic", "github", "cloudflare", "logs", "caches", "preferences"
     ]
 
+    /// `listings`, when given, keeps each Library folder's entries from one app to the next while
+    /// the folder doesn't change; without it every folder is listed afresh.
     static func candidates(bundleID: String, name: String, home: URL, otherBundleIDs: Set<String>,
-                           fileManager: FileManager = .default) -> [Candidate] {
+                           fileManager: FileManager = .default, listings: LibraryListings? = nil) -> [Candidate] {
         let id = bundleID.lowercased()
+        let ownName = name.lowercased()
         var found: [Candidate] = []
         var seen = Set<String>()
 
@@ -114,23 +119,23 @@ nonisolated enum AppLeftovers {
         for folder in folders {
             guard !Task.isCancelled else { return [] }
             let base = home.appendingPathComponent(folder.path, isDirectory: true)
-            let entries = fileManager.children(of: base)
+            let entries = listings?.entries(of: base, fileManager: fileManager)
+                ?? LibraryListings.list(base, fileManager: fileManager) ?? []
+            let inGroupContainers = folder.category == "Group Containers"
 
             for entry in entries {
                 guard !Task.isCancelled else { return [] }
-                let entryName = entry.lastPathComponent.lowercased()
-                if !id.isEmpty, belongs(entryName, to: id, others: otherBundleIDs, inGroupContainers: folder.category == "Group Containers") {
-                    add(entry, folder.category)
+                if !id.isEmpty, belongs(entry.name, to: id, others: otherBundleIDs, inGroupContainers: inGroupContainers) {
+                    add(entry.url, folder.category)
                 }
             }
 
             // "Application Support/Obsidian", "Logs/CCleaner": the app's own name, unless that
             // name is a vendor folder other apps use too.
-            let ownName = name.lowercased()
             if !ownName.isEmpty, !ownName.contains("/"), !sharedVendorNames.contains(ownName),
                ["Application Support", "Caches", "Logs"].contains(folder.category),
-               let entry = entries.first(where: { $0.lastPathComponent.lowercased() == ownName }) {
-                add(entry, folder.category)
+               let entry = entries.first(where: { $0.name == ownName }) {
+                add(entry.url, folder.category)
             }
         }
 
@@ -142,6 +147,9 @@ nonisolated enum AppLeftovers {
     /// or extension ("…ShipIt", "…Intents") — unless that longer identifier is another
     /// installed app. Group containers may carry a "group." or team-ID prefix.
     static func belongs(_ entryName: String, to bundleID: String, others: Set<String>, inGroupContainers: Bool) -> Bool {
+        // Outside group containers a match starts with the identifier itself. Most entries
+        // don't, and this runs for every entry of every Library folder for each app.
+        guard inGroupContainers || entryName.hasPrefix(bundleID) else { return false }
         var names = [entryName]
         if inGroupContainers {
             if entryName.hasPrefix("group.") { names.append(String(entryName.dropFirst(6))) }
@@ -161,5 +169,78 @@ nonisolated enum AppLeftovers {
                 other.count > bundleID.count && (name == other || name.hasPrefix(other + "."))
             }
         }
+    }
+}
+
+/// The entries of the Library folders leftovers are looked for in, kept from one app to the
+/// next while a folder doesn't change. Measuring every app's Library files listed the same ten
+/// folders again for each app: a few thousand entries, hundreds of times over.
+///
+/// A folder's modification date moves whenever an entry is added, removed or renamed in it, so
+/// a listing is reused only while that date is the one read just before the listing was made.
+nonisolated final class LibraryListings: Sendable {
+    nonisolated struct Entry: Sendable {
+        let url: URL
+        /// Lowercased, the way names are compared.
+        let name: String
+    }
+
+    nonisolated private struct Listing: Sendable {
+        let seconds: Int
+        let nanoseconds: Int
+        let entries: [Entry]
+    }
+
+    private let listings = Mutex<[String: Listing]>([:])
+    private let made = Mutex(0)
+
+    /// How many folders have been listed, rather than taken from what was kept. For tests.
+    var listingsMade: Int { made.withLock { $0 } }
+
+    /// `folder`'s entries: the kept ones while the folder hasn't changed, else a new listing.
+    func entries(of folder: URL, fileManager: FileManager = .default) -> [Entry] {
+        let key = folder.path
+        var info = stat()
+        // Read before listing: a change made while listing then moves the date past this one,
+        // and the next call lists again.
+        guard stat(key, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return [] }
+        let seconds = info.st_mtimespec.tv_sec, nanoseconds = info.st_mtimespec.tv_nsec
+        if let kept = listings.withLock({ $0[key] }), kept.seconds == seconds, kept.nanoseconds == nanoseconds {
+            return kept.entries
+        }
+        made.withLock { $0 += 1 }
+        // A folder that couldn't be read isn't kept, so it's tried again next time.
+        guard let entries = Self.list(folder, fileManager: fileManager) else { return [] }
+        // Nor is one that changed in the last couple of seconds: on a disk that keeps dates to
+        // the second, another change in that second wouldn't move the date.
+        let changed = Double(seconds) + Double(nanoseconds) / 1_000_000_000
+        if Date().timeIntervalSince1970 - changed >= Self.settledAfter {
+            listings.withLock { $0[key] = Listing(seconds: seconds, nanoseconds: nanoseconds, entries: entries) }
+        }
+        return entries
+    }
+
+    /// How long a folder has to have stayed unchanged before its listing is kept.
+    static let settledAfter: TimeInterval = 2
+
+    /// Lets go of every listing kept.
+    func removeAll() { listings.withLock { $0.removeAll() } }
+
+    /// `folder`'s entries, listed now; nil when it can't be read.
+    static func list(_ folder: URL, fileManager: FileManager) -> [Entry]? {
+        guard let urls = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: []) else {
+            return nil
+        }
+        return urls.map { Entry(url: $0, name: $0.lastPathComponent.lowercased()) }
+    }
+}
+
+nonisolated extension NeverCleanList {
+    /// The leftover paths this list keeps: one of its folders, inside one, or holding one,
+    /// since a folder can't be half moved to the Trash. Looks the listed folders up once.
+    func keeps(_ paths: [String]) -> Set<String> {
+        guard !folders.isEmpty else { return [] }
+        let listed = NeverCleanFolders(self)
+        return Set(paths.filter { listed.covers(URL(fileURLWithPath: $0)) })
     }
 }

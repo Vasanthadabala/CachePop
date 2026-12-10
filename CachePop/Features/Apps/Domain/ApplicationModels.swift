@@ -115,6 +115,8 @@ nonisolated enum UninstallError: LocalizedError {
     case runningCheckFailed(String)
     /// The app itself couldn't be moved to the Trash, so nothing was removed.
     case appNotMoved(String, detail: String)
+    /// What's listed is only a link to the app: moving it would leave the app installed.
+    case isLink(String, target: String)
 
     var errorDescription: String? {
         switch self {
@@ -130,6 +132,8 @@ nonisolated enum UninstallError: LocalizedError {
             "CachePop couldn't check whether \(name) is still running, so nothing was moved. Try again."
         case .appNotMoved(let name, let detail):
             "\(name) couldn't be moved to the Trash, so its files in your Library were kept too. \(detail)"
+        case .isLink(let name, let target):
+            "\(name) is only a link to \(target), so CachePop leaves it alone. Remove the app it points to instead."
         }
     }
 }
@@ -140,6 +144,8 @@ nonisolated struct UninstallResult: Sendable {
     let bytesFreed: Int64
     let filesRemoved: Int
     let failedPaths: [String]
+    /// Where the app and each moved file landed in the Trash, for Put Back.
+    var trashed: [TrashedItem] = []
 
     var formattedBytesFreed: String {
         ByteCountFormatter.string(fromByteCount: bytesFreed, countStyle: .file)

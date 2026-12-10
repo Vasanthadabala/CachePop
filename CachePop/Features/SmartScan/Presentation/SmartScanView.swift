@@ -1,52 +1,83 @@
+import AppKit
 import SwiftUI
 
-/// The page CachePop opens on: free space, one Smart Scan button, and where each section
-/// stands. Everything it shows comes from the other sections' own state.
+/// The page CachePop opens on: free space, one button for a quick scan of app caches and logs,
+/// and a tile for each thing that scan looks at. Everything here stays on this page: a tile
+/// opens what it found in place, and so do the results of a clean and the history.
 struct SmartScanView: View {
-    let scan: SmartScanViewModel
+    @Bindable var scan: SmartScanViewModel
     @Bindable var cleanUp: CleanUpViewModel
-    let monitor: SystemMonitorViewModel
     let disk: DiskInfo
     let history: CleanHistory
-    let onOpen: (AppSection) -> Void
-    let onShowHistory: () -> Void
 
-    /// The sections with a tile, in reading order: what a scan fills in first.
-    private static let tiles: [AppSection] = [.cleanUp, .largeFiles, .apps, .photos, .loginItems, .maintenance]
+    @State private var isShowingHistory = false
+    @State private var isShowingCleaned = false
+
+    /// Four tiles, two to a row.
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.m, alignment: .top), count: 2)
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
                 SmartScanHero(scan: scan, cleanUp: cleanUp, disk: disk, history: history,
-                              onOpen: onOpen, onShowHistory: onShowHistory)
+                              onShowCleaned: { isShowingCleaned = true }, onShowHistory: { isShowingHistory = true })
                     .revealOnAppear(0)
+                    .sheet(isPresented: $cleanUp.isConfirming) {
+                        ConfirmCleanSheet(model: cleanUp)
+                    }
 
-                VitalsStrip(monitor: monitor, onOpen: { onOpen(.systemMonitor) })
-                    .revealOnAppear(1)
-
-                Grid(horizontalSpacing: AppTheme.Spacing.m, verticalSpacing: AppTheme.Spacing.m) {
-                    ForEach(0..<2, id: \.self) { row in
-                        GridRow {
-                            ForEach(Self.tiles[(row * 3)..<(row * 3 + 3)]) { section in
-                                SectionTile(section: section, summary: scan.summary(for: section)) { onOpen(section) }
-                            }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(scan.phase == .idle || scan.phase == .scanning ? "What the quick scan looks at" : "What it found")
+                        .font(AppTheme.Typography.title2)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .padding(.leading, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: columns, spacing: AppTheme.Spacing.m) {
+                        ForEach(scan.tiles) { tile in
+                            QuickScanTile(tile: tile) { scan.open(tile) }
                         }
                     }
                 }
-                .revealOnAppear(2)
-
-                // Said plainly, so "scan complete" isn't taken to cover what it didn't look at.
-                if scan.phase == .results, !scan.includesLargeFiles {
-                    InlineNote(text: "Large files and duplicates weren't checked: without Full Disk Access, macOS asks before an app reads Desktop, Documents and Downloads. Open Large Files to check them.")
-                        .padding(.horizontal, AppTheme.Spacing.xxs)
+                .revealOnAppear(1)
+                .sheet(isPresented: Binding(get: { scan.openedTileID != nil }, set: { if !$0 { scan.openedTileID = nil } })) {
+                    SmartScanDetailSheet(scan: scan, model: cleanUp)
                 }
+
+                InlineNote(text: "A quick scan stays shallow. Xcode data, project builds, downloads, large files and unused apps have their own sections in the sidebar.")
+                    .padding(.horizontal, AppTheme.Spacing.xxs)
             }
             .padding(AppTheme.Spacing.xl)
             .frame(maxWidth: .infinity)
         }
         .animation(AppTheme.Motion.standard, value: scan.phase)
-        .sheet(isPresented: $cleanUp.isConfirming) {
-            ConfirmCleanSheet(model: cleanUp)
+        // Rows locked by an open app unlock when it quits, and lock when it opens, as in Clean Up.
+        .task(id: scan.phase) { await cleanUp.refreshRunningApps() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
+            Task { await cleanUp.refreshRunningApps() }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in
+            Task { await cleanUp.refreshRunningApps() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await cleanUp.refreshRunningApps() }
+        }
+        // A new scan (⌘R) drops the report: its summary has nothing left to show.
+        .onChange(of: cleanUp.report == nil) { _, isGone in
+            if isGone { isShowingCleaned = false }
+        }
+        .sheet(isPresented: $isShowingHistory) {
+            HistorySheet(history: history)
+        }
+        .sheet(isPresented: $isShowingCleaned) {
+            // The same summary Clean Up shows, with Put Back, without leaving this page.
+            if let report = cleanUp.report {
+                CleanUpResultView(report: report, disk: disk, model: cleanUp) {
+                    isShowingCleaned = false
+                    scan.startOver()
+                }
+                .frame(width: 720, height: 600)
+                .background(AppTheme.Colors.canvas)
+            }
         }
     }
 }
@@ -59,7 +90,7 @@ private struct SmartScanHero: View {
     let cleanUp: CleanUpViewModel
     let disk: DiskInfo
     let history: CleanHistory
-    let onOpen: (AppSection) -> Void
+    let onShowCleaned: () -> Void
     let onShowHistory: () -> Void
 
     var body: some View {
@@ -93,17 +124,20 @@ private struct SmartScanHero: View {
     private var ring: some View {
         switch scan.phase {
         case .scanning:
-            ProgressRing(progress: scan.progress, size: 164, lineWidth: 15)
+            // One short scan, so there's no fraction worth showing.
+            ProgressRing(progress: nil, size: 164, lineWidth: 15)
         case .cleaning:
             ProgressRing(progress: cleanUp.cleaningProgress, size: 164, lineWidth: 15)
         case .done:
-            HeroRing(fraction: 1, tint: AppTheme.Status.success) {
-                Image(systemName: "checkmark")
+            // Not a green tick when nothing was removed: everything was skipped or failed.
+            let tint = scan.removedNothing ? AppTheme.Status.warning : AppTheme.Status.success
+            HeroRing(fraction: 1, tint: tint) {
+                Image(systemName: scan.removedNothing ? "exclamationmark" : "checkmark")
                     .font(.system(size: 54, weight: .bold, design: .rounded))
-                    .foregroundStyle(AppTheme.Status.success)
+                    .foregroundStyle(tint)
                     .symbolEffect(.bounce, options: .nonRepeating, value: scan.phase)
             }
-            .accessibilityLabel("Finished")
+            .accessibilityLabel(scan.removedNothing ? "Nothing removed" : "Finished")
         case .idle, .results:
             // The stretch of the ring that would come back is drawn in green.
             let reclaim = disk.totalBytes > 0 ? Double(scan.safeToCleanBytes) / Double(disk.totalBytes) : 0
@@ -131,8 +165,8 @@ private struct SmartScanHero: View {
             HeroCaption(text: disk.volumeName)
             HeroFigure(number: disk.totalBytes > 0 ? free.number : "—", unit: disk.totalBytes > 0 ? "\(free.unit) free" : "")
             Text(disk.totalBytes > 0
-                 ? "\(ByteSize.string(disk.usedBytes)) of \(ByteSize.string(disk.totalBytes)) used. One scan looks for junk, unused apps and large files. Nothing is removed until you say so."
-                 : "One scan looks for junk, unused apps and large files. Nothing is removed until you say so.")
+                 ? "\(ByteSize.string(disk.usedBytes)) of \(ByteSize.string(disk.totalBytes)) used. A quick scan looks at app caches and logs, which your Mac makes again by itself. Nothing is removed until you say so."
+                 : "A quick scan looks at app caches and logs, which your Mac makes again by itself. Nothing is removed until you say so.")
                 .heroDetail()
 
             HStack(spacing: AppTheme.Spacing.m) {
@@ -160,21 +194,13 @@ private struct SmartScanHero: View {
     private var scanning: some View {
         VStack(alignment: .leading, spacing: 0) {
             HeroCaption(text: "Smart Scan")
-            Text("Scanning your Mac")
+            Text("Scanning app caches")
                 .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("\(scan.activity)… Nothing is changed.")
+            Text("Measuring what apps and macOS keep to work faster. Nothing is changed.")
                 .heroDetail()
-                .contentTransition(.opacity)
-
-            VStack(alignment: .leading, spacing: 7) {
-                ForEach(scan.steps) { step in
-                    ScanStepRow(title: step.activity, isRunning: scan.isRunning(step))
-                }
-            }
-            .padding(.top, 12)
 
             Button("Stop", action: scan.stop)
-                .secondaryAction()
+                .stopAction()
                 .keyboardShortcut(.cancelAction)
                 .padding(.top, 14)
         }
@@ -184,18 +210,16 @@ private struct SmartScanHero: View {
     private var results: some View {
         let safe = scan.safeToCleanBytes
         VStack(alignment: .leading, spacing: 0) {
-            HeroCaption(text: "Scan complete")
+            HeroCaption(text: "Quick scan complete")
             if safe > 0 {
                 let parts = ByteSize.parts(safe)
                 HeroFigure(number: parts.number, unit: "\(parts.unit) safe to clean", tint: AppTheme.Status.success)
                 Text(safeDetail)
                     .heroDetail()
             } else {
-                Text(scan.junkFoundBytes > 0 ? "Nothing is ticked for you" : "Nothing to clean")
+                Text(emptyTitle)
                     .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text(scan.toReviewBytes > 0
-                     ? "\(ByteSize.string(scan.toReviewBytes)) is worth a look. It's yours to decide, so none of it is ticked."
-                     : "No caches, logs or leftovers worth removing were found.")
+                Text(emptyDetail)
                     .heroDetail()
             }
 
@@ -208,11 +232,6 @@ private struct SmartScanHero: View {
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("smartScanClean")
                 }
-                if scan.junkFoundBytes > 0 {
-                    Button("Review") { onOpen(.cleanUp) }
-                        .secondaryAction()
-                        .help("See everything that was found, and choose what to clean")
-                }
                 Button(action: scan.scan) {
                     Label("Scan Again", systemImage: "arrow.clockwise")
                 }
@@ -222,11 +241,25 @@ private struct SmartScanHero: View {
         }
     }
 
+    /// Nothing ticked: because the user chose so, because all of it is locked, or because
+    /// there was nothing.
+    private var emptyTitle: String {
+        if scan.junkFoundBytes > 0 { return "Nothing is ticked for you" }
+        return scan.lockedCount > 0 ? "Nothing to clean right now" : "Nothing to clean"
+    }
+
+    private var emptyDetail: String {
+        if scan.notTickedBytes > 0 {
+            return "\(ByteSize.string(scan.notTickedBytes)) was found. Open a tile below to choose what to clean."
+        }
+        return scan.lockedCount > 0 ? "What it found is locked. Open a tile below to see why." : "App caches and logs are already small."
+    }
+
     private var safeDetail: String {
         let count = scan.safeToCleanCount
-        var text = "\(count) \(count == 1 ? "item" : "items") your Mac makes or downloads again by itself."
-        if scan.toReviewBytes > 0 {
-            text += " \(ByteSize.string(scan.toReviewBytes)) more is yours to review, so it isn't ticked."
+        var text = "\(count) \(count == 1 ? "item" : "items") your Mac makes or downloads again by itself. Open a tile below to see what's inside."
+        if scan.notTickedBytes > 0 {
+            text += " \(ByteSize.string(scan.notTickedBytes)) more isn't ticked."
         }
         return text
     }
@@ -250,8 +283,9 @@ private struct SmartScanHero: View {
     private var done: some View {
         let freed = ByteSize.parts(scan.freedBytes)
         return VStack(alignment: .leading, spacing: 0) {
-            HeroCaption(text: "Done")
-            HeroFigure(number: freed.number, unit: "\(freed.unit) freed", tint: AppTheme.Status.success)
+            HeroCaption(text: scan.removedNothing ? "Nothing removed" : "Done")
+            HeroFigure(number: freed.number, unit: "\(freed.unit) freed",
+                       tint: scan.removedNothing ? nil : AppTheme.Status.success)
             Text(doneDetail)
                 .heroDetail()
             HStack(spacing: AppTheme.Spacing.s) {
@@ -260,7 +294,7 @@ private struct SmartScanHero: View {
                 }
                 .buttonStyle(CapsuleButtonStyle(isLarge: true))
                 .keyboardShortcut(.defaultAction)
-                Button("See What Was Cleaned") { onOpen(.cleanUp) }
+                Button("See What Was Cleaned", action: onShowCleaned)
                     .secondaryAction()
             }
             .padding(.top, 16)
@@ -270,7 +304,14 @@ private struct SmartScanHero: View {
     private var doneDetail: String {
         var text = disk.totalBytes > 0 ? "\(ByteSize.string(disk.availableBytes)) is free now." : ""
         if scan.movedToTrashBytes > 0 {
-            text += " \(ByteSize.string(scan.movedToTrashBytes)) went to the Trash, and can be put back from the details."
+            text += " \(ByteSize.string(scan.movedToTrashBytes)) went to the Trash, and can be put back from the summary."
+        }
+        // What was left alone or went wrong; the summary says why.
+        var outcomes: [String] = []
+        if scan.skippedCount > 0 { outcomes.append("\(scan.skippedCount) skipped") }
+        if scan.failedCount > 0 { outcomes.append("\(scan.failedCount) \(scan.failedCount == 1 ? "needs" : "need") attention") }
+        if !outcomes.isEmpty {
+            text += " \(outcomes.joined(separator: " and ")). See what was cleaned for why."
         }
         return text.trimmingCharacters(in: .whitespaces)
     }
@@ -326,179 +367,114 @@ private extension Text {
     }
 }
 
-private struct ScanStepRow: View {
-    let title: String
-    let isRunning: Bool
+// MARK: - Tiles
 
-    var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                if isRunning {
-                    Spinner(size: 13)
-                } else {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(AppTheme.Status.success)
-                        .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .frame(width: 16, height: 16)
-            Text(title)
-                .font(AppTheme.Typography.callout)
-                .foregroundStyle(isRunning ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
-        }
-        .animation(AppTheme.Motion.quick, value: isRunning)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(isRunning ? "In progress" : "Done")
-    }
-}
-
-// MARK: - Vitals
-
-/// Four live readings in one row. Each chip reads the monitor itself, so a new sample redraws
-/// only this strip and never the rest of the page.
-private struct VitalsStrip: View {
-    let monitor: SystemMonitorViewModel
-    let onOpen: () -> Void
-
-    var body: some View {
-        let snapshot = monitor.snapshot
-        HStack(spacing: AppTheme.Spacing.m) {
-            VitalChip(symbolName: "cpu", title: "Processor",
-                      value: snapshot.map { "\(Int(($0.cpu.total * 100).rounded()))%" },
-                      detail: monitor.chipName, hue: Metric.cpu, action: onOpen)
-            VitalChip(symbolName: "memorychip", title: "Memory",
-                      value: snapshot.map { "\(Int(($0.memory.usedFraction * 100).rounded()))%" },
-                      detail: snapshot.map { $0.memory.pressure == .normal ? "No pressure" : $0.memory.pressure.title },
-                      hue: Metric.memory, isWarning: snapshot.map { $0.memory.pressure != .normal } ?? false, action: onOpen)
-            VitalChip(symbolName: "thermometer.medium", title: "Temperature",
-                      value: snapshot?.temperatures.chip.map(SystemMonitorViewModel.temperature),
-                      detail: monitor.thermalTitle, hue: Metric.temperature, isWarning: monitor.isHot, action: onOpen)
-            if let battery = snapshot?.battery {
-                VitalChip(symbolName: battery.isPluggedIn ? "battery.100percent.bolt" : "battery.75percent", title: "Battery",
-                          value: "\(battery.percent)%",
-                          detail: battery.health.map { "Health \(Int(($0 * 100).rounded()))%" } ?? (battery.isCharging ? "Charging" : "On battery"),
-                          hue: Metric.battery, isWarning: battery.health.map { $0 < 0.8 } ?? false, action: onOpen)
-            } else {
-                VitalChip(symbolName: "arrow.up.arrow.down", title: "Network",
-                          value: snapshot.map { ByteSize.rate($0.network.inPerSecond) },
-                          detail: snapshot.map { "Up \(ByteSize.rate($0.network.outPerSecond))" },
-                          hue: Metric.incoming, action: onOpen)
-            }
+/// The colour of each of the four things the quick scan looks at, shared by its tile and its
+/// details. The icons are drawn like the sidebar's, white on a coloured tile, in the sidebar's
+/// own colours. Only the icons carry these; figures and ticks stay in the page's colour.
+enum QuickScanColors {
+    static func style(for category: SmartScanViewModel.Category) -> ModuleStyle {
+        switch category {
+        case .apps:  AppTheme.Modules.apps
+        case .web:   AppTheme.Modules.maintenance
+        case .macOS: AppTheme.Modules.cleanUp
+        case .logs:  AppTheme.Modules.largeFiles
         }
     }
 }
 
-private struct VitalChip: View {
-    let symbolName: String
-    let title: String
-    let value: String?
-    let detail: String?
-    let hue: Hue
-    var isWarning = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                IconTile(symbolName: symbolName, size: 32, hue: hue)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(AppTheme.Typography.caption)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                    Text(value ?? "—")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                        .foregroundStyle(AppTheme.Colors.textPrimary)
-                    if let detail {
-                        Text(detail)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(isWarning ? AppTheme.Status.warning : AppTheme.Colors.textTertiary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card(radius: AppTheme.Radius.large)
-            .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
-        }
-        .buttonStyle(PressableRowStyle())
-        .help("Open System Monitor")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(value ?? "no reading")\(detail.map { ", \($0)" } ?? "")")
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
-// MARK: - Sections
-
-/// One section on the dashboard: its icon, what the scan found there, and a way in.
-private struct SectionTile: View {
-    let section: AppSection
-    let summary: SmartScanViewModel.Summary
+/// One of the four things the quick scan looks at. After a scan it shows what was found there, and opens
+/// the details in place.
+private struct QuickScanTile: View {
+    let tile: SmartScanViewModel.Tile
     let action: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top) {
-                    IconTile(symbolName: section.tileSymbolName, size: 34, style: section.style)
+                    // White on its own colour, like a sidebar icon. One with nothing in it goes grey.
+                    IconTile(symbolName: tile.symbolName, size: 34,
+                             style: tile.state == .nothing ? nil : QuickScanColors.style(for: tile.category))
                     Spacer(minLength: 0)
-                    ZStack {
-                        if summary.isBusy {
-                            Spinner(size: 13, color: section.style.tint)
-                        } else {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(isHovered ? section.style.tint : AppTheme.Colors.textTertiary)
-                        }
-                    }
-                    .frame(width: 18, height: 18)
-                    .transaction { $0.animation = nil }
+                    mark
+                        .frame(width: 18, height: 18)
+                        .transaction { $0.animation = nil }
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(section.title)
+                        Text(tile.title)
                             .font(AppTheme.Typography.headline)
                             .foregroundStyle(AppTheme.Colors.textPrimary)
-                        if let headline = summary.headline {
+                            .lineLimit(1)
+                        if tile.hasDetails, tile.bytes > 0 {
                             Spacer(minLength: 4)
-                            Text(headline)
+                            Text(ByteSize.string(tile.bytes))
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
-                                .foregroundStyle(summary.hasFindings ? section.style.tint : AppTheme.Colors.textSecondary)
+                                .foregroundStyle(tile.selection == .off ? AppTheme.Colors.textSecondary : moduleStyle.tint)
                                 .lineLimit(1)
+                                .layoutPriority(1)
                         }
                     }
-                    Text(summary.caption)
+                    Text(tile.caption)
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .truncationMode(.tail)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .card(raised: isHovered)
+            .card(raised: isHovered && tile.hasDetails)
             .contentShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
         }
         .buttonStyle(PressableRowStyle())
+        .disabled(!tile.hasDetails)
+        .opacity(tile.state == .nothing ? 0.6 : 1)
         .onHover { hovering in
             withAnimation(AppTheme.Motion.quick) { isHovered = hovering }
         }
-        .animation(AppTheme.Motion.standard, value: summary)
+        .animation(AppTheme.Motion.standard, value: tile)
+        .help(tile.hasDetails ? "Show what's inside" : tile.caption)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(section.title), \([summary.headline, summary.caption].compactMap { $0 }.joined(separator: ", "))")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("smartScanTile.\(section.rawValue)")
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(tile.hasDetails ? .isButton : [])
+        .accessibilityIdentifier("smartScanTile.\(tile.id)")
+    }
+
+    /// Top right: working, ticked, partly ticked, locked, or a way in.
+    @ViewBuilder
+    private var mark: some View {
+        switch tile.state {
+        case .scanning:
+            Spinner(size: 13, color: moduleStyle.tint)
+        case .locked:
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(AppTheme.Colors.textTertiary)
+        case .found:
+            Image(systemName: tile.selection == .on ? "checkmark.circle.fill" : tile.selection == .mixed ? "minus.circle.fill" : "circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(tile.selection == .off ? AppTheme.Colors.textTertiary : moduleStyle.tint)
+        case .waiting, .nothing:
+            EmptyView()
+        }
+    }
+
+    private var label: String {
+        var parts = [tile.title]
+        if tile.hasDetails, tile.bytes > 0 { parts.append(ByteSize.string(tile.bytes)) }
+        parts.append(tile.caption)
+        if tile.state == .found {
+            parts.append(tile.selection == .on ? "ticked" : tile.selection == .mixed ? "partly ticked" : "not ticked")
+        }
+        return parts.joined(separator: ", ")
     }
 }

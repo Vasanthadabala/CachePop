@@ -173,9 +173,10 @@ nonisolated enum InUseCheck: Sendable, Equatable {
     case openAppCaches(ownerFolders: [String])
     /// This Android emulator is running.
     case androidEmulator(name: String)
-    /// Build output inside a project folder: a build mustn't be running, and each folder is
-    /// checked again to still be what the scan took it for.
-    case projectBuilds
+    /// Build output inside this project folder: no build may be running, nothing may be running
+    /// from the project (a dev server, `cargo`), and each folder is checked again to still be
+    /// what the scan took it for.
+    case projectBuilds(folder: String)
 
     /// Answered from the open apps alone, so the review keeps it up to date as apps open and quit.
     var followsOpenApps: Bool {
@@ -201,6 +202,11 @@ nonisolated enum InUseCheck: Sendable, Equatable {
         case .anySimulator: [.standard, .testing, .previews]
         default: []
         }
+    }
+
+    /// Build output in a project folder, which `PathSafety` recognises again before each move.
+    var isProjectBuilds: Bool {
+        if case .projectBuilds = self { true } else { false }
     }
 
     /// Each cache folder's app is checked again right before that folder is emptied.
@@ -272,6 +278,12 @@ nonisolated struct CleanupItem: Identifiable, Sendable, Equatable {
     /// nobody has continued): what each one looked like then, by path. One that has changed by
     /// the time of the clean is kept, whether it was to be deleted or moved to the Trash.
     var changeStamps: [String: FileStamp] = [:]
+    /// The app whose data this is, when it is one app's and the scan knows where that app is:
+    /// its bundle path, for showing the app's own icon.
+    var appPath: String? = nil
+    /// Pages, scripts and images a browser or a web-based app keeps, and what belongs with
+    /// them. Smart Scan shows these together as web caches.
+    var isWebCache = false
 
     /// The item's stamps and its entries', which carry them when only some entries are cleaned.
     var allChangeStamps: [String: FileStamp] {
@@ -475,8 +487,40 @@ nonisolated struct CleanupSettings: Sendable, Equatable {
     var logAge: TimeInterval = 7 * 86_400
     /// Folders and items CachePop must never clean.
     var neverClean = NeverCleanList()
+    /// How much the scan looks at.
+    var scope: CleanupScanScope = .everything
 
     static let standard = CleanupSettings()
+}
+
+/// How much a scan looks at.
+nonisolated enum CleanupScanScope: Sendable, Equatable {
+    /// Every category.
+    case everything
+    /// App caches and logs only: what apps and macOS make or download again by themselves. It's
+    /// quick to measure and needs no decisions, so nothing that goes for good (the Trash) and no
+    /// other category is part of it.
+    case quick
+
+    /// The categories this scope scans, in the order they're shown.
+    var kinds: [CleanupGroupKind] {
+        switch self {
+        case .everything: CleanupGroupKind.allCases
+        case .quick:      [.general]
+        }
+    }
+
+    /// Whether an item the scanners found belongs in a scan of this scope.
+    func includes(_ item: CleanupItem) -> Bool {
+        switch self {
+        case .everything:
+            true
+        case .quick:
+            // Mail's copies of opened attachments aren't a cache: they're left to a full scan.
+            item.id != "general.mailAttachments"
+                && item.actions.allSatisfy { $0.regeneration == .automatic || $0.regeneration == .redownloaded }
+        }
+    }
 }
 
 // MARK: - Formatting

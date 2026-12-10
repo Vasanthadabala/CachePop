@@ -25,6 +25,8 @@ nonisolated struct SystemSnapshot: Sendable, Equatable {
     var gpuProcesses: [GPUProcessUsage] = []
     var driveProcesses: [DriveProcessUsage] = []
     var energyProcesses: [EnergyProcessUsage] = []
+    /// False when `temperatures` is a recent reading reused while nothing shows them each second.
+    var hasLiveTemperatures = true
 }
 
 

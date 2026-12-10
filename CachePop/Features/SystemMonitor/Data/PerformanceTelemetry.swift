@@ -78,6 +78,15 @@ nonisolated final class PerformanceTelemetry {
         if let library { dlclose(library) }
     }
 
+    /// Takes a sample without working anything out from it, so the next `read` can report at once.
+    /// Far cheaper than `read`, which also takes the difference and goes through every channel.
+    func keepBaseline(at now: ContinuousClock.Instant = .now) {
+        guard let subscription, let channels, let sample,
+              let current = sample(subscription, channels, nil)?.takeRetainedValue() else { return }
+        previous = current
+        previousDate = now
+    }
+
     func read(at now: ContinuousClock.Instant = .now) -> PerformanceSample {
         guard let subscription, let channels, let sample, let delta,
               let current = sample(subscription, channels, nil)?.takeRetainedValue() else { return PerformanceSample() }

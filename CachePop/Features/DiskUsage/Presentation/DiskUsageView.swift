@@ -14,9 +14,9 @@ struct DiskUsageView: View {
                 FeatureIntroScreen(
                     points: [
                         FeatureIntroPoint(symbolName: "chart.bar.xaxis", title: "Whole disk", subtitle: "Apps, your files, and macOS at a glance."),
-                        FeatureIntroPoint(symbolName: "folder", title: "Folder by folder", subtitle: "Open any folder to see its biggest items."),
+                        FeatureIntroPoint(symbolName: "folder.fill", title: "Folder by folder", subtitle: "Open any folder to see its biggest items."),
                         FeatureIntroPoint(symbolName: "arrow.turn.down.right", title: "Where to go next", subtitle: "Links to the section that can free that space."),
-                        FeatureIntroPoint(symbolName: "lock", title: "Read-only", subtitle: "Measuring never moves or deletes anything.")
+                        FeatureIntroPoint(symbolName: "lock.fill", title: "Read-only", subtitle: "Measuring never moves or deletes anything.")
                     ],
                     pointsTitle: "How it works"
                 ) {
@@ -251,6 +251,15 @@ private struct FolderHeaderCard: View {
                         .truncationMode(.middle)
                 }
                 Spacer()
+                if model.isMeasuringCurrent {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button {
+                        model.remeasureCurrent()
+                    } label: {
+                        Label("Measure Again", systemImage: "arrow.clockwise")
+                    }
+                }
                 Button {
                     model.goBack(to: model.path.count >= 2 ? model.path.count - 2 : nil)
                 } label: {
@@ -292,6 +301,13 @@ private struct UsageRow: View {
     let onOpen: () -> Void
     let onOpenSection: (AppSection) -> Void
 
+    /// A click opens the folder. The second click of a double-click lands on the folder just
+    /// opened, and would open whichever row is under the pointer there, so it's ignored.
+    private func openOnFirstClick() {
+        guard (NSApp.currentEvent?.clickCount ?? 1) <= 1 else { return }
+        onOpen()
+    }
+
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             FinderIcon(path: entry.url.path, size: AppTheme.Layout.rowIcon)
@@ -321,7 +337,7 @@ private struct UsageRow: View {
                 .frame(maxWidth: 260)
             }
             .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
+            .onTapGesture(perform: openOnFirstClick)
 
             Spacer(minLength: AppTheme.Spacing.s)
 
@@ -353,7 +369,7 @@ private struct UsageRow: View {
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
+        .onTapGesture(perform: openOnFirstClick)
         .hoverHighlight()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(entry.isDirectory ? .isButton : [])

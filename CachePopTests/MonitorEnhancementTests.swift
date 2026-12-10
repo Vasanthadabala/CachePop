@@ -38,7 +38,7 @@ struct MonitorEnhancementTests {
     }
 
     @MainActor
-    @Test func autoBoostReturnsToMacOSWhenCoolOrHotAndRulesAreSaved() async throws {
+    @Test func autoBoostHandsFansBackWhenCoolOrHotStaysArmedAndRulesAreSaved() async throws {
         let controller = RecordingFanController()
         let control = FanControlViewModel(controller: controller)
         var snapshot = SystemSnapshot()
@@ -54,9 +54,27 @@ struct MonitorEnhancementTests {
         for _ in 0..<100 where !controller.speeds.isEmpty { await Task.yield() }
         #expect(controller.speeds.isEmpty)
         #expect(control.mode == .autoBoost) // still armed, with macOS managing a cool Mac
+        // Hot: macOS gets the fans, and Auto Boost stays armed for when the Mac cools.
         await control.checkSafety(temperatures: TemperatureSample(chipMax: 96), thermalState: .nominal)
-        #expect(control.mode == .automatic)
-        #expect(!control.needsMonitoring)
+        #expect(controller.speeds.isEmpty)
+        #expect(control.mode == .autoBoost)
+        #expect(control.needsMonitoring)
+        #expect(control.isBoostCoolingDown)
+        // Within 5 °C of the release point: still macOS's.
+        snapshot.temperatures.chipMax = 92
+        control.receive(snapshot, thermalState: .nominal)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(controller.speeds.isEmpty)
+        // Cooled: the rules apply again.
+        snapshot.temperatures.chipMax = 84
+        control.receive(snapshot, thermalState: .nominal)
+        for _ in 0..<100 where controller.speeds.isEmpty { await Task.yield() }
+        #expect(controller.speeds[0] == 5_800)
+        #expect(!control.isBoostCoolingDown)
+        // Thermal pressure from macOS hands back even fans held at full speed.
+        await control.checkSafety(temperatures: TemperatureSample(chipMax: 70), thermalState: .serious)
+        #expect(controller.speeds.isEmpty)
+        #expect(control.mode == .autoBoost)
 
         let suite = "CachePop.tests.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }

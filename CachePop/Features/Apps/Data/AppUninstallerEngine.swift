@@ -7,6 +7,8 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
     private let appDirectories: [String]
     private let processes: any ProcessInspecting
     private let fileActions: any FileActionPerforming
+    /// The Library folders' entries, kept from one app's search to the next while they don't change.
+    private let listings = LibraryListings()
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser, appDirectories: [String]? = nil,
          processes: any ProcessInspecting = LiveProcessInspector(), fileActions: (any FileActionPerforming)? = nil) {
@@ -80,8 +82,8 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
         autoreleasepool { () -> ApplicationDetails? in
             guard !Task.isCancelled else { return nil }
             let url = URL(fileURLWithPath: path)
-            guard let bundle = Bundle(url: url),
-                  let infoDictionary = bundle.infoDictionary else {
+            // Read from the Info.plist: a `Bundle` for each app would be kept until CachePop quits.
+            guard let infoDictionary = BundleInfoReader.info(at: url) else {
                 return nil
             }
 
@@ -90,7 +92,7 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
                           url.deletingPathExtension().lastPathComponent
             let name = ApplicationDetails.cleanName(rawName) ?? url.deletingPathExtension().lastPathComponent
 
-            let bundleIdentifier = bundle.bundleIdentifier ?? ""
+            let bundleIdentifier = infoDictionary["CFBundleIdentifier"] as? String ?? ""
             let version = (infoDictionary["CFBundleShortVersionString"] as? String) ?? "Unknown"
             let sizeBytes = (try? FileActionService.calculateSize(at: url, isDirectory: true)) ?? 0
             guard !Task.isCancelled else { return nil }
@@ -139,7 +141,7 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
                 .subtracting([app.bundleIdentifier.lowercased()])
             let candidates = AppLeftovers.candidates(
                 bundleID: app.bundleIdentifier, name: app.name,
-                home: self.home, otherBundleIDs: others
+                home: self.home, otherBundleIDs: others, listings: self.listings
             )
             return candidates.compactMap { candidate -> ApplicationRelatedFile? in
                 guard !Task.isCancelled else { return nil }
@@ -157,6 +159,10 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
         }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
+
+    /// The kept Library listings go: they're made again by the next search.
+    @MainActor
+    func releaseCaches() { listings.removeAll() }
 
     @MainActor
     func isRunning(_ app: ApplicationDetails) -> Bool { app.isRunning }
@@ -194,6 +200,21 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
         guard fileManager.fileExists(atPath: app.path) else { return true }
         let folder = URL(fileURLWithPath: app.path).deletingLastPathComponent().path
         return fileManager.isWritableFile(atPath: app.path) && fileManager.isWritableFile(atPath: folder)
+    }
+
+    /// A link is refused before anything else: the Trash would take the link and leave the app
+    /// it points to installed, without the settings it still uses.
+    @MainActor
+    func moveRefusal(for app: ApplicationDetails) -> UninstallError? {
+        if let target = Self.linkTarget(of: app.path) { return .isLink(app.name, target: target) }
+        return canMoveToTrash(app) ? nil : .needsAdministrator(app.name)
+    }
+
+    /// What the bundle's own path points to when it is a symbolic link, else nil. Read afresh.
+    nonisolated static func linkTarget(of path: String) -> String? {
+        let url = URL(fileURLWithPath: path)
+        guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true else { return nil }
+        return url.resolvingSymlinksInPath().path
     }
 
     /// Whether any running program was started from inside the bundle: a helper, a background
@@ -241,8 +262,8 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
             throw UninstallError.appIsProtected(app.name)
         }
 
-        guard canMoveToTrash(app) else {
-            throw UninstallError.needsAdministrator(app.name)
+        if let refusal = moveRefusal(for: app) {
+            throw refusal
         }
 
         guard !app.isRunning else {
@@ -253,15 +274,7 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
 
         let bundleResult = await fileActions.moveToTrash(paths: [app.path], reviewed: [:])
         if let error = bundleResult.errors.first {
-            let detail: String
-            if case .failed(_, let message) = error {
-                detail = message
-            } else if case .notFound = error {
-                detail = "It's no longer where it was. Scan again."
-            } else {
-                detail = "macOS didn't allow it. Try dragging it to the Trash in Finder."
-            }
-            throw UninstallError.appNotMoved(app.name, detail: detail)
+            throw UninstallError.appNotMoved(app.name, detail: Self.detail(for: error))
         }
 
         let leftoverPaths = relatedFiles.map(\.path)
@@ -281,7 +294,23 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
             app: app,
             bytesFreed: leftoverResult.bytesFreed + bundleResult.bytesFreed,
             filesRemoved: leftoverResult.itemsRemoved + bundleResult.itemsRemoved,
-            failedPaths: failedPaths
+            failedPaths: failedPaths,
+            trashed: bundleResult.trashed + leftoverResult.trashed
         )
+    }
+
+    /// What to do when the app itself didn't move. macOS asks for App Management before one app
+    /// may move or delete another, and refuses without it.
+    nonisolated static func detail(for error: FileActionError) -> String {
+        switch error {
+        case .failed(_, let message):
+            message
+        case .notFound:
+            "It's no longer where it was. Scan again."
+        case .permissionDenied:
+            "Allow CachePop in System Settings › Privacy & Security › App Management, or drag it to the Trash in Finder."
+        default:
+            "Scan again, or drag it to the Trash in Finder."
+        }
     }
 }

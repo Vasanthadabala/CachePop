@@ -10,10 +10,10 @@ struct LargeFilesView: View {
             case .start:
                 FeatureIntroScreen(
                     points: [
-                        FeatureIntroPoint(symbolName: "arrow.up.doc", title: "Large files", subtitle: "Anything over \(model.thresholdDescription). Change it in Settings."),
-                        FeatureIntroPoint(symbolName: "doc.on.doc", title: "Duplicates", subtitle: "Identical contents, checked byte for byte."),
+                        FeatureIntroPoint(symbolName: "arrow.up.doc.fill", title: "Large files", subtitle: "Anything over \(model.thresholdDescription). Change it in Settings."),
+                        FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Duplicates", subtitle: "Identical contents, checked byte for byte."),
                         FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects are skipped", subtitle: "Source folders and build output are left alone."),
-                        FeatureIntroPoint(symbolName: "photo.on.rectangle", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.")
+                        FeatureIntroPoint(symbolName: "photo.fill.on.rectangle.fill", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.")
                     ],
                     pointsTitle: "What it looks for"
                 ) {
@@ -88,6 +88,9 @@ private struct LargeFilesResultsView: View {
                     if model.result.wasLimited {
                         NoticeBanner(text: "This scan reached its file limit. Choose a smaller folder to check the remaining files.", tone: .warning)
                     }
+                    if let skipped = model.skippedFoldersNotice {
+                        NoticeBanner(text: skipped, tone: .info)
+                    }
 
                     HStack(spacing: AppTheme.Spacing.xs) {
                         Picker("Show", selection: $model.tab) {
@@ -161,7 +164,7 @@ private struct LargeFilesResultsView: View {
         let putBack: (() -> Void)? = model.canPutBack ? { model.putBack() } : nil
         return NoticeBanner(
             text: message,
-            tone: .success,
+            tone: model.messageIsWarning ? .warning : .success,
             actionTitle: model.canPutBack ? "Put Back" : nil,
             action: putBack,
             onDismiss: { model.message = nil }
@@ -185,7 +188,7 @@ private struct LargeFilesResultsView: View {
             if total > 0 {
                 let segments = segments
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    BreakdownBar(segments: segments, showsUnselectedColors: true)
+                    BreakdownBar(segments: segments, unselectedColor: AppSection.largeFiles.style.tint.opacity(0.18))
                     FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.xs) {
                         ForEach(segments.filter { $0.total > 0 }) { LegendItem(segment: $0) }
                     }
@@ -194,15 +197,15 @@ private struct LargeFilesResultsView: View {
         }
     }
 
-    /// Large files and extra copies, both in the orange of the page's checkboxes, coloured where
-    /// ticked.
+    /// Three shades of the page's orange: a strong one for large files, a light one for extra
+    /// copies, and a very light one for what isn't ticked.
     private var segments: [BreakdownSegment] {
         let copiesTotal = model.reviewBytes - model.largeFilesBytes
-        let orange = AppSection.largeFiles.style.control
+        let style = AppSection.largeFiles.style
         return [
-            BreakdownSegment(id: "large", title: "Large files", color: orange,
+            BreakdownSegment(id: "large", title: "Large files", color: style.control,
                              total: model.largeFilesBytes, selected: model.selection.largeFilesBytes),
-            BreakdownSegment(id: "copies", title: "Extra copies", color: orange,
+            BreakdownSegment(id: "copies", title: "Extra copies", color: style.light,
                              total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))
         ]
     }
@@ -398,11 +401,26 @@ struct RevealButton: View {
     }
 }
 
-/// "/Users/me/Movies" → "~/Movies". Both sides are canonicalised, so `/var` and
-/// `/private/var` homes (fixtures, demo mode) abbreviate too.
+/// "/Users/me/Movies" → "~/Movies". Lists call this for every row they draw, so a path written
+/// under `home` is shortened without touching the disk. Others are compared canonicalised, so
+/// `/var` and `/private/var` homes (fixtures, demo mode) abbreviate too.
 func abbreviate(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
-    let homePath = PathSafety.canonicalPath(home) ?? home.path
+    let writtenHome = home.path
+    if path == writtenHome { return "~" }
+    if path.hasPrefix(writtenHome + "/") { return "~" + path.dropFirst(writtenHome.count) }
+    let homePath = canonicalHome(home)
     let fullPath = PathSafety.canonicalPath(URL(fileURLWithPath: path)) ?? path
     if fullPath == homePath { return "~" }
     return fullPath.hasPrefix(homePath + "/") ? "~" + fullPath.dropFirst(homePath.count) : path
+}
+
+/// Canonical home folders, looked up once each rather than for every row.
+private var canonicalHomes: [String: String] = [:]
+
+private func canonicalHome(_ home: URL) -> String {
+    if let known = canonicalHomes[home.path] { return known }
+    // A home that can't be resolved (a fixture that's gone) isn't remembered.
+    guard let resolved = PathSafety.canonicalPath(home) else { return home.path }
+    canonicalHomes[home.path] = resolved
+    return resolved
 }

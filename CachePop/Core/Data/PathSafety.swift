@@ -118,7 +118,7 @@ nonisolated enum PathSafety {
 
     /// True when the canonical `path` is strictly inside the compiler's module cache.
     static func isInsideClangModuleCache(_ path: String, userCacheFolder: URL? = darwinUserCacheFolder) -> Bool {
-        guard let folder = clangModuleCache(in: userCacheFolder), let root = canonicalPath(folder) else { return false }
+        guard let folder = clangModuleCache(in: userCacheFolder), let root = fixedFolders.canonicalPath(folder) else { return false }
         return path.hasPrefix(root + "/")
     }
 
@@ -126,7 +126,7 @@ nonisolated enum PathSafety {
     /// account's cache folder ("com.brave.Browser.helper/…"). Apple's folders never qualify:
     /// fonts, icons and the Dock keep theirs there while they run.
     static func isInsideThirdPartyUserCache(_ path: String, userCacheFolder: URL? = darwinUserCacheFolder) -> Bool {
-        guard let userCacheFolder, let root = canonicalPath(userCacheFolder), path.hasPrefix(root + "/") else { return false }
+        guard let userCacheFolder, let root = fixedFolders.canonicalPath(userCacheFolder), path.hasPrefix(root + "/") else { return false }
         let parts = path.dropFirst(root.count + 1).split(separator: "/")
         return parts.count >= 2 && isThirdPartyContainer(parts[0].lowercased())
     }
@@ -200,7 +200,7 @@ nonisolated enum PathSafety {
             return nil
         }
 
-        guard let realHome = canonicalPath(home),
+        guard let realHome = fixedFolders.canonicalPath(home),
               let parent = canonicalPath(standardized.deletingLastPathComponent()) else {
             return "\(target.path) no longer exists."
         }
@@ -253,6 +253,12 @@ nonisolated enum PathSafety {
             for fragment in protectedNameFragments where (relativeLower + "/").contains(fragment) {
                 return "\(name) looks like personal data or source code."
             }
+        }
+        // A checkout itself has no `.git/` in its path, only inside it.
+        let cache = ".cache/"
+        if mode == .delete, relativeLower.hasPrefix(cache), !relativeLower.dropFirst(cache.count).contains("/"),
+           isCheckout(URL(fileURLWithPath: fullPath)) {
+            return "\(name) looks like personal data or source code."
         }
 
         if let exception = protectedFolderExceptions.first(where: { relativeLower.hasPrefix($0.relativePath.lowercased() + "/") }) {
@@ -400,10 +406,41 @@ nonisolated enum PathSafety {
         return lower.split(separator: ".").count >= 3
     }
 
+    /// A folder holding Git's data: someone's checkout, whatever it's named and wherever it is.
+    static func isCheckout(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path)
+    }
+
     /// `realpath(3)`: resolves symlinks and `..`, and keeps `/private` prefixes consistent.
     static func canonicalPath(_ url: URL) -> String? {
         guard let resolved = realpath(url.path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
+    }
+
+    /// The home folder and the account's cache folders, which every check starts from. Looked up
+    /// once rather than for each file: a clean can remove tens of thousands, and each lookup
+    /// reads every folder on the way (the account's cache folder is eight deep, through a link).
+    static let fixedFolders = FixedFolders()
+
+    nonisolated final class FixedFolders: @unchecked Sendable {
+        /// Ample for one home and the account's two cache folders. Tests use a home each.
+        static let capacity = 16
+        private let lock = NSLock()
+        private var paths: [String: String] = [:]
+
+        var count: Int { lock.withLock { paths.count } }
+
+        /// `canonicalPath` of `url`, remembered once it exists.
+        func canonicalPath(_ url: URL) -> String? {
+            let key = url.path
+            if let known = lock.withLock({ paths[key] }) { return known }
+            guard let resolved = PathSafety.canonicalPath(url) else { return nil }
+            lock.withLock {
+                if paths.count >= Self.capacity { paths.removeAll() }
+                paths[key] = resolved
+            }
+            return resolved
+        }
     }
 }

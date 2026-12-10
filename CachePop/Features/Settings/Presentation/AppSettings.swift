@@ -185,6 +185,13 @@ final class AppSettings: LargeFilePreferencesProviding {
         }
     }
 
+    /// Reads the login item again on returning to CachePop: it may have been approved or turned
+    /// off in System Settings meanwhile. Once it's on, the advice to turn it on goes.
+    func refreshLoginItem() {
+        loginItemRevision += 1
+        if loginItemError != nil, loginItem.status == .enabled { loginItemError = nil }
+    }
+
     /// Bumped when the login item changes, so views re-read `opensAtLogin`.
     private var loginItemRevision = 0
     var loginItemError: String?

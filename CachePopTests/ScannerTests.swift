@@ -138,6 +138,8 @@ struct ScannerTests {
 
         #expect(group.items.map(\.id) == ["simulators.caches"])
         #expect(group.notes.first?.contains("Xcode isn't installed") == true)
+        // Without simctl nothing can say no simulator is running, so the caches wait.
+        #expect(group.item("simulators.caches")?.isBlocked == true)
     }
 
     @Test func testingClonesInUseAreBlocked() async throws {

@@ -38,11 +38,31 @@ final class LoginItemsViewModel {
         self.listing = listing
     }
 
+    /// Whether another section has a password prompt open. Daemons wait until it closes, so two
+    /// prompts never overlap. Set by `AppModel`; it must not ask this model back.
+    @ObservationIgnored var isPasswordPromptOpenElsewhere: () -> Bool = { false }
+
+    /// A launch daemon is being switched, so its password prompt may be open.
+    var isAskingForPassword: Bool {
+        items.contains { $0.needsAdmin && busyIDs.contains($0.id) }
+    }
+
+    /// Daemons are listed and wait for another section's password prompt.
+    var daemonsWaitForPrompt: Bool {
+        items.contains(where: \.needsAdmin) && isPasswordPromptOpenElsewhere()
+    }
+
     var agents: [LoginItem] { items.filter(\.isAgent) }
     var apps: [LoginItem] { items.filter { !$0.isAgent } }
     var onCount: Int { items.filter(\.isOn).count }
     /// Nothing starts at login. Not the same as an Open at Login list that couldn't be read.
     var foundNothing: Bool { items.isEmpty && appsAccess == .allowed }
+
+    /// Back on Login Items while a switch is still changing the system: what's on screen stays
+    /// when it finishes.
+    func cancelPendingReset() {
+        resetWhenIdle = false
+    }
 
     func resetForNavigation() {
         task?.cancel()
@@ -118,9 +138,17 @@ final class LoginItemsViewModel {
 
     /// Whether an item's switch has to wait. During a scan, all of them do: it read the system
     /// before the change and would show it undone. Each item that needs an administrator also
-    /// waits for any other, so that only one password prompt is ever open.
+    /// waits for any other, here or in another section, so that only one password prompt is
+    /// ever open.
     func isLocked(_ item: LoginItem) -> Bool {
-        isScanning || (item.needsAdmin && items.contains { $0.needsAdmin && $0.id != item.id && busyIDs.contains($0.id) })
+        isScanning || (item.needsAdmin && (isPasswordPromptOpenElsewhere()
+            || items.contains { $0.needsAdmin && $0.id != item.id && busyIDs.contains($0.id) }))
+    }
+
+    /// Why a switch waits, in a few words. nil when it doesn't, or during a scan, which shows.
+    func lockReason(for item: LoginItem) -> String? {
+        guard !isScanning, isLocked(item) else { return nil }
+        return "Waiting for another password prompt to close."
     }
 
     /// Switches an item on or off. The switch moves at once and moves back if macOS refuses.

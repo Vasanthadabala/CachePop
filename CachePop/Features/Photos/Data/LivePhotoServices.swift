@@ -13,4 +13,7 @@ nonisolated struct LivePhotoScanner: PhotoScanning {
 nonisolated struct LivePhotoLibrary: PhotoLibraryManaging {
     func requestAccess() async -> Bool { await PhotosLibraryAccess.request() }
     func delete(_ identifiers: [String]) async throws { try await PhotosLibraryAccess.delete(identifiers) }
+    func delete(_ identifiers: [String], scanFavourites: Set<String>) async throws -> LibraryRemoval {
+        try await PhotosLibraryAccess.delete(identifiers, scanFavourites: scanFavourites)
+    }
 }

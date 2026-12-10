@@ -67,3 +67,32 @@ nonisolated struct MonitorLogRecord: Sendable {
 
     static func escape(_ text: String) -> String { "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
 }
+
+/// A recording's newest readings, at most `limit`. Once full, each new reading replaces the
+/// oldest in place, without moving the rest.
+nonisolated struct MonitorLog: Sendable {
+    let limit: Int
+    private var storage: [MonitorLogRecord] = []
+    /// Where the oldest reading is, once the log is full.
+    private var start = 0
+
+    init(limit: Int) {
+        self.limit = max(limit, 1)
+    }
+
+    var count: Int { storage.count }
+    var isEmpty: Bool { storage.isEmpty }
+    /// Oldest first.
+    var records: [MonitorLogRecord] { Array(storage[start...]) + storage[..<start] }
+
+    mutating func append(_ record: MonitorLogRecord) {
+        guard storage.count == limit else { return storage.append(record) }
+        storage[start] = record
+        start = (start + 1) % limit
+    }
+
+    mutating func removeAll() {
+        storage = []
+        start = 0
+    }
+}

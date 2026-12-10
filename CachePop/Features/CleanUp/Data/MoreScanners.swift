@@ -426,6 +426,7 @@ nonisolated enum LeftoversScanner {
     static func scan(_ context: ScanContext) async -> CleanupGroup {
         let env = context.env
         let installed = env.apps.installedBundleIDs().union(context.processes.runningAppBundleIDs)
+        let vendors = Set(installed.map(vendor(of:)))
         let ownID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let cutoff = env.now().addingTimeInterval(-minimumAge)
 
@@ -439,7 +440,7 @@ nonisolated enum LeftoversScanner {
                 guard let appID = appIdentifier(url.lastPathComponent, kind: location.kind),
                       PathSafety.looksLikeThirdPartyIdentifier(url.lastPathComponent),
                       appID != ownID, !ownID.hasPrefix(appID + "."),
-                      !isOwned(appID, installed: installed) else { continue }
+                      !isOwned(appID, installed: installed, vendors: vendors) else { continue }
 
                 let known = knownCache[appID] ?? env.apps.isKnown(bundleID: appID)
                 knownCache[appID] = known
@@ -563,11 +564,22 @@ nonisolated enum LeftoversScanner {
     /// Owned when an installed or running app has this identifier, extends it, or comes from
     /// the same developer ("com.google.keystone" ↔ "com.google.chrome").
     static func isOwned(_ appID: String, installed: Set<String>) -> Bool {
-        let vendor = appID.split(separator: ".").prefix(2).joined(separator: ".")
+        isOwned(appID, installed: installed, vendors: Set(installed.map(vendor(of:))))
+    }
+
+    /// The same, with the installed apps' developers worked out once for a whole scan rather
+    /// than for each of the thousands of preference files and folders it checks.
+    static func isOwned(_ appID: String, installed: Set<String>, vendors: Set<String>) -> Bool {
+        if vendors.contains(vendor(of: appID)) { return true }
+        let extended = appID + "."
         return installed.contains { id in
-            id == appID || id.hasPrefix(appID + ".") || appID.hasPrefix(id + ".")
-                || id.split(separator: ".").prefix(2).joined(separator: ".") == vendor
+            id == appID || id.hasPrefix(extended) || (appID.hasPrefix(id) && appID.hasPrefix(id + "."))
         }
+    }
+
+    /// An identifier's first two parts, which name its developer: "com.google.chrome" → "com.google".
+    static func vendor(of id: String) -> String {
+        id.split(separator: ".").prefix(2).joined(separator: ".")
     }
 
     /// App-group names from apps' signatures, as the identifiers `appIdentifier` gives their

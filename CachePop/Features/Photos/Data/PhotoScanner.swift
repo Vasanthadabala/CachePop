@@ -61,7 +61,8 @@ nonisolated enum PhotoScanner {
         skipping: [URL] = [],
         progress: @escaping @Sendable (Int, Int) -> Void
     ) async -> PhotoScanResult {
-        var candidates = fileCandidates(in: folders, skipping: skipping)
+        let files = fileCandidatesAndUnreadable(in: folders, skipping: skipping)
+        var candidates = files.candidates
         var library: LibraryAssets?
         if includeLibrary {
             let fetched = libraryCandidates()
@@ -115,7 +116,9 @@ nonisolated enum PhotoScanner {
             }
         }
         guard !Task.isCancelled else { return .empty }
-        return builder.finish()
+        var result = builder.finish()
+        result.unreadableCount = files.unreadable
+        return result
     }
 
     private struct Measured: Sendable {
@@ -130,6 +133,10 @@ nonisolated enum PhotoScanner {
         let firstIssue = first.isFavorite ? PhotoAnalyzer.issue(for: first.metrics) : first.issue
         let secondIssue = second.isFavorite ? PhotoAnalyzer.issue(for: second.metrics) : second.issue
         if (firstIssue == nil) != (secondIssue == nil) { return firstIssue == nil }
+        // A shot in the library and a copy in a folder (AirDrop, Image Capture) measure alike, so
+        // noise would pick. Keep the library's: deleting it removes it from every synced device,
+        // and the loose copy is what takes space here.
+        if first.isInLibrary != second.isInLibrary { return first.isInLibrary }
         let firstBand = first.metrics.sharpnessBand
         let secondBand = second.metrics.sharpnessBand
         if firstBand != secondBand { return firstBand > secondBand }
@@ -177,23 +184,36 @@ nonisolated enum PhotoScanner {
     /// Camera photos in `folders`: image files with a camera's EXIF data, at least
     /// `minimumSide` across. Screenshots, icons and downloaded graphics have none.
     static func fileCandidates(in folders: [URL], skipping: [URL] = []) -> [Candidate] {
+        fileCandidatesAndUnreadable(in: folders, skipping: skipping).candidates
+    }
+
+    /// The same, with how many folders or files couldn't be read (a folder whose access was
+    /// declined, for one). A folder that doesn't exist has nothing to check and isn't counted.
+    static func fileCandidatesAndUnreadable(in folders: [URL], skipping: [URL] = []) -> (candidates: [Candidate], unreadable: Int) {
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey, .isDirectoryKey, .fileSizeKey, .totalFileAllocatedSizeKey, .creationDateKey
         ]
         var candidates: [Candidate] = []
         var seen = Set<String>()
+        var unreadable = 0
         let skipped = SkippedFolders(skipping)
 
-        for folder in folders where !skipped.covers(folder) {
+        for folder in folders where !skipped.covers(folder) && FileManager.default.fileExists(atPath: folder.path) {
             guard let enumerator = FileManager.default.enumerator(
                 at: folder, includingPropertiesForKeys: Array(keys),
                 options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                errorHandler: { _, _ in true }
-            ) else { continue }
+                errorHandler: { _, _ in
+                    unreadable += 1
+                    return true
+                }
+            ) else {
+                unreadable += 1
+                continue
+            }
 
             var done = false
             while !done {
-                if Task.isCancelled { return [] }
+                if Task.isCancelled { return ([], unreadable) }
                 autoreleasepool {
                     guard var url = enumerator.nextObject() as? URL else { done = true; return }
                     let values = try? url.resourceValues(forKeys: keys)
@@ -224,7 +244,7 @@ nonisolated enum PhotoScanner {
                 }
             }
         }
-        return markingRawSiblings(candidates)
+        return (markingRawSiblings(candidates), unreadable)
     }
 
     /// False for a file iCloud keeps online only. Opening one downloads it, and a scan meant to
@@ -417,5 +437,21 @@ nonisolated enum PhotosLibraryAccess {
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil))
         }
+    }
+
+    /// Looks the photos up again first: one made a favourite since the scan stays, unless it was
+    /// one then too (`scanFavourites`), and one already gone is reported as missing.
+    static func delete(_ identifiers: [String], scanFavourites: Set<String>) async throws -> LibraryRemoval {
+        var favouritesNow: [String: Bool] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil).enumerateObjects { asset, _, _ in
+            favouritesNow[asset.localIdentifier] = asset.isFavorite
+        }
+        let removal = LibraryRemoval.planned(for: identifiers, favouritesNow: favouritesNow, scanFavourites: scanFavourites)
+        guard !removal.deleted.isEmpty else { return removal }
+        let chosen = Array(removal.deleted)
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: chosen, options: nil))
+        }
+        return removal
     }
 }

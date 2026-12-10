@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// An item in a category's dialog: what it is, what happens to it afterwards, and its size.
 /// When its entries can be chosen one by one, an arrow lists them under it.
@@ -9,7 +10,12 @@ struct CleanupItemRow: View {
     let isExpanded: Bool
     /// Keeps sizes lined up with rows that have an arrow.
     let reservesArrow: Bool
+    /// Off where rows are listed bare, as in Smart Scan's details.
+    var showsIcon = true
     let onToggleEntries: () -> Void
+
+    /// Where the title starts: notes and entries line up under it.
+    static func titleInset(showsIcon: Bool) -> CGFloat { showsIcon ? 90 : 46 }
 
     private var state: SelectionState { model.selectionState(for: item) }
     private var visibleNote: String? {
@@ -39,7 +45,7 @@ struct CleanupItemRow: View {
                         InlineNote(text: blocked, symbolName: item.needsFullDiskAccess ? "lock" : "pause.circle")
                     }
                 }
-                .padding(.leading, 90)
+                .padding(.leading, Self.titleInset(showsIcon: showsIcon))
                 .padding(.trailing, 16)
                 .padding(.bottom, 12)
             }
@@ -65,12 +71,22 @@ struct CleanupItemRow: View {
                 .frame(width: 20, height: 24)
                 .accessibilityLabel("Select \(item.title)")
 
-            Image(systemName: symbolName)
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(AppTheme.Colors.textSecondary)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(AppTheme.Colors.tile))
+            if showsIcon {
+                Group {
+                    if let appPath = item.appPath {
+                        // One app's caches: the app's own icon.
+                        FinderIcon(path: appPath, size: 36, fallback: .applicationBundle)
+                            .frame(width: 32, height: 32)
+                    } else {
+                        Image(systemName: symbolName)
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(AppTheme.Colors.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(AppTheme.Colors.tile))
+                    }
+                }
                 .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -104,7 +120,7 @@ struct CleanupItemRow: View {
                         .help(detail)
                 }
                 if state == .mixed {
-                    Text("\(model.selectedEntries(for: item).count) of \(item.entries.count) selected")
+                    Text("\(model.selectedEntryCount(for: item)) of \(item.entries.count) selected")
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppSection.cleanUp.style.tint)
                 }
@@ -176,6 +192,8 @@ struct CleanupEntryRow: View {
     let model: CleanUpViewModel
     let entry: CleanupEntry
     let item: CleanupItem
+    /// Lines the tick up under the item's title.
+    var leadingInset = CleanupItemRow.titleInset(showsIcon: true)
 
     private var isSelected: Bool { model.isSelected(entry, in: item) }
 
@@ -191,8 +209,8 @@ struct CleanupEntryRow: View {
                     .font(AppTheme.Typography.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                // App caches are named after their app, which says more than their folder.
-                if item.id != "general.appCaches", let location {
+                // App and browser caches are named after their app, which says more than their folder.
+                if item.id != "general.appCaches", item.id != "general.browserCaches", let location {
                     Text(location)
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -223,7 +241,7 @@ struct CleanupEntryRow: View {
                 }
             }
         }
-        .padding(.leading, 90)
+        .padding(.leading, leadingInset)
         .padding(.trailing, 14)
         .padding(.vertical, 7)
         .hoverHighlight()

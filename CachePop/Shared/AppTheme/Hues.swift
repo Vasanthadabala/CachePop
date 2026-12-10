@@ -71,23 +71,6 @@ enum Metric {
     }
 }
 
-/// Shared category colours for the scan ring, results bar and legend.
-extension CleanupGroupKind {
-    @MainActor var hue: Hue {
-        switch self {
-        case .xcode: AppTheme.Palette.blue
-        case .simulators: AppTheme.Palette.red
-        case .developerCaches: AppTheme.Palette.orange
-        case .projects: AppTheme.Palette.yellow
-        case .assistants: AppTheme.Palette.pink
-        case .devices: AppTheme.Palette.graphite
-        case .general: AppTheme.Palette.green
-        case .downloads: AppTheme.Palette.turquoise
-        case .leftovers: AppTheme.Palette.violet
-        }
-    }
-}
-
 extension SensorGroup {
     @MainActor var hue: Hue {
         switch self {
@@ -125,6 +108,40 @@ extension AppSection {
         case .loginItems:    AppTheme.Modules.loginItems
         case .maintenance:   AppTheme.Modules.maintenance
         case .settings:      AppTheme.Modules.settings
+        }
+    }
+}
+
+/// Each Clean Up category's icon, drawn like a sidebar icon: white on a coloured tile, in the
+/// sidebar's own colours. Only the icons carry these; the bar, ticks and figures on Clean Up's
+/// pages stay in its one colour.
+extension CleanupGroupKind {
+    var style: ModuleStyle {
+        switch self {
+        case .xcode:           AppTheme.Modules.smartScan
+        case .simulators:      AppTheme.Modules.maintenance
+        case .developerCaches: AppTheme.Modules.largeFiles
+        case .projects:        AppTheme.Modules.apps
+        case .assistants:      AppTheme.Modules.photos
+        case .devices:         AppTheme.Modules.systemMonitor
+        case .leftovers:       AppTheme.Modules.diskUsage
+        case .general:         AppTheme.Modules.cleanUp
+        case .downloads:       AppTheme.Modules.loginItems
+        }
+    }
+
+    /// The same symbol, filled where it has a filled form: for a white glyph on a colour tile.
+    var tileSymbolName: String {
+        switch self {
+        case .xcode:           "hammer.fill"
+        case .simulators:      "iphone"
+        case .developerCaches: "shippingbox.fill"
+        case .projects:        "folder.fill.badge.gearshape"
+        case .assistants:      "bubble.left.and.text.bubble.right.fill"
+        case .devices:         "ipad.and.iphone"
+        case .leftovers:       "app.dashed"
+        case .general:         "archivebox.fill"
+        case .downloads:       "arrow.down.circle.fill"
         }
     }
 }

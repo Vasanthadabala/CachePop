@@ -126,43 +126,89 @@ nonisolated extension NeverCleanList {
         // A tool can't be told to leave one folder alone, so its item is left out as a whole.
         if item.affectedFolders.contains(where: listed.covers) { return .removed }
 
+        // In one pass: an item can hold thousands of files, such as old logs.
+        func splitURLs(_ urls: [URL], keepsFoldersInside: Bool) -> (kept: [URL], excluded: [URL]) {
+            var kept: [URL] = []
+            var excluded: [URL] = []
+            for url in urls {
+                let relation = listed.relation(to: url)
+                if relation.isProtected || (!keepsFoldersInside && !relation.inside.isEmpty) {
+                    excluded.append(url)
+                } else {
+                    kept.append(url)
+                    excluded += relation.inside
+                }
+            }
+            return (kept, excluded)
+        }
+
+        /// The operation without what's listed, and what was taken out of it.
+        func splitOperation(_ operation: CleanupOperation) -> (operation: CleanupOperation, excluded: [URL]) {
+            switch operation {
+            case .delete(let urls):
+                let parts = splitURLs(urls, keepsFoldersInside: true)
+                return (.delete(parts.kept), parts.excluded)
+            case .deleteContents(let folders):
+                let parts = splitURLs(folders, keepsFoldersInside: true)
+                return (.deleteContents(parts.kept), parts.excluded)
+            // A folder can't be half moved to the Trash, so one holding a listed folder stays.
+            case .moveToTrash(let urls):
+                let parts = splitURLs(urls, keepsFoldersInside: false)
+                return (.moveToTrash(parts.kept), parts.excluded)
+            case .command:
+                return (operation, [])
+            }
+        }
+
+        // Each left-out folder is measured once, for the item and for its entry.
+        var sizes: [URL: Int64] = [:]
+        func bytes(_ urls: [URL]) -> Int64 {
+            urls.reduce(0) { total, url in
+                if let known = sizes[url] { return total + known }
+                let measured = DirectorySizer.size(of: url).bytes
+                sizes[url] = measured
+                return total + measured
+            }
+        }
+
         var excludedBytes: Int64 = 0
         var touched = false
         var actions: [CleanupAction] = []
 
         for action in item.actions {
-            // In one pass: an item can hold thousands of files, such as old logs.
-            func split(_ urls: [URL], keepsFoldersInside: Bool) -> [URL] {
-                var kept: [URL] = []
-                var excluded: [URL] = []
-                for url in urls {
-                    let relation = listed.relation(to: url)
-                    if relation.isProtected || (!keepsFoldersInside && !relation.inside.isEmpty) {
-                        excluded.append(url)
-                    } else {
-                        kept.append(url)
-                        excluded += relation.inside
-                    }
-                }
-                touched = touched || !excluded.isEmpty
-                if action.id == item.defaultAction.id {
-                    excludedBytes += excluded.reduce(0) { $0 + DirectorySizer.size(of: $1).bytes }
-                }
-                return kept
-            }
-
-            let operation: CleanupOperation = switch action.operation {
-            case .delete(let urls): .delete(split(urls, keepsFoldersInside: true))
-            case .deleteContents(let folders): .deleteContents(split(folders, keepsFoldersInside: true))
-            // A folder can't be half moved to the Trash, so one holding a listed folder stays.
-            case .moveToTrash(let urls): .moveToTrash(split(urls, keepsFoldersInside: false))
-            case .command: action.operation
-            }
+            let (operation, excluded) = splitOperation(action.operation)
+            touched = touched || !excluded.isEmpty
+            if action.id == item.defaultAction.id { excludedBytes += bytes(excluded) }
             actions.append(CleanupAction(id: action.id, title: action.title, operation: operation,
                                          regeneration: action.regeneration, explanation: action.explanation))
         }
 
         guard touched else { return .unchanged }
+
+        // The scanner's own lines, which can carry change stamps and group files that belong
+        // together, without what's listed. One left with nothing is dropped.
+        let entries: [CleanupEntry] = item.entries.compactMap { entry in
+            var operations: [String: CleanupOperation] = [:]
+            var excluded: [URL] = []
+            for (id, operation) in entry.operations {
+                let parts = splitOperation(operation)
+                operations[id] = parts.operation
+                if id == item.defaultAction.id { excluded += parts.excluded }
+            }
+            guard !excluded.isEmpty else { return entry }
+            let isEmpty = operations.values.allSatisfy { operation in
+                switch operation {
+                case .delete(let urls), .deleteContents(let urls), .moveToTrash(let urls): urls.isEmpty
+                case .command: false
+                }
+            }
+            guard !isEmpty else { return nil }
+            var updated = CleanupEntry(id: entry.id, title: entry.title, detail: entry.detail,
+                                       sizeBytes: entry.sizeBytes.map { max($0 - bytes(excluded), 0) },
+                                       operations: operations, location: entry.location)
+            updated.changeStamps = entry.changeStamps
+            return updated
+        }
 
         let remainingBytes = max(item.sizeBytes - excludedBytes, 0)
         let defaultIsEmpty: Bool = {
@@ -180,8 +226,12 @@ nonisolated extension NeverCleanList {
             blockedReason: item.blockedReason, needsFullDiskAccess: item.needsFullDiskAccess,
             inUseCheck: item.inUseCheck
         )
+        updated.entries = entries
+        updated.parentID = item.parentID
         updated.affectedFolders = item.affectedFolders
         updated.changeStamps = item.changeStamps
+        updated.appPath = item.appPath
+        updated.isWebCache = item.isWebCache
         let skipping = "Folders on your Never Clean list are left out."
         updated.note = updated.note.map { "\($0) \(skipping)" } ?? skipping
         return .changed(updated)

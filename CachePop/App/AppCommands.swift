@@ -39,12 +39,7 @@ struct AppCommands: Commands {
         CommandMenu("Clean") {
             Button("Scan Again") { model.rescanCurrentSection() }
                 .keyboardShortcut("r", modifiers: .command)
-            Button("Clean Selected…") {
-                model.show(.cleanUp)
-                model.cleanUp.requestClean()
-            }
-            .keyboardShortcut(.delete, modifiers: [.command, .shift])
-            .disabled(model.cleanUp.phase != .review || model.cleanUp.selections.isEmpty)
+            CleanSelectedCommand(model: model)
             Divider()
             Button("History") { model.showHistory() }
                 .keyboardShortcut("y", modifiers: .command)
@@ -63,5 +58,20 @@ struct AppCommands: Commands {
 
     private func registerWindowAction() {
         model.openMainWindow = { [openWindow] in openWindow(id: CachePopApp.mainWindowID) }
+    }
+}
+
+/// "Clean Selected…" in a view of its own, so only this item follows Clean Up's ticks. Read in
+/// the commands' body, every tick in a review evaluated all the menus again.
+private struct CleanSelectedCommand: View {
+    let model: AppModel
+
+    var body: some View {
+        Button("Clean Selected…") {
+            model.show(.cleanUp)
+            model.cleanUp.requestClean()
+        }
+        .keyboardShortcut(.delete, modifiers: [.command, .shift])
+        .disabled(model.cleanUp.phase != .review || model.cleanUp.selections.isEmpty)
     }
 }

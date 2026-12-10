@@ -37,7 +37,10 @@ struct CleanupGroupSheet: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-                    list(group)
+                    CleanupGroupList(model: model, group: group, expandedIDs: expandedIDs, search: search) { item in
+                        withAnimation(AppTheme.Motion.quick) { expandedIDs.toggle(item.id) }
+                    }
+                    .equatable()
                     if !group.notes.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(group.notes, id: \.self) { InlineNote(text: $0) }
@@ -91,8 +94,36 @@ struct CleanupGroupSheet: View {
         .padding(.leading, DownloadColumns.margin)
     }
 
-    @ViewBuilder
-    private func list(_ group: CleanupGroup) -> some View {
+    private func summary(_ group: CleanupGroup) -> String {
+        let locked = group.items.count - selectable.count
+        if selectable.isEmpty { return "\(locked) found · nothing can be cleaned right now" }
+        let selected = model.selectedCount(in: group)
+        var parts = [selected == 0 ? "None of \(selectable.count) selected" : "\(selected) of \(selectable.count) selected"]
+        let bytes = model.selectedBytes(in: group)
+        if bytes > 0 { parts.append(ByteSize.string(bytes)) }
+        if locked > 0 { parts.append("\(locked) locked") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - List
+
+/// A category's lines, redrawn only when what they list changes. Its rows follow the ticks
+/// themselves, so ticking something, or the dialog measuring its content while it scrolls, no
+/// longer builds and searches every line again: a category can hold tens of thousands of entries.
+struct CleanupGroupList: View, Equatable {
+    let model: CleanUpViewModel
+    let group: CleanupGroup
+    let expandedIDs: Set<String>
+    let search: String
+    let onToggleEntries: (CleanupItem) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.group == rhs.group
+            && lhs.expandedIDs == rhs.expandedIDs && lhs.search == rhs.search
+    }
+
+    var body: some View {
         let lines = CleanupGroupLine.lines(for: group, expanded: expandedIDs, search: search)
         if lines.isEmpty {
             Text("No matches")
@@ -102,8 +133,9 @@ struct CleanupGroupSheet: View {
                 .padding(AppTheme.Spacing.l)
         } else {
             let hasArrows = group.items.contains(where: \.listsEntries)
+            let firstID = lines.first?.id
             VStack(spacing: 0) {
-                if kind == .downloads {
+                if group.kind == .downloads {
                     DownloadColumns()
                     RowDivider(leadingInset: 0)
                 }
@@ -111,7 +143,7 @@ struct CleanupGroupSheet: View {
                 LazyVStack(spacing: 0) {
                     ForEach(lines) { line in
                         VStack(spacing: 0) {
-                            if line.id != lines.first?.id { RowDivider(leadingInset: line.dividerInset) }
+                            if line.id != firstID { RowDivider(leadingInset: line.dividerInset) }
                             row(line, hasArrows: hasArrows)
                         }
                         .background(line.isEntry ? AppTheme.Colors.hover : .clear)
@@ -131,23 +163,12 @@ struct CleanupGroupSheet: View {
                 DownloadRow(model: model, item: item, url: download)
             } else {
                 CleanupItemRow(model: model, item: item, isExpanded: expandedIDs.contains(item.id), reservesArrow: hasArrows) {
-                    withAnimation(AppTheme.Motion.quick) { expandedIDs.toggle(item.id) }
+                    onToggleEntries(item)
                 }
             }
         case .entry(let entry, let item):
             CleanupEntryRow(model: model, entry: entry, item: item)
         }
-    }
-
-    private func summary(_ group: CleanupGroup) -> String {
-        let locked = group.items.count - selectable.count
-        if selectable.isEmpty { return "\(locked) found · nothing can be cleaned right now" }
-        let selected = model.selectedCount(in: group)
-        var parts = [selected == 0 ? "None of \(selectable.count) selected" : "\(selected) of \(selectable.count) selected"]
-        let bytes = model.selectedBytes(in: group)
-        if bytes > 0 { parts.append(ByteSize.string(bytes)) }
-        if locked > 0 { parts.append("\(locked) locked") }
-        return parts.joined(separator: " · ")
     }
 }
 

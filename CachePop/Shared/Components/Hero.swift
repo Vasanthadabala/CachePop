@@ -34,10 +34,34 @@ struct CapsuleButtonStyle: ButtonStyle {
     }
 }
 
+/// The button that stops a scan or a clean: a neutral capsule with a stop mark, clear against
+/// the page in light and dark.
+struct StopButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "stop.fill")
+                .font(.system(size: 9, weight: .bold))
+                .accessibilityHidden(true)
+            configuration.label
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(AppTheme.Colors.textPrimary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .background(Capsule().fill(AppTheme.Colors.buttonFill))
+        .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.5)
+        .scaleEffect(configuration.isPressed ? 0.97 : 1)
+        .animation(AppTheme.Motion.quick, value: configuration.isPressed)
+        .contentShape(Capsule())
+    }
+}
+
 // MARK: - Ring
 
-/// The big ring at the top of a page: how full something is, in the section's colour, with a
-/// figure in the middle. The arc grows in when it appears.
+/// The big ring at the top of a page: how full something is, in one flat shade of the section's
+/// colour, with a figure in the middle. The arc grows in when it appears.
 struct HeroRing<Center: View>: View {
     let fraction: Double
     /// The end of the arc drawn in green: the part that would come back. A share of the whole.
@@ -60,9 +84,7 @@ struct HeroRing<Center: View>: View {
             Circle().stroke(color.opacity(0.14), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: shown)
-                .stroke(tint.map { AnyShapeStyle($0) }
-                        ?? AnyShapeStyle(LinearGradient(colors: [moduleStyle.tintEnd, moduleStyle.tint], startPoint: .top, endPoint: .bottom)),
-                        style: stroke)
+                .stroke(color, style: stroke)
                 .rotationEffect(.degrees(-90))
             if highlight > 0, shown > 0 {
                 // At least a sliver, so a small amount still shows.
@@ -95,6 +117,9 @@ struct Tape {
     }
 
     var segments: [Segment]
+    /// What the segments don't cover, where that should be a shade of the page's colour
+    /// rather than plain grey.
+    var track: Color?
     var leading: String
     var center: String?
     var trailing: String
@@ -112,7 +137,7 @@ struct TapeView: View {
             GeometryReader { proxy in
                 let width = proxy.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(AppTheme.Colors.track)
+                    Capsule().fill(tape.track ?? AppTheme.Colors.track)
                     ForEach(Array(tape.segments.enumerated()), id: \.offset) { _, segment in
                         let start = width * min(max(segment.from, 0), 1)
                         let length = max(width * (min(max(segment.to, 0), 1) - min(max(segment.from, 0), 1)), segment.to > segment.from ? 3 : 0)

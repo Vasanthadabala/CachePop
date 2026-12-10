@@ -537,7 +537,7 @@ private final class ReviewedTrash: FileActionPerforming {
         for path in paths {
             let url = URL(fileURLWithPath: path)
             if let expected = reviewed[path], !expected.matches(url) {
-                errors.append(.changedSinceScan(path))
+                errors.append(FileActionService.reviewError(for: path))
                 continue
             }
             let destination = folder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent)

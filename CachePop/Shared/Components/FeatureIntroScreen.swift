@@ -4,6 +4,9 @@ struct FeatureIntroPoint: Identifiable {
     let symbolName: String
     let title: String
     let subtitle: String
+    /// Its own colour, where it has one elsewhere in the app. Without one it takes the next
+    /// colour in the run, starting from the page's.
+    var style: ModuleStyle?
 
     var id: String { title }
 }
@@ -14,6 +17,8 @@ struct FeatureIntroScreen<Header: View>: View {
     let points: [FeatureIntroPoint]
     let pointsTitle: String
     @ViewBuilder var header: Header
+
+    @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
         ScrollView {
@@ -30,9 +35,9 @@ struct FeatureIntroScreen<Header: View>: View {
                     Grid(alignment: .topLeading, horizontalSpacing: AppTheme.Spacing.m, verticalSpacing: AppTheme.Spacing.m) {
                         ForEach(0..<((points.count + 1) / 2), id: \.self) { row in
                             GridRow {
-                                FeatureIntroPointView(point: points[row * 2])
+                                FeatureIntroPointView(point: points[row * 2], style: style(at: row * 2))
                                 if row * 2 + 1 < points.count {
-                                    FeatureIntroPointView(point: points[row * 2 + 1])
+                                    FeatureIntroPointView(point: points[row * 2 + 1], style: style(at: row * 2 + 1))
                                 } else {
                                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                                 }
@@ -47,14 +52,20 @@ struct FeatureIntroScreen<Header: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private func style(at index: Int) -> ModuleStyle {
+        points[index].style ?? AppTheme.Modules.iconStyle(at: index, on: moduleStyle)
+    }
 }
 
 private struct FeatureIntroPointView: View {
     let point: FeatureIntroPoint
+    let style: ModuleStyle
 
     var body: some View {
         HStack(alignment: .top, spacing: 11) {
-            IconTile(symbolName: point.symbolName, size: 32, tone: .accent)
+            // White on its own colour, like a sidebar icon.
+            IconTile(symbolName: point.symbolName, size: 32, style: style)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(point.title).font(AppTheme.Typography.headline)

@@ -54,10 +54,17 @@ nonisolated struct LiveStartupControl: StartupControlling {
 
         case .openAtLogin:
             guard Self.isSafePath(item.path) else { throw StartupControlError.unsafe }
-            let script = on
-                ? "tell application \"System Events\" to make login item at end with properties {path:\"\(item.path)\", hidden:false}"
-                : "tell application \"System Events\" to delete (every login item whose path is \"\(item.path)\")"
-            _ = try await systemEvents(script)
+            if on {
+                _ = try await systemEvents(
+                    "tell application \"System Events\" to make login item at end with properties {path:\"\(item.path)\", hidden:false}")
+            } else {
+                _ = try await systemEvents(Self.removeLoginItemScript(path: item.path))
+                // Deleting nothing isn't an error, so check that it's gone. A list that can't be
+                // read now doesn't undo a delete that went through.
+                if let listed = try? await openAtLoginApps(), listed.contains(where: { $0.path == item.path }) {
+                    throw StartupControlError.failed("It's still in Open at Login. \(StartupControlError.settingsPointer)")
+                }
+            }
         }
     }
 
@@ -104,6 +111,12 @@ nonisolated struct LiveStartupControl: StartupControlling {
         }
         guard output.succeeded else { throw StartupControlError.fromOsascript(output.stderr) }
         return output.stdout
+    }
+
+    /// Takes an app out of Open at Login. System Events may keep its path with a trailing "/",
+    /// which `OpenAtLoginApp.parse` leaves off, so both spellings are matched.
+    static func removeLoginItemScript(path: String) -> String {
+        "tell application \"System Events\" to delete (every login item whose (path is \"\(path)\" or path is \"\(path)/\"))"
     }
 
     /// launchd labels are reverse-DNS names; anything else is refused rather than escaped.

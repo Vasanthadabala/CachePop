@@ -37,10 +37,12 @@ enum AppFilter: String, CaseIterable, Identifiable {
 final class AppsViewModel {
     private let engine: any ApplicationManaging
     private let catalog: any AppCataloging
+    private let restorer: any TrashRestoring
 
-    init(engine: any ApplicationManaging, catalog: any AppCataloging) {
+    init(engine: any ApplicationManaging, catalog: any AppCataloging, restorer: any TrashRestoring) {
         self.engine = engine
         self.catalog = catalog
+        self.restorer = restorer
     }
     isolated deinit {
         scanTask?.cancel()
@@ -59,6 +61,8 @@ final class AppsViewModel {
     }
     private(set) var relatedFiles: [ApplicationRelatedFile] = []
     var selectedRelatedFileIDs = Set<String>()
+    /// The selected app's files the Never Clean list keeps: listed, but never ticked or moved.
+    private(set) var neverCleanFileIDs = Set<String>()
     private(set) var isLoadingRelatedFiles = false
     /// True while the Library files of every app are being measured after a scan.
     private(set) var isMeasuringLibraries = false
@@ -80,8 +84,14 @@ final class AppsViewModel {
     private(set) var isUninstalling = false
     var lastUninstallResult: UninstallResult?
     var errorMessage: String?
+    private(set) var isPuttingBack = false
+    /// Said once Put Back has brought everything back.
+    var putBackMessage: String?
 
     var onSpaceChanged: () -> Void = {}
+    /// The folders on the Never Clean list, read each time files are listed and again before
+    /// they move.
+    var neverCleanFolders: () -> [URL] = { [] }
 
     private var scanTask: Task<Void, Never>?
     private var measureTask: Task<Void, Never>?
@@ -119,6 +129,17 @@ final class AppsViewModel {
         relatedFiles.filter { selectedRelatedFileIDs.contains($0.id) }
     }
 
+    /// The files that can be ticked: all but those the Never Clean list keeps.
+    var selectableRelatedFiles: [ApplicationRelatedFile] {
+        relatedFiles.filter { !neverCleanFileIDs.contains($0.id) }
+    }
+
+    /// Every file that can be ticked is ticked.
+    var allRelatedFilesSelected: Bool {
+        let selectable = selectableRelatedFiles
+        return !selectable.isEmpty && selectable.allSatisfy { selectedRelatedFileIDs.contains($0.id) }
+    }
+
     var relatedBytes: Int64 { relatedFiles.reduce(0) { $0 + $1.sizeBytes } }
 
     struct PendingUninstall {
@@ -130,7 +151,7 @@ final class AppsViewModel {
     /// Until an app's Library files are found, uninstalling would leave them all behind, with no
     /// way to list them again once the app is gone.
     var canRequestUninstall: Bool {
-        selectedApp?.isProtected == false && !isUninstalling && !isScanning && !isLoadingRelatedFiles
+        selectedApp?.isProtected == false && !isUninstalling && !isPuttingBack && !isScanning && !isLoadingRelatedFiles
     }
 
     /// The bundle plus every ticked leftover.
@@ -151,7 +172,7 @@ final class AppsViewModel {
         isLoadingRelatedFiles = false
         isConfirming = false
         pendingUninstall = nil
-        guard !isUninstalling else {
+        guard !isUninstalling, !isPuttingBack else {
             resetWhenIdle = true
             return
         }
@@ -160,7 +181,9 @@ final class AppsViewModel {
         applications = []
         relatedFiles = []
         selectedRelatedFileIDs = []
+        neverCleanFileIDs = []
         relatedFilesByApp = [:]
+        engine.releaseCaches()
         catalogBundleIDs = []
         appsWithCopyElsewhere = []
         hasScanned = false
@@ -168,10 +191,24 @@ final class AppsViewModel {
         filter = .all
         lastUninstallResult = nil
         errorMessage = nil
+        putBackMessage = nil
+    }
+
+    /// Back on Applications while an uninstall or Put Back still runs: the list and what it
+    /// finishes with stay on screen. Leaving stopped the Library search and measuring, so they
+    /// carry on from where they were.
+    func cancelPendingReset() {
+        guard resetWhenIdle else { return }
+        resetWhenIdle = false
+        if let selectedAppID, relatedFilesByApp[selectedAppID] == nil {
+            loadRelatedFiles(for: selectedAppID)
+        }
+        let unmeasured = applications.filter { $0.librarySizeBytes == nil }
+        if !unmeasured.isEmpty { measureLibraries(of: unmeasured) }
     }
 
     func scan() {
-        guard !isScanning, !isUninstalling else { return }
+        guard !isScanning, !isUninstalling, !isPuttingBack else { return }
         isScanning = true
         scanProgress = 0
         scanTask?.cancel()
@@ -325,9 +362,11 @@ final class AppsViewModel {
         }
     }
 
-    /// Measurements stay on the app rows; only the selected app needs cached paths.
+    /// Measurements stay on the app rows; only the selected app needs cached paths. The
+    /// engine's kept Library listings go too.
     func releaseRelatedFileCache() {
         relatedFilesByApp = relatedFilesByApp.filter { $0.key == selectedAppID }
+        engine.releaseCaches()
     }
 
     private func loadRelatedFiles(for appID: String) {
@@ -337,14 +376,13 @@ final class AppsViewModel {
 
         // Already measured in the background: show it straight away.
         if let cached = relatedFilesByApp[appID] {
-            relatedFiles = cached
-            selectedRelatedFileIDs = defaultSelection(cached, for: app)
-            isLoadingRelatedFiles = false
+            show(cached, for: app)
             return
         }
 
         relatedFiles = []
         selectedRelatedFileIDs = []
+        neverCleanFileIDs = []
         isLoadingRelatedFiles = true
 
         let installed = installedBundleIDs
@@ -353,22 +391,35 @@ final class AppsViewModel {
             guard let self, !Task.isCancelled else { return }
             self.record([appID: files])
             guard self.selectedAppID == appID else { return }
-            self.relatedFiles = files
-            self.selectedRelatedFileIDs = self.defaultSelection(files, for: app)
-            self.isLoadingRelatedFiles = false
+            self.show(files, for: app)
         }
+    }
+
+    /// Puts an app's Library files on screen, ticked as they start. Files the Never Clean list
+    /// keeps are listed but never ticked.
+    private func show(_ files: [ApplicationRelatedFile], for app: ApplicationDetails) {
+        relatedFiles = files
+        neverCleanFileIDs = keptByNeverClean(files)
+        selectedRelatedFileIDs = defaultSelection(files, for: app).subtracting(neverCleanFileIDs)
+        isLoadingRelatedFiles = false
+    }
+
+    /// The files the Never Clean list keeps, by id. Read from the list as it is now.
+    private func keptByNeverClean(_ files: [ApplicationRelatedFile]) -> Set<String> {
+        let kept = NeverCleanList(folders: neverCleanFolders()).keeps(files.map(\.path))
+        return Set(files.filter { kept.contains($0.path) }.map(\.id))
     }
 
     func toggleRelatedFile(_ file: ApplicationRelatedFile) {
         if selectedRelatedFileIDs.contains(file.id) {
             selectedRelatedFileIDs.remove(file.id)
-        } else {
+        } else if !neverCleanFileIDs.contains(file.id) {
             selectedRelatedFileIDs.insert(file.id)
         }
     }
 
     func toggleAllRelatedFiles() {
-        selectedRelatedFileIDs = selectedRelatedFileIDs.count == relatedFiles.count ? [] : Set(relatedFiles.map(\.id))
+        selectedRelatedFileIDs = allRelatedFilesSelected ? [] : Set(selectableRelatedFiles.map(\.id))
     }
 
     func requestUninstall() {
@@ -380,11 +431,11 @@ final class AppsViewModel {
         isConfirming = true
     }
 
-    /// An app this account can't move is left alone: not quit, none of its files touched.
-    /// Says so and returns false.
+    /// An app that can't be moved (this account may not, or it's only a link to the app) is left
+    /// alone: not quit, none of its files touched. Says why and returns false.
     private func canMove(_ app: ApplicationDetails) -> Bool {
-        guard !engine.canMoveToTrash(app) else { return true }
-        errorMessage = UninstallError.needsAdministrator(app.name).localizedDescription
+        guard let refusal = engine.moveRefusal(for: app) else { return true }
+        errorMessage = refusal.localizedDescription
         return false
     }
 
@@ -392,15 +443,20 @@ final class AppsViewModel {
 
     /// Removes what the confirmation listed. Without one, there's nothing to remove.
     func confirmUninstall() {
-        guard let pending = pendingUninstall, !isUninstalling, !isScanning else { return }
+        guard let pending = pendingUninstall, !isUninstalling, !isPuttingBack, !isScanning else { return }
         let app = pending.app
         pendingUninstall = nil
         isConfirming = false
         errorMessage = nil
+        // A new uninstall replaces what the last one said, and its Put Back.
+        lastUninstallResult = nil
+        putBackMessage = nil
         // Checked before the app is quit: quitting one that then can't be moved helps nobody.
         guard canMove(app) else { return }
         isUninstalling = true
-        let leftovers = pending.files
+        // The Never Clean list is checked again right before anything moves.
+        let kept = keptByNeverClean(pending.files)
+        let leftovers = pending.files.filter { !kept.contains($0.id) }
 
         Task {
             defer {
@@ -420,17 +476,85 @@ final class AppsViewModel {
                 lastUninstallResult = result
                 applications.removeAll { $0.id == app.id }
                 relatedFilesByApp[app.id] = nil
+                appsWithCopyElsewhere.remove(app.id)
                 if !result.failedPaths.isEmpty {
                     errorMessage = "\(result.failedPaths.count) item(s) couldn't be moved to the Trash. Full Disk Access lets CachePop remove everything."
                 }
+                // Before another copy's files are shown: it may now be the only copy.
+                let copies = await refreshCopies(of: app)
                 // Move on from the removed app, but keep another app picked while it was removed.
                 if selectedAppID == app.id || selectedApp == nil {
                     selectedAppID = filteredApplications.first?.id
+                } else if let selectedAppID, copies.contains(selectedAppID) {
+                    loadRelatedFiles(for: selectedAppID)
                 }
                 onSpaceChanged()
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    /// Other copies of a removed app (the same identifier or name) may now be the only one, and
+    /// their Library lists may name files that just went to the Trash. Forgets those lists and
+    /// asks macOS again which of them still has a copy elsewhere. Returns their ids.
+    private func refreshCopies(of removed: ApplicationDetails) async -> Set<String> {
+        let id = removed.bundleIdentifier.lowercased()
+        let name = removed.name.lowercased()
+        let copies = applications.filter { other in
+            (!id.isEmpty && other.bundleIdentifier.lowercased() == id) || other.name.lowercased() == name
+        }
+        guard !copies.isEmpty else { return [] }
+        let ids = Set(copies.map(\.id))
+        for copy in ids { relatedFilesByApp[copy] = nil }
+        let elsewhere = await Self.copiesElsewhere(of: copies, catalog: catalog)
+        appsWithCopyElsewhere.subtract(ids)
+        appsWithCopyElsewhere.formUnion(elsewhere)
+        return ids
+    }
+
+    // MARK: Put Back
+
+    /// The last uninstall can be undone while nothing else is moving.
+    var canPutBack: Bool {
+        !isPuttingBack && !isUninstalling && !isScanning && !(lastUninstallResult?.trashed.isEmpty ?? true)
+    }
+
+    /// Moves what the last uninstall sent to the Trash back where it was, and lists the app again.
+    func putBack() {
+        guard canPutBack, let result = lastUninstallResult else { return }
+        isPuttingBack = true
+        errorMessage = nil
+        putBackMessage = nil
+
+        Task {
+            defer {
+                isPuttingBack = false
+                if resetWhenIdle { resetForNavigation() }
+            }
+            let outcome = await restorer.restore(result.trashed)
+            lastUninstallResult = nil
+            let app = result.app
+            if outcome.restored.contains(where: { $0.original.path == app.path }),
+               !applications.contains(where: { $0.id == app.id }) {
+                var restored = app
+                // Measured again with its files, which may not all have come back.
+                restored.librarySizeBytes = nil
+                applications.append(restored)
+                relatedFilesByApp[app.id] = nil
+                _ = await refreshCopies(of: restored)
+                if selectedAppID == app.id {
+                    loadRelatedFiles(for: app.id)
+                } else {
+                    selectedAppID = app.id
+                }
+            }
+            if outcome.failures.isEmpty {
+                putBackMessage = "Put back \(app.name) and its files."
+            } else {
+                errorMessage = "Put back \(outcome.restored.count) of \(result.trashed.count). \(outcome.failures[0])"
+            }
+            onSpaceChanged()
         }
     }
 }

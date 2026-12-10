@@ -74,6 +74,9 @@ nonisolated struct LargeFilesResult: Sendable, Equatable {
     var scannedFileCount = 0
     var unreadableCount = 0
     var wasLimited = false
+    /// Folders the scan was pointed at but left out, because each is on the Never Clean list or
+    /// inside a folder that is.
+    var skippedRoots: [URL] = []
 
     var duplicateExtraBytes: Int64 { duplicates.reduce(0) { $0 + $1.extraBytes } }
     var extraCopies: [FoundFile] { duplicates.flatMap { Array($0.files.dropFirst()) } }

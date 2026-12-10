@@ -410,10 +410,10 @@ extension AppModel {
         case .smartScan:
             switch smartScan.phase {
             case .idle:
-                return SidebarStatus(subtitle: "Your Mac at a glance")
+                return SidebarStatus(subtitle: "A quick scan of app caches")
             case .scanning:
-                // Its spinner shows only on its own page: elsewhere, the rows of the sections
-                // being scanned already show theirs.
+                // Its spinner shows only on its own page: elsewhere, Clean Up's row already
+                // shows one for the same scan.
                 return SidebarStatus(subtitle: "Scanning…", isBusy: (self.section ?? .home) == .smartScan)
             case .results:
                 let safe = smartScan.safeToCleanBytes

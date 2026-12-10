@@ -88,7 +88,8 @@ struct IconTile: View {
     var tone: Tone = .neutral
     /// A category glyph on a soft tint, shared with its chart and legend.
     var hue: Hue?
-    /// A white glyph on a section's gradient: for the section's own icon.
+    /// A white glyph on a section colour: the section's own icon, and the icon of each
+    /// category or point on a page, drawn the same way as the sidebar's.
     var style: ModuleStyle?
 
     @Environment(\.moduleStyle) private var moduleStyle
@@ -365,7 +366,10 @@ nonisolated enum BreakdownGeometry {
 /// and plain track where not.
 struct BreakdownBar: View {
     let segments: [BreakdownSegment]
+    /// What isn't selected is a faint shade of its own segment's colour.
     var showsUnselectedColors = false
+    /// What isn't selected is this one shade, whichever segment it is in.
+    var unselectedColor: Color?
 
     var body: some View {
         GeometryReader { proxy in
@@ -376,7 +380,8 @@ struct BreakdownBar: View {
                     let segmentWidth = widths[index]
                     let selectedFraction = segment.total > 0 ? min(max(Double(segment.selected) / Double(segment.total), 0), 1) : 0
                     ZStack(alignment: .leading) {
-                        Rectangle().fill(showsUnselectedColors ? segment.color.opacity(0.25) : AppTheme.Colors.track)
+                        Rectangle().fill(unselectedColor
+                                         ?? (showsUnselectedColors ? segment.color.opacity(0.25) : AppTheme.Colors.track))
                         Rectangle()
                             .fill(segment.color)
                             .frame(width: segmentWidth * CGFloat(selectedFraction))
@@ -466,23 +471,34 @@ struct ActionBarScrim: View {
 
 /// A small spinning arc for "working on it", drawn in SwiftUI so it fades and moves with the
 /// rest of a row.
+///
+/// At most 30 frames a second, like `ProgressRing`. A repeating animation redrew it at the
+/// display's full rate (120 Hz on ProMotion) for as long as anything was busy, which in the
+/// sidebar can be minutes.
 struct Spinner: View {
     var size: CGFloat = 12
     var lineWidth: CGFloat = 1.6
     var color: Color = AppTheme.Colors.textSecondary
-    @State private var isSpinning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// One turn takes this long.
+    nonisolated static let period: Double = 0.9
+
     var body: some View {
-        Circle()
-            .trim(from: 0.08, to: 0.78)
-            .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(isSpinning ? 360 : 0))
-            .animation(reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: isSpinning)
-            .onAppear { isSpinning = true }
-            .accessibilityElement()
-            .accessibilityLabel("In progress")
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+            Circle()
+                .trim(from: 0.08, to: 0.78)
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(reduceMotion ? 0 : Self.angle(at: context.date)))
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityLabel("In progress")
+    }
+
+    /// Where the arc points at `date`, in degrees: one full turn every `period`.
+    nonisolated static func angle(at date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period * 360
     }
 }
 
@@ -581,15 +597,15 @@ struct ProgressPanel: View {
 
             if let onCancel {
                 Button(cancelTitle, action: onCancel)
-                    .secondaryAction()
+                    .stopAction()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// The same ring for measured progress and scans whose total is not known yet, drawn in the
-/// section's colour.
+/// The same ring for measured progress and scans whose total is not known yet, drawn in one
+/// flat shade of the section's colour.
 struct ProgressRing: View {
     let progress: Double?
     var size: CGFloat = 96
@@ -605,7 +621,7 @@ struct ProgressRing: View {
                 let fraction = min(max(progress, 0), 1)
                 Circle()
                     .trim(from: 0, to: max(fraction, 0.02))
-                    .stroke(moduleStyle.lineGradient, style: stroke)
+                    .stroke(moduleStyle.tint, style: stroke)
                     .rotationEffect(.degrees(-90))
                     .animation(AppTheme.Motion.standard, value: fraction)
                 Text("\(Int(fraction * 100))%")
@@ -616,7 +632,7 @@ struct ProgressRing: View {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
                     Circle()
                         .trim(from: 0, to: 0.28)
-                        .stroke(moduleStyle.lineGradient, style: stroke)
+                        .stroke(moduleStyle.tint, style: stroke)
                         .rotationEffect(.degrees(reduceMotion ? -90 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360 - 90))
                 }
             }
