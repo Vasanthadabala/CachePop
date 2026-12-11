@@ -257,8 +257,6 @@ private struct MenuBarSettings: View {
     @Bindable var settings: AppSettings
     let model: AppModel
 
-    private var hasNoFans: Bool { model.monitor.snapshot?.fans.isEmpty != false }
-
     var body: some View {
         SettingsCard("Menu Bar") {
             SettingsRow(title: "Show CachePop in the menu bar") {
@@ -268,12 +266,7 @@ private struct MenuBarSettings: View {
         }
 
         SettingsCard("Readings") {
-            SettingsRow(title: hasNoFans ? "Fan speed (unavailable)" : "Fan speed") {
-                SettingsSwitch(title: "Show fan speed", isOn: hasNoFans ? .constant(false) : $settings.menuBarShowsFanSpeed)
-            }
-            .disabled(hasNoFans)
-            .opacity(hasNoFans ? 0.4 : 1)
-            .help(hasNoFans ? "This Mac has no fans." : "Show the fastest fan's speed.")
+            FanSpeedSetting(settings: settings, monitor: model.monitor)
             RowDivider(leadingInset: 10)
             SettingsRow(title: "Temperature") {
                 SettingsSwitch(title: "Show temperature", isOn: $settings.menuBarShowsTemperature)
@@ -312,6 +305,26 @@ private struct MenuBarSettings: View {
             .font(AppTheme.Typography.caption)
             .foregroundStyle(AppTheme.Colors.textSecondary)
             .padding(.horizontal, 6)
+    }
+}
+
+/// The fan speed switch, apart from the others: whether the Mac has fans is read from the
+/// monitor's latest sample, which changes every second, and read in the tab itself it redrew
+/// every row and switch of the tab each second.
+private struct FanSpeedSetting: View {
+    @Bindable var settings: AppSettings
+    let monitor: SystemMonitorViewModel
+
+    /// Changes only when fans appear or go away, not with every reading.
+    private var hasNoFans: Bool { !monitor.reportsFans }
+
+    var body: some View {
+        SettingsRow(title: hasNoFans ? "Fan speed (unavailable)" : "Fan speed") {
+            SettingsSwitch(title: "Show fan speed", isOn: hasNoFans ? .constant(false) : $settings.menuBarShowsFanSpeed)
+        }
+        .disabled(hasNoFans)
+        .opacity(hasNoFans ? 0.4 : 1)
+        .help(hasNoFans ? "This Mac has no fans." : "Show the fastest fan's speed.")
     }
 }
 

@@ -4,7 +4,7 @@ import Foundation
 /// It never recursively searches arbitrary user data for folders merely named "cache".
 nonisolated enum AppCacheDiscovery {
     static func sandboxCaches(_ context: ScanContext) -> [URL] {
-        let installed = context.env.apps.installedBundleIDs()
+        let installed = context.installedBundleIDs()
         guard !installed.isEmpty else { return [] }
         return FileManager.default.children(of: context.env.path("Library/Containers")).compactMap { container in
             let id = container.lastPathComponent.lowercased()

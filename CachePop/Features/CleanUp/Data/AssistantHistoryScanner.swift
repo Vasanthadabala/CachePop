@@ -19,9 +19,9 @@ nonisolated enum AssistantHistoryScanner {
         let home = context.env.home
         let cutoff = context.env.now().addingTimeInterval(-age)
         let items = [
-            codexConversations(home: home, cutoff: cutoff),
+            codexConversations(home: home, cutoff: cutoff, shared: context.shared),
             codexImages(home: home, cutoff: cutoff),
-            claudeCodeConversations(home: home, cutoff: cutoff)
+            claudeCodeConversations(home: home, cutoff: cutoff, shared: context.shared)
         ].compactMap { $0 }
 
         var notes: [String] = []
@@ -40,29 +40,32 @@ nonisolated enum AssistantHistoryScanner {
         var urls: [URL] = []
         var bytes: Int64 = 0
         var count = 0
+        /// What each of `urls` looked like when it was found to be old, by path.
+        var stamps: [String: FileStamp] = [:]
     }
 
     // MARK: Codex
 
     /// `~/.codex/sessions/<year>/<month>/<day>/rollout-….jsonl`, often compressed to `.zst`.
     /// One file is one conversation. Those of deleted projects are listed with the projects.
-    static func codexConversations(home: URL, cutoff: Date) -> CleanupItem? {
+    static func codexConversations(home: URL, cutoff: Date, shared: SharedScanReads = SharedScanReads()) -> CleanupItem? {
         let sessions = home.appendingPathComponent(".codex/sessions", isDirectory: true)
-        let listedElsewhere = Set(ProjectLeftoversScanner.codex(home: home).flatMap(\.urls).map(\.lastPathComponent))
-        let old = OldFiles.find(in: sessions, before: cutoff).files.filter { file in
-            let name = file.lastPathComponent
-            return name.hasPrefix("rollout-") && (name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst"))
-                && !listedElsewhere.contains(name)
-        }
+        let listedElsewhere = Set(ProjectLeftoversScanner.codex(home: home, shared: shared).flatMap(\.urls).map(\.lastPathComponent))
+        // Sizes and stamps come from the same reading that found the files.
+        let found = OldFiles.find(in: sessions, before: cutoff, stamps: true)
 
         var months: [String: Batch] = [:]
-        for file in old {
+        for (file, bytes) in zip(found.files, found.sizes) {
             guard !Task.isCancelled else { return nil }
+            let name = file.lastPathComponent
+            guard name.hasPrefix("rollout-"), name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst"),
+                  !listedElsewhere.contains(name), let stamp = found.stamps[file.path] else { continue }
             // The folders above a conversation are its year and month.
             let parts = file.pathComponents
             let named = parts.count >= 4 ? "\(parts[parts.count - 4])-\(parts[parts.count - 3])" : ""
             let key = named.range(of: "^[0-9]{4}-[0-9]{2}$", options: .regularExpression) != nil ? named : "unknown"
-            add(file, bytes: DirectorySizer.size(of: file).bytes, to: &months[key, default: Batch(id: "codex.\(key)", title: monthTitle(key))])
+            add([file], bytes: bytes, stamps: [file.path: stamp],
+                to: &months[key, default: Batch(id: "codex.\(key)", title: monthTitle(key))])
         }
         return item(
             id: "assistants.codexConversations",
@@ -81,7 +84,7 @@ nonisolated enum AssistantHistoryScanner {
         for entry in FileManager.default.children(of: folder) where !entry.lastPathComponent.hasPrefix(".") {
             guard !Task.isCancelled else { return nil }
             guard (try? entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
-                  let modified = FileStamp.read(entry)?.modified, modified < cutoff else { continue }
+                  let stamp = FileStamp.read(entry), let modified = stamp.modified, modified < cutoff else { continue }
             let size = DirectorySizer.size(of: entry)
             guard size.bytes > 0 else { continue }
             let key = monthKey(modified)
@@ -89,6 +92,7 @@ nonisolated enum AssistantHistoryScanner {
             batch.urls.append(entry)
             batch.bytes += size.bytes
             batch.count += max(size.fileCount, 1)
+            batch.stamps[entry.path] = stamp
             months[key] = batch
         }
         return item(
@@ -112,12 +116,12 @@ nonisolated enum AssistantHistoryScanner {
     /// `~/.claude/projects/<project>/<id>.jsonl` is one conversation, and a folder named `<id>`
     /// beside it holds what that conversation saved. Nothing else in a project's folder is
     /// listed: above all not `memory`, which Claude Code reads in every later session.
-    static func claudeCodeConversations(home: URL, cutoff: Date) -> CleanupItem? {
+    static func claudeCodeConversations(home: URL, cutoff: Date, shared: SharedScanReads = SharedScanReads()) -> CleanupItem? {
         let projects = home.appendingPathComponent(".claude/projects", isDirectory: true)
         var batches: [Batch] = []
         for folder in FileManager.default.children(of: projects) where FileManager.default.isDirectory(folder) {
             guard !Task.isCancelled else { return nil }
-            let project = ProjectLeftoversScanner.recordedCwd(inTranscriptsOf: folder)
+            let project = shared.recordedCwd(inTranscriptsOf: folder)
             // A deleted project's folder is listed whole under Deleted apps & projects.
             if let project, ProjectLeftoversScanner.isGone(project) { continue }
 
@@ -128,17 +132,17 @@ nonisolated enum AssistantHistoryScanner {
                 let id = transcript.deletingPathExtension().lastPathComponent
                 guard UUID(uuidString: id) != nil,
                       (try? transcript.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                      let modified = FileStamp.read(transcript)?.modified, modified < cutoff else { continue }
+                      let stamp = FileStamp.read(transcript), let modified = stamp.modified, modified < cutoff else { continue }
                 var urls = [transcript]
+                var stamps = [transcript.path: stamp]
                 let saved = folder.appendingPathComponent(id, isDirectory: true)
-                if let stamp = FileStamp.read(saved) {
+                if let savedStamp = FileStamp.read(saved) {
                     // Something beside it changed lately: the conversation is still in use.
-                    guard let changed = stamp.modified, changed < cutoff else { continue }
+                    guard let changed = savedStamp.modified, changed < cutoff else { continue }
                     urls.append(saved)
+                    stamps[saved.path] = savedStamp
                 }
-                batch.urls += urls
-                batch.bytes += DirectorySizer.size(ofAll: urls).bytes
-                batch.count += 1
+                add(urls, bytes: DirectorySizer.size(ofAll: urls).bytes, stamps: stamps, to: &batch)
             }
             if batch.count > 0 { batches.append(batch) }
         }
@@ -153,13 +157,17 @@ nonisolated enum AssistantHistoryScanner {
 
     // MARK: Items
 
-    /// One row for a tool's old history, with a line for each month or project.
+    /// One row for a tool's old history, with a line for each month or project. Its stamps are
+    /// the ones read to find each file old, rather than read again: a folder's stamp means
+    /// reading everything in it.
     static func item(id: String, title: String, explanation: String, unit: String, batches: [Batch]) -> CleanupItem? {
         let batches = batches.filter { $0.bytes > 0 && !$0.urls.isEmpty }
         guard !batches.isEmpty else { return nil }
         let count = batches.reduce(0) { $0 + $1.count }
         let urls = batches.flatMap(\.urls)
-        let stamps = FileStamp.read(all: urls)
+        let stamps = batches.reduce(into: [String: FileStamp]()) { all, batch in
+            all.merge(batch.stamps) { first, _ in first }
+        }
         return CleanupItem(
             id: id,
             group: .assistants,
@@ -177,8 +185,7 @@ nonisolated enum AssistantHistoryScanner {
             isRecommended: false,
             note: "Yours to decide: these don't come back once the Trash is emptied.",
             entries: batches.map { batch in
-                let paths = Set(batch.urls.map(\.path))
-                return CleanupEntry(
+                CleanupEntry(
                     id: batch.id,
                     title: batch.title,
                     detail: [ScanFormatting.count(batch.count, unit), batch.detail].compactMap { $0 }.joined(separator: " · "),
@@ -186,17 +193,19 @@ nonisolated enum AssistantHistoryScanner {
                     operations: ["trash": .moveToTrash(batch.urls)],
                     location: batch.urls.first?.deletingLastPathComponent(),
                     // With the entry, so it's still checked when only some lines are chosen.
-                    changeStamps: stamps.filter { paths.contains($0.key) }
+                    changeStamps: batch.stamps
                 )
             },
             changeStamps: stamps
         )
     }
 
-    private static func add(_ file: URL, bytes: Int64, to batch: inout Batch) {
-        batch.urls.append(file)
+    /// One conversation: its file, and the folder of what it saved when there is one.
+    private static func add(_ urls: [URL], bytes: Int64, stamps: [String: FileStamp], to batch: inout Batch) {
+        batch.urls += urls
         batch.bytes += bytes
         batch.count += 1
+        batch.stamps.merge(stamps) { first, _ in first }
     }
 
     // MARK: Months

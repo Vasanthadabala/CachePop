@@ -80,9 +80,10 @@ struct TemperatureRow: View {
 
     let row: Content
 
-    private var value: String { row.celsius.map(SystemMonitorViewModel.temperature) ?? "—" }
-
     var body: some View {
+        // Worked out once: formatting a temperature takes 40 to 90 µs, and the label used to
+        // work it out again for the accessibility label, on every reading.
+        let value = row.celsius.map(SystemMonitorViewModel.temperature) ?? "—"
         HStack(spacing: AppTheme.Spacing.s) {
             Image(systemName: row.symbol)
                 .symbolRenderingMode(.monochrome)

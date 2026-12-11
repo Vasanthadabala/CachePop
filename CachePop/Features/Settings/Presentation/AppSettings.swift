@@ -166,7 +166,7 @@ final class AppSettings: LargeFilePreferencesProviding {
     var opensAtLogin: Bool {
         get {
             _ = loginItemRevision
-            return loginItem.status == .enabled
+            return loginStatus == .enabled
         }
         set {
             guard canChangeLoginItem else { return }
@@ -174,11 +174,14 @@ final class AppSettings: LargeFilePreferencesProviding {
             loginItemError = nil
             do {
                 try loginItem.setEnabled(newValue)
+                let status = loginItem.status
+                cachedLoginStatus = status
                 // Registered, but switched off in System Settings: the switch would just flip back.
-                if newValue, loginItem.status == .needsApproval {
+                if newValue, status == .needsApproval {
                     loginItemError = "Turn CachePop on in System Settings › General › Login Items to open it at login."
                 }
             } catch {
+                cachedLoginStatus = nil
                 loginItemError = error.localizedDescription
             }
             loginItemRevision += 1
@@ -188,11 +191,24 @@ final class AppSettings: LargeFilePreferencesProviding {
     /// Reads the login item again on returning to CachePop: it may have been approved or turned
     /// off in System Settings meanwhile. Once it's on, the advice to turn it on goes.
     func refreshLoginItem() {
+        cachedLoginStatus = nil
         loginItemRevision += 1
-        if loginItemError != nil, loginItem.status == .enabled { loginItemError = nil }
+        if loginItemError != nil, loginStatus == .enabled { loginItemError = nil }
     }
 
     /// Bumped when the login item changes, so views re-read `opensAtLogin`.
     private var loginItemRevision = 0
     var loginItemError: String?
+
+    /// macOS's answer, kept until CachePop comes back to the front or the switch changes it. Asking
+    /// is a call to another process (about 3 ms on the main thread, sometimes over 20), and the
+    /// General tab's switch asked on each of its redraws.
+    @ObservationIgnored private var cachedLoginStatus: AppLoginStatus?
+
+    private var loginStatus: AppLoginStatus {
+        if let cachedLoginStatus { return cachedLoginStatus }
+        let status = loginItem.status
+        cachedLoginStatus = status
+        return status
+    }
 }

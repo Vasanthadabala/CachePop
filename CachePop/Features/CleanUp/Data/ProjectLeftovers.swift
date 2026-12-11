@@ -24,12 +24,12 @@ nonisolated enum ProjectLeftoversScanner {
         var items: [CleanupItem] = []
         if let item = makeItem(id: "claudeCode", tool: "Claude Code",
                                what: "Conversations Claude Code saved",
-                               orphans: claudeCode(home: home)) {
+                               orphans: claudeCode(home: home, shared: context.shared)) {
             items.append(item)
         }
         if let item = makeItem(id: "codex", tool: "Codex",
                                what: "Conversations Codex saved",
-                               orphans: codex(home: home)) {
+                               orphans: codex(home: home, shared: context.shared)) {
             items.append(item)
         }
         for editor in codeEditors {
@@ -65,16 +65,17 @@ nonisolated enum ProjectLeftoversScanner {
     }
 
     /// Every project folder these tools have recorded working in, whether or not it's still
-    /// there. `ProjectBuildScanner` looks inside the ones that are.
-    static func recordedProjects(home: URL) -> Set<String> {
+    /// there. `ProjectBuildScanner` looks inside the ones that are. `shared` is the scan's, so
+    /// what the other scanners read of the same projects is read once.
+    static func recordedProjects(home: URL, shared: SharedScanReads = SharedScanReads()) -> Set<String> {
         var projects = Set<String>()
         let claude = home.appendingPathComponent(".claude/projects", isDirectory: true)
         for folder in FileManager.default.children(of: claude) where FileManager.default.isDirectory(folder) {
             guard !Task.isCancelled else { return projects }
-            if let cwd = recordedCwd(inTranscriptsOf: folder) { projects.insert(cwd) }
+            if let cwd = shared.recordedCwd(inTranscriptsOf: folder) { projects.insert(cwd) }
         }
         if let database = codexDatabase(home: home) {
-            for (cwd, _) in threads(in: database) where cwd.hasPrefix("/") { projects.insert(cwd) }
+            for (cwd, _) in shared.codexThreads(in: database) where cwd.hasPrefix("/") { projects.insert(cwd) }
         }
         for editor in codeEditors {
             let storage = home.appendingPathComponent("Library/Application Support/\(editor.folder)/User/workspaceStorage", isDirectory: true)
@@ -91,10 +92,10 @@ nonisolated enum ProjectLeftoversScanner {
     /// `~/.claude/projects/<encoded path>/`: one folder per project, holding session
     /// transcripts. The folder name loses spaces and dashes, so the real path comes from the
     /// `cwd` recorded in the transcripts.
-    static func claudeCode(home: URL) -> [Orphan] {
+    static func claudeCode(home: URL, shared: SharedScanReads = SharedScanReads()) -> [Orphan] {
         let projects = home.appendingPathComponent(".claude/projects", isDirectory: true)
         return FileManager.default.children(of: projects).compactMap { folder in
-            guard !Task.isCancelled, FileManager.default.isDirectory(folder), let cwd = recordedCwd(inTranscriptsOf: folder),
+            guard !Task.isCancelled, FileManager.default.isDirectory(folder), let cwd = shared.recordedCwd(inTranscriptsOf: folder),
                   isGone(cwd) else { return nil }
             return Orphan(project: cwd, urls: [folder])
         }
@@ -130,13 +131,13 @@ nonisolated enum ProjectLeftoversScanner {
 
     /// Codex records each conversation's folder (`cwd`) and file (`rollout_path`) in its
     /// state database. Rollouts are often compressed afterwards, gaining `.zst`.
-    static func codex(home: URL) -> [Orphan] {
+    static func codex(home: URL, shared: SharedScanReads = SharedScanReads()) -> [Orphan] {
         let codexFolder = home.appendingPathComponent(".codex", isDirectory: true)
         let sessions = codexFolder.appendingPathComponent("sessions", isDirectory: true).standardizedFileURL.path + "/"
         guard let database = codexDatabase(home: home) else { return [] }
 
         var byProject: [String: [URL]] = [:]
-        for (cwd, rollout) in threads(in: database) where isGone(cwd) {
+        for (cwd, rollout) in shared.codexThreads(in: database) where isGone(cwd) {
             let candidates = [rollout, rollout + ".zst"].map { URL(fileURLWithPath: $0).standardizedFileURL }
             // Only conversation files inside ~/.codex/sessions, whatever the database says.
             guard let file = candidates.first(where: { $0.path.hasPrefix(sessions) && FileManager.default.fileExists(atPath: $0.path) })

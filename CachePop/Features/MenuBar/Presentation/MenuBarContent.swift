@@ -129,7 +129,8 @@ struct MenuBarContent: View {
         .padding(AppTheme.Spacing.m)
         .frame(width: 300)
         .onAppear {
-            model.refreshDisk()
+            // A reading under a minute old and still matching is used as it is.
+            model.refreshDisk(onlyIfChanged: true)
         }
         .onExitCommand { dismissMenu() }
     }

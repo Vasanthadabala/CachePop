@@ -31,8 +31,6 @@ nonisolated struct FileActionResult: Sendable {
     let errors: [FileActionError]
     /// Where each moved item landed in the Trash, for Put Back.
     var trashed: [TrashedItem] = []
-
-    var hasErrors: Bool { !errors.isEmpty }
 }
 
 

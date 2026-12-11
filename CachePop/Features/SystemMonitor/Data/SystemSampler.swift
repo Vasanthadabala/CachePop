@@ -42,14 +42,19 @@ actor SystemSampler: SystemSampling {
     private var processStatus: ProcessReadStatus = .idle
     private var batteryHealth: Double?
     private var environment = MonitorEnvironment()
+    /// Whether `environment` lists the volumes, rather than only drive health.
+    private var environmentHasVolumes = false
     private var environmentTask: Task<Void, Never>?
     private var lastEnvironmentRefresh: ContinuousClock.Instant?
-    private let environmentSource: @Sendable () async -> MonitorEnvironment
+    /// Reads drive health, and the mounted volumes when asked.
+    private let environmentSource: @Sendable (_ includesVolumes: Bool) async -> MonitorEnvironment
 
     init(fanSource: (@Sendable () -> [FanSample])? = nil,
          runner: any CommandRunning = ProcessCommandRunner(stopsWhenCancelled: true),
          batteryHealthSource: @escaping @Sendable () async -> Double? = { await BatteryHealthReader.maximumCapacity() },
-         environmentSource: @escaping @Sendable () async -> MonitorEnvironment = { MonitorEnvironmentReader.read() }) {
+         environmentSource: @escaping @Sendable (_ includesVolumes: Bool) async -> MonitorEnvironment = {
+             MonitorEnvironmentReader.read(includesVolumes: $0)
+         }) {
         self.fanSource = fanSource
         self.runner = runner
         self.batteryHealthSource = batteryHealthSource
@@ -159,7 +164,7 @@ actor SystemSampler: SystemSampling {
             refreshBatteryHealthIfNeeded()
             snapshot.battery = BatteryReader.read(maximumCapacity: batteryHealth)
             snapshot.gpus = GPUReader.read()
-            if request.environment { refreshEnvironmentIfNeeded() }
+            if request.environment { refreshEnvironmentIfNeeded(volumes: request.volumes) }
             snapshot.environment = environment
         }
         if includeDetails || request.network {
@@ -269,21 +274,31 @@ actor SystemSampler: SystemSampling {
         energyTask = nil
     }
 
-    private func refreshEnvironmentIfNeeded() {
+    /// The Drive item keeps drive health ready for its popup, which shows no volumes: reading
+    /// them each time asked macOS for every volume's purgeable space, about 16 ms of CPU time
+    /// every 15 seconds, all day. A page that shows them reads them at once, without waiting
+    /// out the interval.
+    private func refreshEnvironmentIfNeeded(volumes: Bool) {
         let now = ContinuousClock.now
         guard environmentTask == nil,
-              lastEnvironmentRefresh.map({ $0.duration(to: now) >= .seconds(15) }) ?? true else { return }
+              (volumes && !environmentHasVolumes)
+                || lastEnvironmentRefresh.map({ $0.duration(to: now) >= .seconds(15) }) ?? true else { return }
         lastEnvironmentRefresh = now
         environmentTask = Task.detached(priority: .utility) { [weak self, environmentSource] in
-            let reading = await environmentSource()
+            let reading = await environmentSource(volumes)
             let cancelled = Task.isCancelled
-            await self?.receivedEnvironment(reading, cancelled: cancelled)
+            await self?.receivedEnvironment(reading, includesVolumes: volumes, cancelled: cancelled)
         }
     }
 
-    private func receivedEnvironment(_ reading: MonitorEnvironment, cancelled: Bool) {
+    private func receivedEnvironment(_ reading: MonitorEnvironment, includesVolumes: Bool, cancelled: Bool) {
         environmentTask = nil
-        if cancelled { lastEnvironmentRefresh = nil } else { environment = reading }
+        if cancelled {
+            lastEnvironmentRefresh = nil
+        } else {
+            environment = reading
+            environmentHasVolumes = includesVolumes
+        }
     }
 
     /// Slow commands run independently: CPU, memory and temperature readings never wait for them.

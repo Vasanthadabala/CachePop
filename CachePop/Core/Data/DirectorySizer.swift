@@ -31,7 +31,13 @@ nonisolated enum DirectorySizer {
     ]
 
     static func size(of url: URL) -> SizeInfo {
-        guard !Task.isCancelled else { return .zero }
+        size(of: url, isCancelled: { Task.isCancelled })
+    }
+
+    /// The same, stopping when `isCancelled` says so. For a walk on a dispatch queue, where there
+    /// is no task and `Task.isCancelled` is always false.
+    static func size(of url: URL, isCancelled: () -> Bool) -> SizeInfo {
+        guard !isCancelled() else { return .zero }
         guard let values = try? url.resourceValues(forKeys: keys) else {
             return FileManager.default.fileExists(atPath: url.path)
                 ? SizeInfo(hasUnreadableParts: true)
@@ -63,7 +69,7 @@ nonisolated enum DirectorySizer {
         }
 
         var done = false
-        while !done && !Task.isCancelled {
+        while !done && !isCancelled() {
             // Every URL and resource-value dictionary the enumerator hands out is autoreleased.
             // Drain them per file, or measuring ~/Library or an Xcode install holds all of them
             // (hundreds of MB) until the measurement ends.

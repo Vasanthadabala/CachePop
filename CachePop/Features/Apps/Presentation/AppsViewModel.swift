@@ -224,7 +224,10 @@ final class AppsViewModel {
             async let catalogIDs = Self.readCatalog(catalog)
             let scanned = await engine.scanApplications { [weak self] fraction in
                 guard !Task.isCancelled, let self, self.isScanning, fraction.isFinite else { return }
-                self.scanProgress = min(max(fraction, 0), 1)
+                let value = min(max(fraction, 0), 1)
+                // It reports each app, and each report redrew the page; the ring shows whole percent.
+                guard Self.changesShownPercent(from: self.scanProgress, to: value) else { return }
+                self.scanProgress = value
             }
             let identifiers = await catalogIDs
             let elsewhere = await Self.copiesElsewhere(of: scanned, catalog: catalog)
@@ -244,6 +247,12 @@ final class AppsViewModel {
             }
             self.measureLibraries(of: apps)
         }
+    }
+
+    /// Whether progress moving from `old` to `new` changes the whole percent the ring shows, so
+    /// a scan of hundreds of apps redraws the page at most a hundred times.
+    nonisolated static func changesShownPercent(from old: Double, to new: Double) -> Bool {
+        Int(new * 100) != Int(old * 100)
     }
 
     @concurrent

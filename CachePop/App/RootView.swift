@@ -52,7 +52,8 @@ struct RootView: View {
         .onAppear {
             model.resumeMainWindowContent()
             model.openMainWindow = { [openWindow] in openWindow(id: CachePopApp.mainWindowID) }
-            model.refreshDisk()
+            // At launch, the reading `startMonitoring` began answers this too.
+            model.refreshDisk(onlyIfChanged: true)
             model.monitor.begin("window")
             #if DEBUG
             if DemoMode.isMonitorUITest || DemoMode.isAuditUITest {
@@ -67,7 +68,8 @@ struct RootView: View {
         }
         .onChange(of: model.settings.appearance) { _, mode in mode.apply() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshDisk()
+            // Switching apps back and forth would read free space in full each time.
+            model.refreshDisk(onlyIfChanged: true)
             PermissionsManager.shared.refresh()
             model.fanControl.refreshStatus()
             model.settings.refreshLoginItem()

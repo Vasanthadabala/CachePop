@@ -53,7 +53,12 @@ struct MonitorBackgroundCostTests {
         let live: [Set<String>] = [["sensorMenuBar"], ["fans"], ["recording"], ["cpuMenu"], ["temperatureMenu"],
                                    ["fanMenu"], ["menu"]]
         for clients in live { #expect(demand(clients).temperatures, "\(clients)") }
-        #expect(demand(["window"], window: true).temperatures, "The sidebar shows the chip's temperature")
+        // The sidebar's tooltip shows the chip's temperature in whole degrees: a reading a few
+        // seconds old does for it. System Monitor charts them.
+        #expect(!demand(["window"], window: true).temperatures, "Other pages of the window")
+        #expect(demand(["window", "monitorDetails"], window: true).temperatures, "System Monitor")
+        #expect(!MonitorDemand(clients: ["window", "monitorDetails"], visibleWindow: true,
+                               visibleMainWindow: false).temperatures, "System Monitor covered")
         #expect(MonitorDemand(clients: ["fans", "cpuMenu"], visibleWindow: false, visibleMainWindow: false,
                               presentable: false).temperatures, "The fan heat check never waits")
     }
@@ -81,10 +86,14 @@ struct MonitorBackgroundCostTests {
         monitor.end("gpuMenu")
         monitor.begin("driveMenuBar")
         #expect(request().environment, "The Drive popup opens with drive health ready")
+        #expect(!request().volumes, "Only System Monitor lists the volumes")
+        monitor.begin("driveMenu")
+        #expect(request().environment && !request().volumes, "The Drive popup shows none either")
+        monitor.end("driveMenu")
         monitor.end("driveMenuBar")
         monitor.begin("monitorDetails")
-        #expect(request(window: true).performance && request(window: true).environment)
-        #expect(!request(window: false).performance, "Covered or closed")
+        #expect(request(window: true).performance && request(window: true).environment && request(window: true).volumes)
+        #expect(!request(window: false).performance && !request(window: false).volumes, "Covered or closed")
         monitor.end("monitorDetails")
     }
 

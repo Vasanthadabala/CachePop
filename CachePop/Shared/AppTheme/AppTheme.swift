@@ -28,7 +28,6 @@ enum AppTheme {
         /// The fallback accent, for places outside any section (the menu bar panels). Inside
         /// the window, controls take their section's colour from `ModuleStyle.tint`.
         static let accent = Color(nsColor: .systemBlue)
-        static let accentSoft = accent.opacity(0.12)
 
         /// Behind sheets: a soft cool grey, so white cards stand off it; black in dark mode,
         /// like the cards. The main window uses `WindowBackground` instead.

@@ -425,14 +425,15 @@ nonisolated enum LeftoversScanner {
 
     static func scan(_ context: ScanContext) async -> CleanupGroup {
         let env = context.env
-        let installed = env.apps.installedBundleIDs().union(context.processes.runningAppBundleIDs)
+        let installed = context.installedBundleIDs().union(context.processes.runningAppBundleIDs)
         let vendors = Set(installed.map(vendor(of:)))
         let ownID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let cutoff = env.now().addingTimeInterval(-minimumAge)
 
         var found: [String: [Found]] = [:]
         var knownCache: [String: Bool] = [:]
-        // Read on first need: looking at every installed app's signature takes a moment.
+        // Read on first need: looking at every installed app's signature takes a moment, even
+        // with the signatures kept from earlier scans.
         var ownedGroups: Set<String>?
 
         for location in locations {
@@ -590,12 +591,12 @@ nonisolated enum LeftoversScanner {
 
     /// The groups every installed or running app may use, wherever macOS knows a copy of it.
     private static func installedAppGroups(_ bundleIDs: Set<String>, apps: any AppCataloging) -> Set<String> {
-        var groups: [[String]] = []
+        var copies: [URL] = []
         for bundleID in bundleIDs {
             guard !Task.isCancelled else { break }
-            groups += apps.applicationURLs(bundleID: bundleID).map(declaredGroups(ofAppAt:))
+            copies += apps.applicationURLs(bundleID: bundleID)
         }
-        return ownedGroupIdentifiers(groups)
+        return ownedGroupIdentifiers(AppGroupSignatures.shared.groups(ofAppsAt: copies))
     }
 
     /// The app groups an app's code signature lets it use, e.g. "group.net.whatsapp.family".
@@ -631,5 +632,67 @@ nonisolated enum LeftoversScanner {
             }
         }
         return dates.compactMap { $0 }.max()
+    }
+}
+
+/// The app groups apps' signatures declare, kept from one scan to the next for each copy of an
+/// app until one of the files its signature depends on changes. Reading every installed app's
+/// signature took about 0.17 s of CPU time on each scan of a Mac with 245 copies of apps, and
+/// 5 s of waiting while the disk loaded them; checking whether they changed takes under 10 ms.
+nonisolated final class AppGroupSignatures: @unchecked Sendable {
+    static let shared = AppGroupSignatures()
+
+    private let lock = NSLock()
+    private var known: [String: (stamp: [Int64], groups: [String])] = [:]
+    private let read: @Sendable (URL) -> [String]
+
+    init(read: @escaping @Sendable (URL) -> [String] = { LeftoversScanner.declaredGroups(ofAppAt: $0) }) {
+        self.read = read
+    }
+
+    /// How many copies are kept.
+    var count: Int { lock.withLock { known.count } }
+
+    /// The groups each of `urls` declares, in the same order. Afterwards only these copies are
+    /// kept, so there are never more than a scan found. A stopped scan answers for the copies
+    /// it got to and keeps everything as it was.
+    func groups(ofAppsAt urls: [URL]) -> [[String]] {
+        let before = lock.withLock { known }
+        var after: [String: (stamp: [Int64], groups: [String])] = [:]
+        var answers: [[String]] = []
+        for url in urls {
+            guard !Task.isCancelled else { return answers }
+            let stamp = Self.stamp(ofAppAt: url)
+            let groups: [String]
+            if let kept = before[url.path], kept.stamp == stamp {
+                groups = kept.groups
+            } else {
+                groups = autoreleasepool { self.read(url) }
+            }
+            after[url.path] = (stamp, groups)
+            answers.append(groups)
+        }
+        lock.withLock { known = after }
+        return answers
+    }
+
+    /// What changes when an app's signature can: an update replaces or rewrites its bundle, its
+    /// executables' folder, its Info.plist or its signature's seal (`CodeResources`). Each file's
+    /// inode, size, modification and status-change times; the status-change time moves on any
+    /// write, even one that keeps the old modification date. Not the bundle's own status-change
+    /// time, which also moves when macOS notes that the app was opened.
+    static func stamp(ofAppAt url: URL) -> [Int64] {
+        let parts: [(relative: String, withStatusTime: Bool)] = [
+            ("", false), ("Contents/MacOS", true), ("Contents/Info.plist", true), ("Contents/_CodeSignature/CodeResources", true)
+        ]
+        return parts.flatMap { part -> [Int64] in
+            var info = stat()
+            let path = part.relative.isEmpty ? url.path : url.appendingPathComponent(part.relative).path
+            guard lstat(path, &info) == 0 else { return [-1] }
+            var stamp = [Int64(bitPattern: UInt64(info.st_ino)), Int64(info.st_size),
+                         Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec)]
+            if part.withStatusTime { stamp += [Int64(info.st_ctimespec.tv_sec), Int64(info.st_ctimespec.tv_nsec)] }
+            return stamp
+        }
     }
 }

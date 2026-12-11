@@ -327,7 +327,8 @@ nonisolated enum ProjectBuildScanner {
 
         var candidates = conventionalFolders.map { home.appendingPathComponent($0, isDirectory: true) }
         candidates += xcodeProjects(home: home)
-        candidates += ProjectLeftoversScanner.recordedProjects(home: home).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        candidates += ProjectLeftoversScanner.recordedProjects(home: home, shared: context.shared)
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
 
         var seen = Set<String>()
         return candidates.compactMap { candidate in

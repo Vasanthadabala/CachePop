@@ -53,7 +53,7 @@ private struct DiskUsageBrowser: View {
     let onOpenSection: (AppSection) -> Void
 
     var body: some View {
-        // Sorted once per redraw: each of these used to sort the whole listing again.
+        // Sorted by the model when the listing changes; read once here.
         let entries = model.currentEntries
         let rows = entries.filter { ($0.bytes ?? .max) >= DiskUsagePolicy.minimumRowBytes }
         let smallEntries = entries.filter { ($0.bytes ?? .max) < DiskUsagePolicy.minimumRowBytes }

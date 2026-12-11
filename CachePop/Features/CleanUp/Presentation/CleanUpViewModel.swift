@@ -19,6 +19,7 @@ final class CleanUpViewModel {
         didSet {
             savedSelections = nil
             wholeItems = [:]
+            partItems = [:]
         }
     }
     /// Groups that have finished scanning, for the live scanning list.
@@ -41,7 +42,10 @@ final class CleanUpViewModel {
     }
     /// Missing means all entries when the parent is selected; an empty set selects none.
     private(set) var selectedEntryIDs: [String: Set<String>] = [:] {
-        didSet { savedSelections = nil }
+        didSet {
+            savedSelections = nil
+            partItems = [:]
+        }
     }
     /// `selections`, until something it depends on changes. The page reads it over a dozen times
     /// per tick, and with thousands of old logs ticked, building it each time took 100 ms.
@@ -50,10 +54,17 @@ final class CleanUpViewModel {
     /// row, tile and the page's bar read it on each redraw, and an item can hold tens of
     /// thousands of entries, such as old logs.
     @ObservationIgnored private var wholeItems: [String: WholeItem] = [:]
+    /// The same for an item ticked in part, until its ticks or the result change. Its row reads
+    /// it three times a redraw, and its category's row and dialog, the page's bar and Smart
+    /// Scan's tile once each: one tick in an item with tens of thousands of entries, such as old
+    /// logs, went through all of them about ten times.
+    @ObservationIgnored private var partItems: [String: WholeItem] = [:]
 
     private struct WholeItem {
         /// Each entry can be cleaned with the action.
         let supportsEveryEntry: Bool
+        /// How many can.
+        let count: Int
         /// The entries that can, together.
         let bytes: Int64
     }
@@ -224,30 +235,43 @@ final class CleanUpViewModel {
     func selectionState(for item: CleanupItem) -> SelectionState {
         guard isSelected(item) else { return .off }
         let actionID = action(for: item).id
-        guard selectedEntryIDs[item.id] != nil else {
+        guard let ids = selectedEntryIDs[item.id] else {
             return wholeItem(item, actionID: actionID).supportsEveryEntry ? .on : .mixed
         }
-        var count = 0
-        forEachSelectedEntry(of: item) { _ in count += 1 }
         // An item without entries of its own is its only entry.
-        return count == max(item.entries.count, 1) ? .on : .mixed
+        return partItem(item, ids: ids, actionID: actionID).count == max(item.entries.count, 1) ? .on : .mixed
     }
 
     private func wholeItem(_ item: CleanupItem, actionID: String) -> WholeItem {
         let key = item.id + "\n" + actionID
         if let known = wholeItems[key] { return known }
+        let whole = Self.measure(item, actionID: actionID) { _ in true }
+        wholeItems[key] = whole
+        return whole
+    }
+
+    /// What the entries in `ids`, the item's ticked ones, come to.
+    private func partItem(_ item: CleanupItem, ids: Set<String>, actionID: String) -> WholeItem {
+        let key = item.id + "\n" + actionID
+        if let known = partItems[key] { return known }
+        let part = Self.measure(item, actionID: actionID) { ids.contains($0.id) }
+        partItems[key] = part
+        return part
+    }
+
+    private static func measure(_ item: CleanupItem, actionID: String, including isChosen: (CleanupEntry) -> Bool) -> WholeItem {
         var supports = true
+        var count = 0
         var bytes: Int64 = 0
-        for entry in item.inspectionEntries {
+        for entry in item.inspectionEntries where isChosen(entry) {
             if entry.operations[actionID] != nil {
+                count += 1
                 bytes += entry.sizeBytes ?? 0
             } else {
                 supports = false
             }
         }
-        let whole = WholeItem(supportsEveryEntry: supports, bytes: bytes)
-        wholeItems[key] = whole
-        return whole
+        return WholeItem(supportsEveryEntry: supports, count: count, bytes: bytes)
     }
 
     /// The item with this ID in the result, found without copying every item into one list.
@@ -260,13 +284,14 @@ final class CleanUpViewModel {
 
     /// How many of the item's entries are selected.
     func selectedEntryCount(for item: CleanupItem) -> Int {
-        var count = 0
-        forEachSelectedEntry(of: item) { _ in count += 1 }
-        return count
+        guard isSelected(item) else { return 0 }
+        let actionID = action(for: item).id
+        guard let ids = selectedEntryIDs[item.id] else { return wholeItem(item, actionID: actionID).count }
+        return partItem(item, ids: ids, actionID: actionID).count
     }
 
-    /// The item's selected entries one by one, without copying them into a new list: the page
-    /// reads several figures per item on every change, and an item can hold tens of thousands.
+    /// The item's selected entries one by one, without copying them into a new list: an item can
+    /// hold tens of thousands.
     private func forEachSelectedEntry(of item: CleanupItem, _ body: (CleanupEntry) -> Void) {
         guard isSelected(item) else { return }
         let ids = selectedEntryIDs[item.id]
@@ -280,13 +305,6 @@ final class CleanUpViewModel {
         setSelected(item, selectionState(for: item) != .on)
     }
 
-    func selectedEntries(for item: CleanupItem) -> [CleanupEntry] {
-        guard isSelected(item) else { return [] }
-        let ids = selectedEntryIDs[item.id]
-        let actionID = action(for: item).id
-        return item.inspectionEntries.filter { (ids?.contains($0.id) ?? true) && $0.operations[actionID] != nil }
-    }
-
     func isSelected(_ entry: CleanupEntry, in item: CleanupItem) -> Bool {
         isSelected(item) && (selectedEntryIDs[item.id]?.contains(entry.id) ?? true)
     }
@@ -295,7 +313,10 @@ final class CleanUpViewModel {
         guard phase == .review, scannedItem(item.id)?.isBlocked == false,
               item.inspectionEntries.contains(where: { $0.id == entry.id }),
               entry.operations[action(for: item).id] != nil else { return }
-        var ids = Set(selectedEntries(for: item).map(\.id))
+        // In one pass: unticking one entry of an item ticked whole otherwise copied all of its
+        // entries, then their IDs, before hashing each.
+        var ids = Set<String>(minimumCapacity: selectedEntryIDs[item.id]?.count ?? item.entries.count)
+        forEachSelectedEntry(of: item) { ids.insert($0.id) }
         if selected { ids.insert(entry.id) } else { ids.remove(entry.id) }
         selectedEntryIDs[item.id] = ids
         if ids.isEmpty { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }
@@ -304,10 +325,9 @@ final class CleanUpViewModel {
     func selectedBytes(for item: CleanupItem) -> Int64 {
         guard isSelected(item) else { return 0 }
         if item.entries.isEmpty { return item.sizeBytes }
-        guard selectedEntryIDs[item.id] != nil else { return wholeItem(item, actionID: action(for: item).id).bytes }
-        var bytes: Int64 = 0
-        forEachSelectedEntry(of: item) { bytes += $0.sizeBytes ?? 0 }
-        return bytes
+        let actionID = action(for: item).id
+        guard let ids = selectedEntryIDs[item.id] else { return wholeItem(item, actionID: actionID).bytes }
+        return partItem(item, ids: ids, actionID: actionID).bytes
     }
 
     func action(for item: CleanupItem) -> CleanupAction {
