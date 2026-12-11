@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Observation
 import SwiftUI
 
@@ -11,6 +12,8 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
     private var values: [StatusMenuKind: String] = [:]
     private let popover = NSPopover()
     private var presented: StatusMenuKind?
+    /// Set on the popover only when it changes: the readings below run this again every second.
+    private var appliedAppearance: AppearanceMode?
     private var samplingClient: String?
     private var driveRefresh: Task<Void, Never>?
     private var localMouseMonitor: Any?
@@ -50,7 +53,11 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         withObservationTracking {
             // A status item's window follows the menu bar, not NSApp.appearance.
             // Set the popover's own appearance, including clearing it for System.
-            popover.appearance = model.settings.appearance.nsAppearance
+            let appearance = model.settings.appearance
+            if appliedAppearance != appearance {
+                appliedAppearance = appearance
+                popover.appearance = appearance.nsAppearance
+            }
             for kind in StatusMenuKind.all.reversed() {
                 let shown = model.settings[keyPath: kind.setting]
                 if shown, items[kind] == nil { insert(kind) }
@@ -85,10 +92,17 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         }
         if kind == .usage(.drive) {
             driveRefresh = Task { [weak self] in
+                let home = FileManager.default.homeDirectoryForCurrentUser
+                var lastFree: Int64?
                 while !Task.isCancelled {
-                    guard self != nil else { return }
-                    self?.model.refreshDisk()
-                    try? await Task.sleep(for: .seconds(30))
+                    let space = await DriveItemRefresh.fileSystemSpace(at: home)
+                    guard !Task.isCancelled, self != nil else { return }
+                    if DriveItemRefresh.isDue(free: space?.free, total: space?.total, lastFree: lastFree) {
+                        lastFree = space?.free
+                        // A reading under a minute old and still matching is used as it is.
+                        self?.model.refreshDisk(onlyIfChanged: true)
+                    }
+                    try? await Task.sleep(for: DriveItemRefresh.interval)
                 }
             }
         }
@@ -131,17 +145,20 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
 
     private func updateUsage(_ kind: UsageMenuKind) {
         guard let button = items[.usage(kind)]?.button else { return }
-        let battery = model.monitor.snapshot?.battery
+        // Only items that show a live reading look at it. Reading it for the Drive and Sensors
+        // items too ran all of this again on every reading, though neither label changes with it.
+        let snapshot = kind == .drive || kind == .sensors ? nil : model.monitor.snapshot
+        let battery = snapshot?.battery
         let value: String
         switch kind {
-        case .cpu: value = SystemMonitorViewModel.menuBarCPUUsage(model.monitor.snapshot) ?? "—"
-        case .gpu: value = MonitorFormat.percent(model.monitor.snapshot?.gpus.first?.utilization)
-        case .memory: value = SystemMonitorViewModel.menuBarMemoryUsage(model.monitor.snapshot) ?? "—"
+        case .cpu: value = SystemMonitorViewModel.menuBarCPUUsage(snapshot) ?? "—"
+        case .gpu: value = MonitorFormat.percent(snapshot?.gpus.first?.utilization)
+        case .memory: value = SystemMonitorViewModel.menuBarMemoryUsage(snapshot) ?? "—"
         case .drive: value = SystemMonitorViewModel.menuBarSSDUsage(model.disk) ?? "—"
         case .battery: value = battery.map { "\($0.percent)%" } ?? "—"
         case .sensors: value = "Sensors"
         case .network:
-            if let snapshot = model.monitor.snapshot, snapshot.hasNetworkReadings {
+            if let snapshot, snapshot.hasNetworkReadings {
                 value = "↑ \(SystemMonitorViewModel.rate(snapshot.network.outPerSecond))|↓ \(SystemMonitorViewModel.rate(snapshot.network.inPerSecond))"
             } else { value = "↑ —|↓ —" }
         }
@@ -204,7 +221,7 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         if popover.isShown {
             samplingClient = kind.client
             model.monitor.begin(kind.client)
-            if kind == .usage(.drive) { model.refreshDisk() }
+            if kind == .usage(.drive) { model.refreshDisk(onlyIfChanged: true) }
         }
         popover.contentViewController?.view.window?.makeKey()
         sender.highlight(true)
@@ -293,5 +310,40 @@ final class UsageMenuBarController: NSObject, NSPopoverDelegate {
         if let file = FileHandle(forWritingAtPath: path) { defer { try? file.close() }; file.seekToEndOfFile(); file.write(data) }
         else { try? data.write(to: URL(fileURLWithPath: path)) }
         #endif
+    }
+}
+
+/// When the Drive item reads its figure again. The figure counts purgeable space as free, and
+/// working that out takes macOS 5 to 17 ms of CPU time (in CachePop, and more in `deleted`); the
+/// file system's own free count takes microseconds. Every 30 seconds the item reads that quick
+/// count, and asks for the full figure only once it has moved by a tenth of a percent of the
+/// drive, or 256 MB on larger drives: the item shows whole percent. AppModel's own check
+/// (10 MB, a minute) would still read it about once a minute on an idle Mac. AppModel reads the
+/// full figure every 5 minutes anyway, for changes to the purgeable part alone.
+nonisolated enum DriveItemRefresh {
+    static let interval: Duration = .seconds(30)
+    static let largestThreshold: Int64 = 256 << 20
+
+    static func threshold(totalBytes: Int64) -> Int64 {
+        min(max(totalBytes / 1_000, 1), largestThreshold)
+    }
+
+    /// Whether to read the full figure. Always when the quick count is missing.
+    static func isDue(free: Int64?, total: Int64?, lastFree: Int64?) -> Bool {
+        guard let free, let total, total > 0, let lastFree else { return true }
+        return abs(free - lastFree) >= threshold(totalBytes: total)
+    }
+
+    /// The file system's free and total bytes. Off the main thread: a network home folder's
+    /// file system can take its time to answer.
+    @concurrent
+    static func fileSystemSpace(at url: URL) async -> (free: Int64, total: Int64)? {
+        var info = Darwin.statfs()
+        guard statfs(url.path, &info) == 0 else { return nil }
+        let block = Int64(info.f_bsize)
+        let free = Int64(clamping: info.f_bavail).multipliedReportingOverflow(by: block)
+        let total = Int64(clamping: info.f_blocks).multipliedReportingOverflow(by: block)
+        guard !free.overflow, !total.overflow else { return nil }
+        return (free.partialValue, total.partialValue)
     }
 }

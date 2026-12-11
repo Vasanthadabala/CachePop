@@ -59,6 +59,21 @@ nonisolated enum CleanupEntryBuilder {
         }
     }
 
+    /// One entry to delete each file a scanner has already measured, such as old logs, as
+    /// `entries(for:neverClean:)` would make them but without measuring every file again:
+    /// for tens of thousands of logs that took as long as finding them. The Never Clean list is
+    /// applied to these afterwards, as to any scanner's own entries.
+    static func deleting(_ files: [URL], sizes: [Int64], actionID: String,
+                         stamps: [String: FileStamp]) -> [CleanupEntry] {
+        sorted(zip(files, sizes).map { url, bytes in
+            // One string for the ID, the detail and the stamp's key.
+            let path = url.path
+            return CleanupEntry(id: path, title: url.lastPathComponent, detail: path, sizeBytes: bytes,
+                                operations: [actionID: .delete([url])], location: url,
+                                changeStamps: stamps[path].map { [path: $0] } ?? [:])
+        })
+    }
+
     private static func make(title: String, urls: [URL], operation: CleanupOperation,
                              actionID: String, neverClean: NeverCleanFolders, location: URL?,
                              measured: Int64? = nil,

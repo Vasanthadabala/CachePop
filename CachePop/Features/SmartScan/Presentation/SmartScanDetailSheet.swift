@@ -30,9 +30,14 @@ struct SmartScanDetailSheet: View {
                             PermissionPromptView(reason: "macOS keeps Safari's cache private, so CachePop can't see or clean it without access.",
                                                  showsDetails: false)
                         }
-                        list(items)
-                            // During and after a clean the ticks can't change, so they don't pretend to.
-                            .disabled(!scan.canChoose)
+                        SmartScanDetailList(model: model, items: items, expandedIDs: expandedIDs) { item in
+                            withAnimation(AppTheme.Motion.quick) {
+                                if expandedIDs.contains(item.id) { expandedIDs.remove(item.id) } else { expandedIDs.insert(item.id) }
+                            }
+                        }
+                        .equatable()
+                        // During and after a clean the ticks can't change, so they don't pretend to.
+                        .disabled(!scan.canChoose)
                     }
                     .padding(AppTheme.Spacing.l)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
@@ -74,20 +79,32 @@ struct SmartScanDetailSheet: View {
                 .keyboardShortcut(.cancelAction)
         }
     }
+}
 
-    /// One card: an item to a row, each with its entries under it when opened.
-    private func list(_ items: [CleanupItem]) -> some View {
+/// One card: an item to a row, each with its entries under it when opened. Redrawn only when
+/// what it lists changes. Its rows follow the ticks themselves, and the sheet measures its
+/// content as the list scrolls, which otherwise went through every listed entry again: an
+/// opened item can hold tens of thousands, such as old logs.
+struct SmartScanDetailList: View, Equatable {
+    let model: CleanUpViewModel
+    let items: [CleanupItem]
+    let expandedIDs: Set<String>
+    let onToggleEntries: (CleanupItem) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.items == rhs.items && lhs.expandedIDs == rhs.expandedIDs
+    }
+
+    var body: some View {
         let hasArrows = items.contains(where: \.listsEntries)
         // Rows without icons, like the entries under them.
         let inset = CleanupItemRow.titleInset(showsIcon: false)
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 if index > 0 { RowDivider(leadingInset: 0) }
                 let isExpanded = expandedIDs.contains(item.id)
                 CleanupItemRow(model: model, item: item, isExpanded: isExpanded, reservesArrow: hasArrows && items.count > 1, showsIcon: false) {
-                    withAnimation(AppTheme.Motion.quick) {
-                        if isExpanded { expandedIDs.remove(item.id) } else { expandedIDs.insert(item.id) }
-                    }
+                    onToggleEntries(item)
                 }
                 if isExpanded, item.listsEntries {
                     // Only the lines on screen are built: old logs can number thousands.

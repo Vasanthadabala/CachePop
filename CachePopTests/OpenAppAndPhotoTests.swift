@@ -267,7 +267,7 @@ struct PhotoAnalysisTests {
         try writePhoto(fixture.url("Downloads/icon.jpg"), width: 300, height: 300)
         try writePhoto(fixture.url("Documents/app/node_modules/sample.jpg"), width: 800, height: 600)
 
-        let candidates = PhotoScanner.fileCandidates(in: PhotoScanner.photoFolders(home: fixture.home))
+        let candidates = PhotoScanner.fileCandidatesAndUnreadable(in: PhotoScanner.photoFolders(home: fixture.home)).candidates
 
         #expect(candidates.map(\.name) == ["trip.jpg"])
         #expect(candidates.first?.date == ISO8601DateFormatter().date(from: "2026-07-14T13:02:05Z").map { date in

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import Synchronization
 import SwiftUI
 
 /// Drives Disk Usage: the whole-disk overview, then any folder the user opens.
@@ -12,9 +13,20 @@ final class DiskUsageViewModel {
     /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
     /// The folders opened so far; empty means the overview.
-    private(set) var path: [URL] = []
-    /// Measured contents, by folder path.
-    private(set) var listings: [String: [UsageEntry]] = [:]
+    private(set) var path: [URL] = [] {
+        didSet { showListings() }
+    }
+    /// Measured contents, by folder path. The page reads `currentEntries` and `overviewEntries`,
+    /// so a folder measuring out of sight doesn't redraw the one on screen, or the sidebar.
+    private(set) var listings: [String: [UsageEntry]] = [:] {
+        didSet { showListings() }
+    }
+    /// The folder on screen, largest first: sorted when its listing changes, not on each read.
+    private(set) var currentEntries: [UsageEntry] = []
+    /// The overview's listing: home folder contents plus Applications.
+    private(set) var overviewEntries: [UsageEntry] = []
+    /// The listing `currentEntries` was sorted from.
+    @ObservationIgnored private var shownListing: [UsageEntry] = []
     /// Folders still being measured.
     private(set) var measuringFolders: Set<String> = []
 
@@ -41,15 +53,22 @@ final class DiskUsageViewModel {
     static let overviewKey = "overview"
 
     var currentKey: String { path.last?.path ?? Self.overviewKey }
-    var currentEntries: [UsageEntry] {
-        (listings[currentKey] ?? []).sorted { ($0.bytes ?? -1) > ($1.bytes ?? -1) }
-    }
     var isMeasuringCurrent: Bool { measuringFolders.contains(currentKey) }
 
-    var overviewEntries: [UsageEntry] { listings[Self.overviewKey] ?? [] }
     var applicationsBytes: Int64 { overviewEntries.first { $0.url == applications }?.bytes ?? 0 }
     var homeBytes: Int64 { overviewEntries.filter { $0.url != applications }.reduce(0) { $0 + ($1.bytes ?? 0) } }
-    var hasUnreadableParts: Bool { (listings[currentKey] ?? []).contains(where: \.hasUnreadableParts) }
+    var hasUnreadableParts: Bool { currentEntries.contains(where: \.hasUnreadableParts) }
+
+    /// Copies what the page shows out of `listings` when it changed. A listing that didn't change
+    /// is the same array, which compares equal at once.
+    private func showListings() {
+        let overview = listings[Self.overviewKey] ?? []
+        if overview != overviewEntries { overviewEntries = overview }
+        let current = listings[currentKey] ?? []
+        guard current != shownListing else { return }
+        shownListing = current
+        currentEntries = current.sorted { ($0.bytes ?? -1) > ($1.bytes ?? -1) }
+    }
 
     // MARK: Actions
 
@@ -162,27 +181,21 @@ final class DiskUsageViewModel {
             guard !Task.isCancelled else { return }
             self?.listings[key] = entries
             let pending = PendingSizes(entries)
-            // Sizes that arrive between updates are shown soon after, rather than waiting for the
-            // next folder to finish, which can take minutes.
-            let flush = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: PendingSizes.interval) } catch { return }
-                    if pending.isDue { self?.apply(pending, to: key) }
-                }
-            }
             await withTaskCancellationHandler {
                 await measurer.measure(entries) { [weak self] measured in
-                    await MainActor.run { [weak self] in
-                        // A cancelled pass (Measure Again) must not write into the new listing.
-                        guard !Task.isCancelled else { return }
-                        pending.add(measured)
-                        if pending.isDue { self?.apply(pending, to: key) }
+                    // Off the main actor, once per entry. Sizes that arrive between updates are
+                    // shown soon after, rather than waiting for the next folder to finish, which
+                    // can take minutes; nothing wakes the main actor until there's one to show.
+                    guard let delay = pending.add(measured) else { return }
+                    Task { @MainActor [weak self] in
+                        if delay > .zero { try? await Task.sleep(for: delay) }
+                        self?.apply(pending, to: key)
                     }
                 }
             } onCancel: {
-                flush.cancel()
+                // A cancelled pass (Measure Again) must not write into the new listing.
+                pending.cancel()
             }
-            flush.cancel()
             guard let self, !Task.isCancelled else { return }
             self.apply(pending, to: key)
             self.measuringFolders.remove(key)
@@ -207,11 +220,22 @@ final class DiskUsageViewModel {
 
 /// Sizes measured but not shown yet. Updating per entry copied, re-sorted and redrew a folder's
 /// whole list once for each of its items; batching updates it a few times a second instead.
-private final class PendingSizes {
+///
+/// Filled off the main actor as entries are measured. `add` asks for one update at a time, so
+/// the main actor hears of a batch when it's due, and not at all while nothing is measured: it
+/// used to check 6.7 times a second for as long as a folder was measuring.
+nonisolated final class PendingSizes: Sendable {
     /// Where each entry sits in the listing.
     let positions: [String: Int]
-    private var measured: [UsageEntry] = []
-    private var lastTaken = ContinuousClock.now
+    private let state = Mutex(State())
+
+    nonisolated private struct State {
+        var measured: [UsageEntry] = []
+        var lastTaken = ContinuousClock.now
+        /// An update has been asked for and hasn't taken the batch yet.
+        var isUpdateDue = false
+        var isCancelled = false
+    }
 
     init(_ entries: [UsageEntry]) {
         positions = Dictionary(entries.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -219,17 +243,34 @@ private final class PendingSizes {
 
     static let interval: Duration = .milliseconds(150)
 
-    var isDue: Bool { !measured.isEmpty && ContinuousClock.now - lastTaken >= Self.interval }
-
-    func add(_ entry: UsageEntry) {
-        measured.append(entry)
+    /// Adds a measured entry. Returns how long to wait before updating the list when an update
+    /// is to be asked for; nil when one already has been, or the pass was cancelled.
+    func add(_ entry: UsageEntry) -> Duration? {
+        state.withLock { state in
+            guard !state.isCancelled else { return nil }
+            state.measured.append(entry)
+            guard !state.isUpdateDue else { return nil }
+            state.isUpdateDue = true
+            let waited = ContinuousClock.now - state.lastTaken
+            return waited >= Self.interval ? .zero : Self.interval - waited
+        }
     }
 
+    /// The sizes measured since the last update; none once the pass is cancelled.
     func take() -> [UsageEntry] {
-        defer {
-            measured = []
-            lastTaken = .now
+        state.withLock { state in
+            let measured = state.isCancelled ? [] : state.measured
+            state.measured = []
+            state.isUpdateDue = false
+            state.lastTaken = .now
+            return measured
         }
-        return measured
+    }
+
+    func cancel() {
+        state.withLock { state in
+            state.isCancelled = true
+            state.measured = []
+        }
     }
 }

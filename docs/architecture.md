@@ -73,10 +73,12 @@ Monitoring runs all day, so small costs add up:
 - **Keep the sampler's work when its loop restarts.** Opening a popup or changing page starts a new reading loop. Call `cancelPendingReadings` only when readings stop, or popups open with empty lists. Keep the IOReport subscription too, since making a new one takes over 250 ms of CPU time.
 - **Read the power log only after a gap.** Printing it takes `pmset` about 5 seconds of CPU time.
 - **Read what nobody sees only now and then.** While nothing shows them, IOReport, temperatures and the GPU process list are read every 5 seconds, recent enough for a popup's first reading; the fan heat check, the temperature item and recordings still read temperatures every second. Save stored histories at most every 5 minutes, and when their readings stop or CachePop quits.
+- **Don't block Swift's shared threads.** They are one per core and run the sampler and the fan heat check too. Long folder walks and image decodes go on a dispatch queue or through a limit, as `DiskUsageScanner`'s walk queue and `PhotoThumbnails`' decode slots do.
+- **Read a figure only as often as it's shown.** Coming back to CachePop and the Drive item check free space with `statfs` first (`AppModel.refreshDisk(onlyIfChanged:)`) and ask for the purgeable-aware figure only when it moved; volumes are read only while System Monitor shows them.
 - **Pause what nobody can see.** While the displays sleep or another user's session is in front, only the fan heat check and a recording keep sampling.
 - **Each view releases only what it requested.** Keep that in the view's own state. Shared state, such as the open page, may have changed before the view disappears.
 
-Work out totals for long lists when their data changes, not each time a view reads them, as `LargeFilesViewModel.selection` does.
+Work out totals for long lists when their data changes, not each time a view reads them, as `LargeFilesViewModel.selection` does. Data several Clean Up scanners need (installed apps, a project's recorded folder, Codex's thread list) is read once per scan through `ScanContext.shared`; app signatures are kept between scans (`AppGroupSignatures`) and read again only when their bundle changes.
 
 ## Administrator passwords
 

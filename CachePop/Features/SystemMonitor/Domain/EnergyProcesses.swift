@@ -39,8 +39,11 @@ nonisolated struct MonitorReadRequest: Sendable {
     /// Something on screen, or the fan heat check, uses temperatures each second. Otherwise they're
     /// read every `backgroundInterval` and the last reading is reused in between.
     var temperatures = true
-    /// Volumes and drive health, which only the Drive popup and System Monitor show.
+    /// Drive health, which only the Drive popup and System Monitor show.
     var environment = true
+    /// The mounted volumes too, which only System Monitor shows. Each one's free space asks macOS
+    /// what's purgeable, about 5 ms of CPU time a volume.
+    var volumes = true
     /// How often to start the commands behind the process and energy lists. Each launch costs far
     /// more than every other reading, so they run less often while nobody can see their lists.
     var processInterval: Duration = Self.visibleProcessInterval

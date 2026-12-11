@@ -70,7 +70,7 @@ struct HardwareMonitoringTests {
 
     @Test func slowDriveMetadataCannotBlockLiveReadingsOrSpawnDuplicateJobs() async throws {
         let source = HeldEnvironment()
-        let sampler = SystemSampler(batteryHealthSource: { nil }, environmentSource: { await source.read() })
+        let sampler = SystemSampler(batteryHealthSource: { nil }, environmentSource: { _ in await source.read() })
         _ = await sampler.sample(includeProcesses: false, includeDetails: false)
         #expect(await source.calls == 0)
         _ = await sampler.sample(includeProcesses: false, includeDetails: true)

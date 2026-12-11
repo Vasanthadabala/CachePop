@@ -15,6 +15,8 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
     var keepsLinesContaining: String?
     /// Below `.default`, the tool gives way to whatever the user is doing.
     var qualityOfService: QualityOfService = .default
+    /// Told each time the reader goes to sleep waiting for the tool. For tests.
+    var onWait: (@Sendable () -> Void)?
 
     func run(_ command: ToolCommand, timeout: TimeInterval) async throws -> CommandOutput {
         let running = RunningProcess()
@@ -30,6 +32,7 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
         let outputLimit = max(1, maximumOutputBytes)
         let lineText = keepsLinesContaining
         let qualityOfService = qualityOfService
+        let onWait = onWait
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 func execute() throws -> CommandOutput {
@@ -76,7 +79,7 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
                         process: process, stdout: outPipe.fileHandleForReading.fileDescriptor,
                         stderr: errPipe.fileHandleForReading.fileDescriptor, deadline: deadline,
                         finished: finished, running: running, outputLimit: outputLimit,
-                        filter: lineText.flatMap(LineFilter.init)
+                        filter: lineText.flatMap(LineFilter.init), onWait: onWait
                     )
                 }
                 // Finish closing pipes and reaping the child before callers can launch another.
@@ -87,37 +90,55 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
 
     /// One bounded reader owns both nonblocking descriptors. Closing them on return
     /// releases all reader resources even if a grandchild keeps its pipe ends open.
+    ///
+    /// While the tool's output is open, the reader sleeps until output arrives, the output closes,
+    /// the run is stopped or the deadline passes. It used to wake every 100 ms to look for a stop:
+    /// 9,000 wakeups for a password prompt left open 15 minutes, and 10 a second for any tool.
     private static func collect(
         process: Process, stdout: Int32, stderr: Int32, deadline: DispatchTime,
-        finished: DispatchSemaphore, running: RunningProcess, outputLimit: Int, filter: LineFilter?
+        finished: DispatchSemaphore, running: RunningProcess, outputLimit: Int, filter: LineFilter?,
+        onWait: (@Sendable () -> Void)? = nil
     ) throws -> CommandOutput {
         var filter = filter
-        var streams = [pollfd(fd: stdout, events: Int16(POLLIN), revents: 0),
-                       pollfd(fd: stderr, events: Int16(POLLIN), revents: 0)]
-        for stream in streams {
-            let flags = fcntl(stream.fd, F_GETFL)
-            guard flags >= 0, fcntl(stream.fd, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+        for descriptor in [stdout, stderr] {
+            let flags = fcntl(descriptor, F_GETFL)
+            guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0 else {
                 throw CommandError.outputReadFailed(errno)
             }
         }
+        // The tool's two outputs, then the pipe `RunningProcess.stop()` writes to, so a stop
+        // wakes the reader at once even when a grandchild keeps the outputs open. `poll` skips a
+        // negative descriptor.
+        let outputs = 0..<2
+        var streams = [pollfd(fd: stdout, events: Int16(POLLIN), revents: 0),
+                       pollfd(fd: stderr, events: Int16(POLLIN), revents: 0),
+                       pollfd(fd: running.wakeDescriptor, events: Int16(POLLIN), revents: 0)]
+        // Without that pipe (no descriptor was free), look for a stop every 100 ms as before.
+        let longestWait: UInt64 = running.wakeDescriptor >= 0 ? UInt64(Int32.max) : 100
         var output = [Data(), Data()]
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             if running.wasStopped { throw CancellationError() }
-            if streams.allSatisfy({ $0.fd < 0 }), !process.isRunning { break }
+            let outputsClosed = outputs.allSatisfy { streams[$0].fd < 0 }
+            if outputsClosed, !process.isRunning { break }
             let now = DispatchTime.now().uptimeNanoseconds
             guard now < deadline.uptimeNanoseconds else { throw CommandError.timedOut }
-            let wait = Int32(min(max((deadline.uptimeNanoseconds - now) / 1_000_000, 1), 100))
-            if streams.allSatisfy({ $0.fd < 0 }) {
-                _ = finished.wait(timeout: .now() + .milliseconds(Int(wait)))
+            let remaining = max((deadline.uptimeNanoseconds - now) / 1_000_000, 1)
+            onWait?()
+            if outputsClosed {
+                // Closed its output but not exited yet: a moment, as it exits.
+                _ = finished.wait(timeout: .now() + .milliseconds(Int(min(remaining, 100))))
                 continue
             }
-            let ready = poll(&streams, nfds_t(streams.count), wait)
+            let ready = poll(&streams, nfds_t(streams.count), Int32(min(remaining, longestWait)))
             if ready < 0 {
                 if errno == EINTR { continue }
                 throw CommandError.outputReadFailed(errno)
             }
-            for index in streams.indices where streams[index].fd >= 0 && streams[index].revents != 0 {
+            // Only `stop()` writes to it, and the check at the top then ends the run. Emptied
+            // anyway, so it can never keep the reader awake.
+            if streams[2].revents != 0, !running.wasStopped { running.drainWakeups() }
+            for index in outputs where streams[index].fd >= 0 && streams[index].revents != 0 {
                 let count = buffer.withUnsafeMutableBytes { bytes in
                     Darwin.read(streams[index].fd, bytes.baseAddress!, bytes.count)
                 }
@@ -187,6 +208,30 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
         private let lock = NSLock()
         private var process: Process?
         private var cancelled = false
+        /// The read end of a pipe `stop()` writes to, which the reader waits on with the tool's
+        /// output. -1 when no pipe could be made. Both ends close when this object goes, so they
+        /// stay open for as long as anything can call `stop()`.
+        let wakeDescriptor: Int32
+        private let wakeWriter: Int32
+
+        init() {
+            var ends: [Int32] = [-1, -1]
+            if Darwin.pipe(&ends) == 0 {
+                for end in ends {
+                    _ = fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK)
+                    _ = fcntl(end, F_SETFD, FD_CLOEXEC)
+                }
+            } else {
+                ends = [-1, -1]
+            }
+            wakeDescriptor = ends[0]
+            wakeWriter = ends[1]
+        }
+
+        deinit {
+            if wakeDescriptor >= 0 { Darwin.close(wakeDescriptor) }
+            if wakeWriter >= 0 { Darwin.close(wakeWriter) }
+        }
 
         /// Records the launched tool, stopping it at once if cancellation came first.
         func started(_ process: Process) {
@@ -200,7 +245,17 @@ nonisolated struct ProcessCommandRunner: CommandRunning {
             lock.withLock {
                 cancelled = true
                 terminate()
+                guard wakeWriter >= 0 else { return }
+                var byte: UInt8 = 1
+                _ = Darwin.write(wakeWriter, &byte, 1)
             }
+        }
+
+        /// Empties the wake pipe.
+        func drainWakeups() {
+            guard wakeDescriptor >= 0 else { return }
+            var bytes = [UInt8](repeating: 0, count: 16)
+            while Darwin.read(wakeDescriptor, &bytes, 16) > 0 {}
         }
 
         /// True when the tool was terminated because of cancellation.

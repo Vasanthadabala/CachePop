@@ -127,12 +127,16 @@ final class AppModel {
 
     private let diskURL: URL
     private let diskReader: @Sendable (URL) async -> DiskInfo
+    /// Free space without purgeable space: a quick figure, for telling whether the disk changed.
+    private let freeSpaceProbe: @Sendable (URL) async -> Int64?
     private let notifications: any NotificationPosting
     private var lowSpaceRule: LowSpaceRule
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var diskReadTask: Task<Void, Never>?
     @ObservationIgnored private var diskRefreshPending = false
+    /// When free space was last read in full, and the quick figure just before.
+    @ObservationIgnored private var lastDiskReading: DiskReadingMark?
     @ObservationIgnored private var memoryTrimTask: Task<Void, Never>?
     @ObservationIgnored private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
 
@@ -145,12 +149,14 @@ final class AppModel {
         fanSource: (@Sendable () -> [FanSample])? = nil,
         startupControl: (any StartupControlling)? = nil,
         maintenanceRunner: (any MaintenanceRunning)? = nil,
-        diskReader: @escaping @Sendable (URL) async -> DiskInfo = { await SystemInfoService.readDisk(for: $0) }
+        diskReader: @escaping @Sendable (URL) async -> DiskInfo = { await SystemInfoService.readDisk(for: $0) },
+        freeSpaceProbe: @escaping @Sendable (URL) async -> Int64? = { await SystemInfoService.readQuickFreeSpace(for: $0) }
     ) {
         let settings = settings ?? AppSettings()
         let usesLiveHome = environment.home.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         diskURL = environment.home
         self.diskReader = diskReader
+        self.freeSpaceProbe = freeSpaceProbe
         self.settings = settings
         lowSpaceRule = settings.savedLowSpaceRule
         self.history = history ?? CleanHistory()
@@ -247,26 +253,64 @@ final class AppModel {
     /// Reads free space off the main thread: the important-usage figure asks macOS how much is
     /// purgeable, which can stall (most of all right after a big clean). Concurrent requests
     /// share one read, with at most one follow-up, rather than spawning uncancellable IO jobs.
-    func refreshDisk() {
+    ///
+    /// `onlyIfChanged` is for coming back to CachePop, which happens far more often than the disk
+    /// changes: it reads again only once the quick free figure has moved by an amount the figure
+    /// would show, or the last reading is a minute old. Each full reading takes about 18 ms of
+    /// CPU (30 ms in all), and the figure is never quite the same twice (it drifts by a megabyte
+    /// or so every few seconds), so each one also redrew the sidebar's disk card and the page
+    /// showing the disk.
+    func refreshDisk(onlyIfChanged: Bool = false) {
         guard diskReadTask == nil else {
-            diskRefreshPending = true
+            // The reading under way answers a check for changes. A full request gets one more.
+            if !onlyIfChanged { diskRefreshPending = true }
             return
         }
         let url = diskURL
-        diskReadTask = Task { [weak self, diskReader] in
-            let reading = await diskReader(url)
+        let previous = onlyIfChanged ? lastDiskReading : nil
+        diskReadTask = Task { [weak self, diskReader, freeSpaceProbe] in
+            let probe = await freeSpaceProbe(url)
+            let unchanged = previous.map { Self.diskUnchanged(since: $0, probe: probe, now: Date()) } ?? false
+            var reading: DiskInfo?
+            if !unchanged { reading = await diskReader(url) }
             guard let self else { return }
             self.diskReadTask = nil
             guard !Task.isCancelled else { return }
-            // Publish only a change, so an activation with nothing new redraws nothing.
-            if reading != self.disk { self.disk = reading }
-            self.checkLowSpace()
+            if let reading {
+                if reading.totalBytes > 0 { self.lastDiskReading = DiskReadingMark(date: Date(), probe: probe) }
+                // Publish only a change, so a reading with nothing new redraws nothing.
+                if reading != self.disk { self.disk = reading }
+                self.checkLowSpace()
+            }
             if self.diskRefreshPending {
                 self.diskRefreshPending = false
                 self.refreshDisk()
             }
         }
     }
+
+    /// A full reading of free space, and the quick figure read just before it.
+    nonisolated struct DiskReadingMark: Equatable, Sendable {
+        let date: Date
+        let probe: Int64?
+    }
+
+    /// Free space may be read again after this long, even with the quick figure unchanged: the
+    /// purgeable part can change on its own.
+    nonisolated static let diskRecheckInterval: TimeInterval = 60
+    /// The smallest change the free-space figure shows: two decimals of a gigabyte.
+    nonisolated static let diskChangeThreshold: Int64 = 10_000_000
+
+    /// Whether the reading `mark` still stands: recent, and the quick free figure has moved by
+    /// less than the figure shows. Without a quick figure, it never does.
+    nonisolated static func diskUnchanged(since mark: DiskReadingMark, probe: Int64?, now: Date) -> Bool {
+        guard let probe, let before = mark.probe else { return false }
+        let age = now.timeIntervalSince(mark.date)
+        return age >= 0 && age < diskRecheckInterval && abs(probe - before) < diskChangeThreshold
+    }
+
+    /// Whether a reading of free space is under way. For tests.
+    var isReadingDisk: Bool { diskReadTask != nil }
 
     /// APFS keeps handing space back for a little while after big deletions.
     func refreshDiskWhileSettling() {
@@ -284,7 +328,8 @@ final class AppModel {
     /// Re-reads free space every few minutes while CachePop runs, for the menu bar and alerts.
     func startMonitoring() {
         guard monitorTask == nil else { return }
-        refreshDisk()
+        // At launch the window asks too: one reading answers both.
+        refreshDisk(onlyIfChanged: true)
         monitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))

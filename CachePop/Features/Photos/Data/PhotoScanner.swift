@@ -182,13 +182,9 @@ nonisolated enum PhotoScanner {
     // MARK: Folders
 
     /// Camera photos in `folders`: image files with a camera's EXIF data, at least
-    /// `minimumSide` across. Screenshots, icons and downloaded graphics have none.
-    static func fileCandidates(in folders: [URL], skipping: [URL] = []) -> [Candidate] {
-        fileCandidatesAndUnreadable(in: folders, skipping: skipping).candidates
-    }
-
-    /// The same, with how many folders or files couldn't be read (a folder whose access was
-    /// declined, for one). A folder that doesn't exist has nothing to check and isn't counted.
+    /// `minimumSide` across. Screenshots, icons and downloaded graphics have none. Also says how
+    /// many folders or files couldn't be read (a folder whose access was declined, for one). A
+    /// folder that doesn't exist has nothing to check and isn't counted.
     static func fileCandidatesAndUnreadable(in folders: [URL], skipping: [URL] = []) -> (candidates: [Candidate], unreadable: Int) {
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey, .isDirectoryKey, .fileSizeKey, .totalFileAllocatedSizeKey, .creationDateKey
@@ -394,12 +390,23 @@ nonisolated enum PhotoThumbnails {
         return cache
     }()
 
+    /// Thumbnails decoded at once, as many as the scan measures. Each decode is a synchronous
+    /// ImageIO or Photos call that holds one of Swift's shared threads (one per core) until it
+    /// ends, and a grid appearing asks for one per tile: every shared thread could be decoding
+    /// at once, while the menu bar's readings and anything else awaited stood still. The rest
+    /// wait without holding a thread.
+    static let decodes = DecodeSlots(PhotoScanner.width)
+
     @concurrent
     static func load(_ photo: AnalyzedPhoto, side: Int) async -> Box? {
         guard !Task.isCancelled else { return nil }
         let generation = revision.withLock { $0 }
         let key = "\(generation)#\(photo.id)#\(side)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
+        // A tile scrolled away while it waited stops waiting, and nothing is decoded for it.
+        guard await decodes.acquire() else { return nil }
+        defer { decodes.release() }
+        guard !Task.isCancelled else { return nil }
         let image: CGImage? = switch photo.location {
         case .file(let url): PhotoScanner.fileImage(url, side: side)
         case .library(let identifier): PhotoScanner.libraryImage(identifier: identifier, side: side)
@@ -415,6 +422,83 @@ nonisolated enum PhotoThumbnails {
 
     static func clear() {
         revision.withLock { $0 &+= 1; cache.removeAllObjects() }
+    }
+}
+
+/// Lets a set number of callers in at once. The others wait in order, suspended rather than
+/// holding a thread, and one whose task is cancelled stops waiting.
+nonisolated final class DecodeSlots: Sendable {
+    nonisolated private struct State {
+        var free: Int
+        var lastTicket = 0
+        /// Callers waiting for a slot, first come first served.
+        var waiting: [(ticket: Int, continuation: CheckedContinuation<Bool, Never>)] = []
+        /// Callers cancelled before they began to wait.
+        var cancelledEarly: Set<Int> = []
+        /// Callers that got a slot or began to wait, until `acquire` returns.
+        var entered: Set<Int> = []
+    }
+
+    private let state: Mutex<State>
+    let count: Int
+
+    init(_ count: Int) {
+        self.count = max(count, 1)
+        state = Mutex(State(free: max(count, 1)))
+    }
+
+    /// Callers holding a slot.
+    var inUse: Int { state.withLock { count - $0.free } }
+    /// Callers waiting for one.
+    var waitingCount: Int { state.withLock { $0.waiting.count } }
+
+    /// Waits for a free slot. True once the caller holds one, and must `release` it; false when
+    /// its task was cancelled first, and it holds none.
+    func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let ticket = state.withLock { state in
+            state.lastTicket += 1
+            return state.lastTicket
+        }
+        let acquired = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let answer: Bool? = state.withLock { state in
+                    if state.cancelledEarly.remove(ticket) != nil { return false }
+                    state.entered.insert(ticket)
+                    if state.free > 0 {
+                        state.free -= 1
+                        return true
+                    }
+                    state.waiting.append((ticket, continuation))
+                    return nil
+                }
+                if let answer { continuation.resume(returning: answer) }
+            }
+        } onCancel: {
+            let waiter: CheckedContinuation<Bool, Never>? = state.withLock { state in
+                if let index = state.waiting.firstIndex(where: { $0.ticket == ticket }) {
+                    return state.waiting.remove(at: index).continuation
+                }
+                // Not waiting yet: it stops when it begins. Holding a slot already: nothing to do.
+                if !state.entered.contains(ticket) { state.cancelledEarly.insert(ticket) }
+                return nil
+            }
+            waiter?.resume(returning: false)
+        }
+        state.withLock { _ = $0.entered.remove(ticket) }
+        return acquired
+    }
+
+    /// Hands the slot to the first caller waiting, or frees it.
+    func release() {
+        let next: CheckedContinuation<Bool, Never>? = state.withLock { state in
+            guard !state.waiting.isEmpty else {
+                state.free = min(state.free + 1, count)
+                return nil
+            }
+            return state.waiting.removeFirst().continuation
+        }
+        next?.resume(returning: true)
     }
 }
 

@@ -28,6 +28,18 @@ nonisolated enum SystemInfoService {
         )
     }
 
+    /// Free space without the purgeable part, which macOS keeps to hand without working anything
+    /// out: a few hundredths of a millisecond, where the important-usage figure above takes about
+    /// 30. For telling whether the disk has changed since that figure was read. nil when it can't
+    /// be read.
+    @concurrent
+    static func readQuickFreeSpace(for url: URL) async -> Int64? {
+        guard !Task.isCancelled else { return nil }
+        // Resource values are cached per URL instance; a fresh URL forces a new read.
+        let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return values?.volumeAvailableCapacity.map(Int64.init)
+    }
+
     static func openLoginItemsSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") else { return }
         NSWorkspace.shared.open(url)

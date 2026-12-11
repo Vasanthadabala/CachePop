@@ -11,7 +11,11 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
     private var visibility: NSKeyValueObservation?
     private let content = FanStatusContent()
     private var shownReading: String?
+    /// The speed the text shows. It moves only when the fans' speed really changes.
+    private var shownRPM: Double?
     private let popover = NSPopover()
+    /// Set on the popover only when it changes: the readings below run this again every second.
+    private var appliedAppearance: AppearanceMode?
     private var accessibilityObserver: NSObjectProtocol?
 
     init(model: AppModel) {
@@ -43,11 +47,16 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
 
     private func trackReadings() {
         withObservationTracking {
-            popover.appearance = model.settings.appearance.nsAppearance
+            let appearance = model.settings.appearance
+            if appliedAppearance != appearance {
+                appliedAppearance = appearance
+                popover.appearance = appearance.nsAppearance
+            }
             let shown = model.settings.menuBarShowsFanSpeed
-            _ = model.monitor.snapshot?.fans
             if shown, item == nil { insert() }
             if !shown, item != nil { remove() }
+            // Reads the fans only while the item is there. Hidden, it used to read them anyway,
+            // and so ran all of this again on every reading with nothing to show.
             updateReading()
         } onChange: { [weak self] in
             guard let self else { return }
@@ -86,17 +95,23 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
         shownReading = nil
+        shownRPM = nil
         content.rotor.update(rpm: 0, reduceMotion: true)
         model.monitor.end(SystemMonitorViewModel.menuBarClient)
     }
 
     private func updateReading() {
         guard let item, let button = item.button else { return }
-        let rpm = model.monitor.snapshot?.fans.map(\.rpm).max() ?? 0
-        let value = SystemMonitorViewModel.menuBarFanSpeed(model.monitor.snapshot) ?? "—"
+        let fastest = model.monitor.snapshot?.fans.map(\.rpm).max()
+        let rpm = fastest ?? 0
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         content.rotor.update(rpm: rpm, reduceMotion: reduceMotion)
-        // The rest only on a change: setting a tooltip again also hides the one on screen.
+        // The rest only on a change: setting a tooltip again also hides the one on screen. A
+        // spinning fan's reading moves by a few rpm every second, which redrew the item and hid
+        // its tooltip each second.
+        guard shownReading == nil || FanSpeedText.changes(from: shownRPM, to: fastest) else { return }
+        shownRPM = fastest
+        let value = fastest.map(SystemMonitorViewModel.menuBarFanSpeed(rpm:)) ?? "—"
         guard shownReading != value else { return }
         shownReading = value
         content.reading.stringValue = value
@@ -158,6 +173,17 @@ final class FanStatusContent: NSView {
         let height = reading.intrinsicContentSize.height
         reading.frame = NSRect(x: 26, y: (bounds.height - height) / 2,
                                width: max(bounds.width - 30, 0), height: height)
+    }
+}
+
+enum FanSpeedText {
+    /// Whether the menu bar's speed should go from `shown` to `reading`: when the fans start,
+    /// stop, appear or go away, and otherwise once the speed moves by 1%, at least 10 rpm. The
+    /// popup still shows each reading.
+    static func changes(from shown: Double?, to reading: Double?) -> Bool {
+        guard let shown, let reading else { return shown != reading }
+        if (shown > 0) != (reading > 0) { return true }
+        return abs(reading - shown) >= max(shown * 0.01, 10)
     }
 }
 

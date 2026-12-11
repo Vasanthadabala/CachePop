@@ -11,8 +11,9 @@ nonisolated struct MonitorDemand {
     let processView: Bool
     let preloadsProcesses: Bool
     let network: Bool
-    /// Temperatures are used each second: on screen, by the temperature item, a recording or the
-    /// fan heat check. Menu bar items that show none read them only now and then.
+    /// Temperatures are used each second: in a popup or System Monitor, by the temperature item,
+    /// a recording or the fan heat check. Menu bar items that show none, and the main window on
+    /// other pages, read them only now and then.
     let temperatures: Bool
 
     /// `presentable` is false while the displays sleep or another user's session is in front:
@@ -34,7 +35,10 @@ nonisolated struct MonitorDemand {
         network = details || !clients.isDisjoint(with: ["networkMenu", "networkMenuBar"])
         sampling = popup || preloadsProcesses || network || !clients.isDisjoint(with: ["fans", "recording", "menuBar", "driveMenuBar", "gpuMenuBar", "batteryMenuBar", "sensorMenuBar", "sensorsMenuBar"])
             || (visibleWindow && !clients.isEmpty)
-        temperatures = popup || (visibleWindow && !clients.isEmpty)
+        // Elsewhere in the window, only the sidebar's tooltip shows one, the chip's in whole
+        // degrees, and a reading a few seconds old does for it. Reading every sensor each second
+        // for it took dozens of HID and SMC calls a second while the window was open on any page.
+        temperatures = popup || (clients.contains("monitorDetails") && visibleMainWindow)
             || !clients.isDisjoint(with: ["fans", "recording", "sensorMenuBar"])
     }
 }
@@ -87,6 +91,9 @@ final class SystemMonitorViewModel {
     @ObservationIgnored private var cachedMenuProcesses: [ProcessUsage] = []
     @ObservationIgnored private var menuProcessDate: ContinuousClock.Instant?
     private(set) var sensorMaximums: [String: Double] = [:]
+    /// Whether the last reading found any fans. It changes only when that does, so a view that
+    /// needs no more (Settings' fan speed row) isn't redrawn by every reading.
+    private(set) var reportsFans = false
     private(set) var peakCPU: Double = 0
     private(set) var peakMemory: Double = 0
     private(set) var isRecording = false
@@ -365,8 +372,10 @@ final class SystemMonitorViewModel {
             // Frequencies, power and display activity: the CPU and GPU popups and System Monitor.
             performance: shown && (clients["cpuMenu"] != nil || clients["gpuMenu"] != nil || visible),
             temperatures: demand.temperatures,
-            // Volumes and drive health: the Drive popup, kept ready by its item, and System Monitor.
+            // Drive health: the Drive popup, kept ready by its item, and System Monitor.
             environment: shown && (clients["driveMenu"] != nil || clients["driveMenuBar"] != nil || visible),
+            // Volumes: only System Monitor lists them.
+            volumes: visible,
             processInterval: demand.processView ? MonitorReadRequest.visibleProcessInterval : MonitorReadRequest.backgroundProcessInterval,
             energyInterval: showsEnergy ? MonitorReadRequest.visibleEnergyInterval : MonitorReadRequest.backgroundEnergyInterval,
             gpuProcessInterval: showsGPUProcesses ? MonitorReadRequest.visibleProcessInterval : MonitorReadRequest.backgroundInterval
@@ -389,6 +398,7 @@ final class SystemMonitorViewModel {
             }
         }
         if isRecording { recordingLog.append(MonitorLogRecord(snapshot: snapshot)) }
+        if reportsFans == snapshot.fans.isEmpty { reportsFans = !snapshot.fans.isEmpty }
         // Only on a change, so views showing heat aren't invalidated on every reading.
         let thermal = ProcessInfo.processInfo.thermalState
         if thermalState != thermal { thermalState = thermal }
@@ -640,8 +650,11 @@ final class SystemMonitorViewModel {
     /// The fan speed menu bar item's text: the fastest fan, e.g. "1840 rpm" (no thousands
     /// separator, to keep the item narrow). nil before the first reading, or without fans.
     static func menuBarFanSpeed(_ snapshot: SystemSnapshot?) -> String? {
-        guard let fastest = snapshot?.fans.map(\.rpm).max() else { return nil }
-        return "\(Int(fastest.rounded()).formatted(.number.grouping(.never))) rpm"
+        snapshot?.fans.map(\.rpm).max().map(menuBarFanSpeed(rpm:))
+    }
+
+    static func menuBarFanSpeed(rpm: Double) -> String {
+        "\(Int(rpm.rounded()).formatted(.number.grouping(.never))) rpm"
     }
 
     static func temperature(_ celsius: Double) -> String {

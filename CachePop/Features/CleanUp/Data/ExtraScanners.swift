@@ -5,18 +5,20 @@ import Foundation
 nonisolated enum OldFiles {
     /// Regular files anywhere under `folder` last changed before `cutoff`, and their total size.
     /// With `stamps`, also what each looked like, from the same reading: reading tens of
-    /// thousands of logs a second time took about as long as finding them.
-    static func find(in folder: URL, before cutoff: Date,
-                     stamps readsStamps: Bool = false) -> (files: [URL], bytes: Int64, stamps: [String: FileStamp]) {
+    /// thousands of logs a second time took about as long as finding them. `sizes` are each
+    /// file's, in the order of `files`, for the same reason.
+    static func find(in folder: URL, before cutoff: Date, stamps readsStamps: Bool = false)
+        -> (files: [URL], bytes: Int64, stamps: [String: FileStamp], sizes: [Int64]) {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .totalFileAllocatedSizeKey, .fileSizeKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: Array(keys),
             options: [],
             errorHandler: { _, _ in true }
-        ) else { return ([], 0, [:]) }
+        ) else { return ([], 0, [:], []) }
 
         var files: [URL] = []
+        var sizes: [Int64] = []
         var total: Int64 = 0
         var stamps: [String: FileStamp] = [:]
         var done = false
@@ -32,14 +34,17 @@ nonisolated enum OldFiles {
                       values.isRegularFile == true,
                       let modified = values.contentModificationDate,
                       modified < cutoff else { return }
-                total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+                // Its space on disk, as `DirectorySizer` measures a file.
+                let bytes = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+                total += bytes
                 // As `FileStamp.read` reads a file.
                 if readsStamps { stamps[url.path] = FileStamp(modified: modified, bytes: Int64(values.fileSize ?? 0)) }
                 url.removeAllCachedResourceValues()
                 files.append(url)
+                sizes.append(bytes)
             }
         }
-        return (files, total, stamps)
+        return (files, total, stamps, sizes)
     }
 }
 
@@ -194,11 +199,13 @@ extension XcodeScanner {
         let cutoff = context.env.now().addingTimeInterval(-age)
 
         var files: [URL] = []
+        var sizes: [Int64] = []
         var bytes: Int64 = 0
         var stamps: [String: FileStamp] = [:]
         for name in deviceLogFolders {
             let found = OldFiles.find(in: xcode.appendingPathComponent(name), before: cutoff, stamps: true)
             files += found.files
+            sizes += found.sizes
             bytes += found.bytes
             stamps.merge(found.stamps) { first, _ in first }
         }
@@ -219,7 +226,10 @@ extension XcodeScanner {
                 regeneration: .automatic,
                 explanation: "Deleted. Reports from the last \(period.replacingOccurrences(of: "a ", with: "")) stay."
             )],
-            isRecommended: true, changeStamps: stamps
+            isRecommended: true,
+            // Listed here, with the sizes just read, so the entry builder doesn't measure each again.
+            entries: CleanupEntryBuilder.deleting(files, sizes: sizes, actionID: "delete", stamps: stamps),
+            changeStamps: stamps
         )
     }
 }

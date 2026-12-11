@@ -51,8 +51,10 @@ extension CPUCoreTopology {
 }
 
 nonisolated enum MonitorEnvironmentReader {
-    static func read() -> MonitorEnvironment {
-        MonitorEnvironment(volumes: volumes(), hasLoaded: true, hardware: DriveHardwareReader.read())
+    /// Without volumes, `hasLoaded` stays false: they haven't been read.
+    static func read(includesVolumes: Bool = true) -> MonitorEnvironment {
+        MonitorEnvironment(volumes: includesVolumes ? volumes() : [], hasLoaded: includesVolumes,
+                           hardware: DriveHardwareReader.read())
     }
 
     /// MNT_NOWAIT uses cached mount information: external drives never block live sampling.

@@ -216,22 +216,47 @@ nonisolated enum LargeFilesScanner {
             .range(of: "( copy( [0-9]+)?| \\([0-9]+\\)| [0-9]+)$", options: .regularExpression) != nil
     }
 
+    /// Bytes read from each end of a file for `quickHash`.
+    static let quickHashChunkSize = 65_536
+
+    /// SHA-256 of the first and last 64 KB (the whole file when smaller), read with `pread` into
+    /// one buffer. `FileHandle` returned each read as autoreleased data, and the scan has no pool
+    /// to drain until it ends: 128 KB stayed in memory for every file compared, 126 MB for 1,000.
     static func quickHash(_ url: URL) -> String? {
-        guard !Task.isCancelled, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        let chunk = 65_536
+        guard !Task.isCancelled else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return nil }
+        let chunk = quickHashChunkSize
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: chunk, alignment: 16)
+        defer { buffer.deallocate() }
         var hasher = SHA256()
-        do {
-            if let head = try handle.read(upToCount: chunk) { hasher.update(data: head) }
-            let end = try handle.seekToEnd()
-            if end > UInt64(chunk) {
-                try handle.seek(toOffset: end - UInt64(chunk))
-                if let tail = try handle.read(upToCount: chunk) { hasher.update(data: tail) }
-            }
-        } catch {
-            return nil
+        let end = Int64(info.st_size)
+        guard let head = readFully(descriptor, into: buffer, at: 0) else { return nil }
+        hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<head]))
+        if end > Int64(chunk) {
+            guard let tail = readFully(descriptor, into: buffer, at: end - Int64(chunk)) else { return nil }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[..<tail]))
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Reads from `offset` until `buffer` is full or the file ends. The bytes read, or nil when a
+    /// read fails.
+    private static func readFully(_ descriptor: Int32, into buffer: UnsafeMutableRawBufferPointer, at offset: Int64) -> Int? {
+        var filled = 0
+        while filled < buffer.count {
+            let count = pread(descriptor, buffer.baseAddress! + filled, buffer.count - filled, off_t(offset) + off_t(filled))
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if count == 0 { break }
+            filled += count
+        }
+        return filled
     }
 
     /// Bytes read at a time when hashing a whole file.

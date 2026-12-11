@@ -8,11 +8,61 @@ nonisolated struct ScanContext: Sendable {
     var settings: CleanupSettings = .standard
     /// Where a scan that can say how far it has got reports it (Smart Scan's quick scan).
     var progress: ScanProgressReporter?
+    /// What more than one scanner reads, read once for this scan.
+    var shared = SharedScanReads()
 
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// How far the scan has got, from 0 to 1.
     func report(_ fraction: Double) { progress?.report(fraction) }
+
+    /// The installed apps' identifiers. Xcode's extra builds, App caches and deleted apps'
+    /// leftovers each need them, and reading them means reading every app's Info.plist.
+    func installedBundleIDs() -> Set<String> { shared.installedBundleIDs(env.apps) }
+}
+
+/// What several scanners read, read once for a whole scan. They run side by side and ask at
+/// about the same time, so the first to ask reads and the others wait for its answer instead of
+/// reading it again. A new one comes with each scan, so nothing is kept from one to the next.
+nonisolated final class SharedScanReads: @unchecked Sendable {
+    private let appsLock = NSLock()
+    private var installed: Set<String>?
+    private let projectsLock = NSLock()
+    /// By folder path. A folder whose transcripts name no folder is kept as nil.
+    private var cwds: [String: String?] = [:]
+    /// By database path.
+    private var codexThreads: [String: [(String, String)]] = [:]
+
+    func installedBundleIDs(_ apps: any AppCataloging) -> Set<String> {
+        appsLock.withLock {
+            if let installed { return installed }
+            let read = apps.installedBundleIDs()
+            // A stopped read can end early, so it isn't kept.
+            if !Task.isCancelled { installed = read }
+            return read
+        }
+    }
+
+    /// `ProjectLeftoversScanner.recordedCwd(inTranscriptsOf:)`, which reads up to 1.5 MB of a
+    /// project's transcripts. Project builds, AI tool history and deleted projects each ask.
+    func recordedCwd(inTranscriptsOf folder: URL) -> String? {
+        projectsLock.withLock {
+            if let known = cwds[folder.path] { return known }
+            let cwd = ProjectLeftoversScanner.recordedCwd(inTranscriptsOf: folder)
+            if !Task.isCancelled { cwds.updateValue(cwd, forKey: folder.path) }
+            return cwd
+        }
+    }
+
+    /// `ProjectLeftoversScanner.threads(in:)`: every conversation in Codex's database.
+    func codexThreads(in database: URL) -> [(String, String)] {
+        projectsLock.withLock {
+            if let known = codexThreads[database.path] { return known }
+            let threads = ProjectLeftoversScanner.threads(in: database)
+            if !Task.isCancelled { codexThreads[database.path] = threads }
+            return threads
+        }
+    }
 }
 
 /// Hands a scan's progress on at most once per whole percent, and never backwards, so a scan
@@ -1081,7 +1131,7 @@ nonisolated enum GeneralScanner {
     static func oldLogs(_ context: ScanContext) -> CleanupItem? {
         let age = context.settings.logAge
         let cutoff = context.env.now().addingTimeInterval(-age)
-        let (files, total, stamps) = OldFiles.find(in: context.env.path("Library/Logs"), before: cutoff, stamps: true)
+        let (files, total, stamps, sizes) = OldFiles.find(in: context.env.path("Library/Logs"), before: cutoff, stamps: true)
 
         guard total > 0 else { return nil }
         return CleanupItem(
@@ -1098,7 +1148,10 @@ nonisolated enum GeneralScanner {
                 regeneration: .automatic,
                 explanation: "Deleted. Logs from the last \(ageDescription(age).replacingOccurrences(of: "a ", with: "")) stay."
             )],
-            isRecommended: true, changeStamps: stamps
+            isRecommended: true,
+            // Listed here, with the sizes just read, so the entry builder doesn't measure each again.
+            entries: CleanupEntryBuilder.deleting(files, sizes: sizes, actionID: "delete", stamps: stamps),
+            changeStamps: stamps
         )
     }
 

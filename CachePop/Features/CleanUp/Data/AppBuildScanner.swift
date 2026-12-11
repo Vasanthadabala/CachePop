@@ -5,7 +5,7 @@ import Foundation
 nonisolated enum AppBuildScanner {
     static func scan(_ context: ScanContext) -> CleanupGroup {
         let catalog = context.env.apps
-        let installedIDs = catalog.installedBundleIDs()
+        let installedIDs = context.installedBundleIDs()
         let derivedData = context.env.path("Library/Developer/Xcode/DerivedData").resolvingSymlinksInPath().path
         var candidates: [URL] = []
         for bundleID in installedIDs.sorted() where !bundleID.hasPrefix("com.apple.") {

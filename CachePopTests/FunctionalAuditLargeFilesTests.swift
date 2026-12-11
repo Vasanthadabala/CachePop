@@ -51,7 +51,7 @@ struct FunctionalAuditLargeFilesTests {
         // Looking in the project itself still leaves its build folder out.
         let project = LargeFilesScanner.scan(roots: [fixture.url("Documents/App")], largeThreshold: 2_000_000)
         #expect(project.largeFiles.map(\.name) == ["video.mov"])
-        #expect(PhotoScanner.fileCandidates(in: [fixture.url("Pictures")]).map(\.name) == ["shot.jpg"])
+        #expect(PhotoScanner.fileCandidatesAndUnreadable(in: [fixture.url("Pictures")]).candidates.map(\.name) == ["shot.jpg"])
     }
 
     @MainActor
@@ -263,7 +263,7 @@ struct FunctionalAuditLargeFilesTests {
         let inside = LargeFilesScanner.scan(roots: [archive], largeThreshold: 2_000_000, skipping: [fixture.url("Documents")])
         #expect(inside.scannedFileCount == 0)
 
-        let photos = PhotoScanner.fileCandidates(in: [fixture.url("Pictures")], skipping: [fixture.url("Pictures/Private")])
+        let photos = PhotoScanner.fileCandidatesAndUnreadable(in: [fixture.url("Pictures")], skipping: [fixture.url("Pictures/Private")]).candidates
         #expect(photos.map(\.name) == ["trip.jpg"])
     }
 
@@ -404,7 +404,7 @@ struct FunctionalAuditLargeFilesTests {
         // A real retake of the same moment, half a minute later.
         try writePhoto(fixture.url("Pictures/IMG_2.jpg"), date: "2026:07:14 13:02:40", brightnessOffset: 6)
 
-        let candidates = PhotoScanner.fileCandidates(in: [fixture.url("Pictures")])
+        let candidates = PhotoScanner.fileCandidatesAndUnreadable(in: [fixture.url("Pictures")]).candidates
         #expect(Dictionary(uniqueKeysWithValues: candidates.map { ($0.name, $0.hasRawSibling) })
                 == ["IMG_1.dng": false, "IMG_1.JPG": true, "IMG_2.jpg": false])
 
