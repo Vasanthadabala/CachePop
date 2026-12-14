@@ -173,6 +173,29 @@ enum DemoTour {
             await pause(0.5)
         }
 
+        // Organize: sorting a messy folder, then putting it back.
+        model.section = .organize
+        await pause(0.8)
+        snap("08c-organize-start", folder)
+        if !readOnly {
+            model.organize.use(model.organize.home.appendingPathComponent("Desktop/Inbox", isDirectory: true))
+            model.organize.lookAtFiles()
+            await waitUntil(timeout: 60) { model.organize.phase == .preview }
+            await pause(1)
+            snap("08d-organize-preview", folder)
+            model.organize.sort()
+            await waitUntil(timeout: 60) { model.organize.phase == .done }
+            await pause(0.8)
+            snap("08e-organize-done", folder)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            await pause(0.8)
+            snap("08e-organize-done-dark", folder)
+            NSApp.appearance = NSAppearance(named: .aqua)
+            model.organize.undo()
+            await waitUntil(timeout: 60) { model.organize.lastSort == nil && !model.organize.isUndoing }
+            await pause(0.5)
+        }
+
         model.section = .photos
         await pause(0.7)
         snap("08b-photos-start", folder)

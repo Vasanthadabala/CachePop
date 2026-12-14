@@ -53,6 +53,7 @@ struct AppSidebar: View {
                 row(.cleanUp)
                 row(.largeFiles)
                 row(.duplicates)
+                row(.organize)
                 row(.photos)
                 row(.diskUsage)
             }
@@ -478,6 +479,21 @@ extension AppModel {
                 let total = duplicates.reviewBytes
                 return SidebarStatus(subtitle: total > 0 ? "To review" : "No duplicates found",
                                      badge: total > 0 ? ByteSize.string(total) : nil)
+            }
+
+        case .organize:
+            switch organize.phase {
+            case .start:
+                return SidebarStatus(subtitle: "Sort a folder by kind")
+            case .scanning:
+                return SidebarStatus(subtitle: "Looking…", isBusy: true)
+            case .preview:
+                let count = organize.plan?.moves.count ?? 0
+                return SidebarStatus(subtitle: count > 0 ? "To sort" : "Nothing to sort", badge: count > 0 ? "\(count)" : nil)
+            case .moving:
+                return SidebarStatus(subtitle: "Sorting…", isBusy: true)
+            case .done:
+                return SidebarStatus(subtitle: "Sorted", badge: organize.lastSort.map { "\($0.moved.count)" })
             }
 
         case .photos:

@@ -566,7 +566,8 @@ struct SmartScanTests {
         #expect(AppSection.home == .smartScan)
         #expect(AppSection.cleanUp.shortcut == "1" && AppSection.loginItems.shortcut == "7")
         #expect(AppSection.maintenance.shortcut == "8" && AppSection.smartScan.shortcut == "0")
-        #expect(Set(AppSection.navigation.map(\.shortcut.character)).count == AppSection.navigation.count)
+        let keys = AppSection.navigation.compactMap(\.shortcut?.character)
+        #expect(Set(keys).count == keys.count)
     }
 
     @Test func aQuickScanLooksOnlyAtAppCachesAndLogs() async throws {

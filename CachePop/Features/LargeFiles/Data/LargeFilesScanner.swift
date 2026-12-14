@@ -7,8 +7,19 @@ import Foundation
 nonisolated enum LargeFilesScanner {
     /// Decimal megabytes, the way sizes are shown: 100 MB is 100,000,000 bytes.
     static let largeFileThreshold: Int64 = 100 * 1_000_000
-    /// Small duplicates aren't worth the hashing time or the user's attention.
-    static let duplicateMinimumSize: Int64 = 1_000_000
+    /// Smaller copies aren't worth the user's attention. Low enough for Word documents and
+    /// PDFs, which are often well under 1 MB; only the kinds below are compared, so it stays quick.
+    static let duplicateMinimumSize: Int64 = 100_000
+    /// Duplicates compares only videos, photos, installers, PDFs and Word documents. Photos are
+    /// the formats the Photos section reads; videos are found by type, as Large Files' Videos
+    /// filter finds them.
+    static let duplicateExtensions: Set<String> = PhotoScanner.imageExtensions
+        .union(["dmg", "pkg", "mpkg", "xip", "iso"])
+        .union(["pdf", "doc", "docx"])
+
+    static func isDuplicateKind(_ url: URL) -> Bool {
+        duplicateExtensions.contains(url.pathExtension.lowercased()) || FileKind.of(url) == .videos
+    }
     static let fileLimit = 300_000
 
     /// Build output and dependency folders: big, regenerable, and not the user's files.
@@ -108,7 +119,9 @@ nonisolated enum LargeFilesScanner {
                     if result.scannedFileCount.isMultiple(of: 2_000) { progress(url.deletingLastPathComponent().path) }
 
                     let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
-                    guard (findsLarge && size >= largeThreshold) || (findsCopies && size >= duplicateMinimumSize) else { return }
+                    let isLarge = findsLarge && size >= largeThreshold
+                    let mayBeCopy = findsCopies && size >= duplicateMinimumSize && isDuplicateKind(url)
+                    guard isLarge || mayBeCopy else { return }
                     let modified = values.contentModificationDate
                     let logicalSize = Int64(values.fileSize ?? 0)
                     // Only the data fork is hashed. A file with nothing in it, or with a resource
@@ -121,10 +134,10 @@ nonisolated enum LargeFilesScanner {
                     guard let identity = FileReviewIdentity.read(url) else { unreadable += 1; return }
                     let file = FoundFile(url: url, size: size, modified: modified, identity: identity,
                                          sharesStorage: sharesStorage)
-                    if findsLarge, size >= largeThreshold, largeStorage.insert(identity.storage).inserted {
+                    if isLarge, largeStorage.insert(identity.storage).inserted {
                         result.largeFiles.append(file)
                     }
-                    if findsCopies, size >= duplicateMinimumSize, hashCoversContents {
+                    if mayBeCopy, hashCoversContents {
                         bySize[logicalSize, default: []].append(file)
                     }
                 }

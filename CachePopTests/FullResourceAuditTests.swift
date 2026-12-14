@@ -111,11 +111,11 @@ struct FullResourceAuditTests {
 
     @Test func hardLinksAreNotReportedAsExtraDuplicateCopies() throws {
         let fixture = try Fixture()
-        let original = try fixture.file("Downloads/original.bin", bytes: 1_500_000)
-        try FileManager.default.linkItem(at: original, to: fixture.url("Downloads/link.bin"))
+        let original = try fixture.file("Downloads/original.mov", bytes: 1_500_000)
+        try FileManager.default.linkItem(at: original, to: fixture.url("Downloads/link.mov"))
         var result = LargeFilesScanner.scan(roots: [fixture.url("Downloads")])
         #expect(result.duplicates.isEmpty)
-        try FileManager.default.copyItem(at: original, to: fixture.url("Downloads/copy.bin"))
+        try FileManager.default.copyItem(at: original, to: fixture.url("Downloads/copy.mov"))
         result = LargeFilesScanner.scan(roots: [fixture.url("Downloads")])
         #expect(result.duplicates.count == 1)
         #expect(result.duplicates.first?.files.count == 2)

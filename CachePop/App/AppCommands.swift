@@ -31,7 +31,7 @@ struct AppCommands: Commands {
         CommandGroup(before: .sidebar) {
             ForEach(AppSection.navigation) { section in
                 Button(section.title) { model.show(section) }
-                    .keyboardShortcut(section.shortcut, modifiers: .command)
+                    .keyboardShortcut(section.shortcut.map { KeyboardShortcut($0, modifiers: .command) })
             }
             Divider()
         }

@@ -28,13 +28,13 @@ struct FunctionalAuditLargeFilesTests {
         try fixture.file("Documents/empty one", bytes: 0)
         try fixture.file("Documents/empty two", bytes: 0)
         // Ordinary copies are still found.
-        let report = try fixture.file("Documents/report.bin", bytes: 1_500_000)
-        try FileManager.default.copyItem(at: report, to: fixture.url("Documents/report copy.bin"))
+        let report = try fixture.file("Documents/report.pdf", bytes: 1_500_000)
+        try FileManager.default.copyItem(at: report, to: fixture.url("Documents/report copy.pdf"))
 
         let result = LargeFilesScanner.scan(roots: [fixture.url("Documents")])
 
         #expect(result.duplicates.count == 1)
-        #expect(Set(result.duplicates.first?.files.map(\.name) ?? []) == ["report.bin", "report copy.bin"])
+        #expect(Set(result.duplicates.first?.files.map(\.name) ?? []) == ["report.pdf", "report copy.pdf"])
     }
 
     @Test func folderNamesLikeBuildOutputOnlyCountInsideAProject() throws {
@@ -76,9 +76,9 @@ struct FunctionalAuditLargeFilesTests {
         #expect(settings.largeFileThreshold == 1_000_000_000)
         #expect(model.thresholdDescription == "1 GB")
 
-        // Shown as "1 MB" (1,020,000 bytes): over the floor for duplicates.
-        let small = try fixture.file("Downloads/a.bin", bytes: 1_020_000)
-        try FileManager.default.copyItem(at: small, to: fixture.url("Downloads/b.bin"))
+        // Shown as "100 KB" (100,000 bytes): at the floor for duplicates.
+        let small = try fixture.file("Downloads/a.pdf", bytes: 100_000)
+        try FileManager.default.copyItem(at: small, to: fixture.url("Downloads/b.pdf"))
         #expect(LargeFilesScanner.scan(roots: [fixture.url("Downloads")]).duplicates.count == 1)
     }
 
@@ -153,7 +153,7 @@ struct FunctionalAuditLargeFilesTests {
     @Test func tickedCopiesStayWhenTheCopyToKeepChanged() async throws {
         let fixture = try Fixture()
         // Three sets. In each the Documents copy is newer, so it is the one kept.
-        for (name, bytes) in [("Thesis.mov", 1_500_000), ("Plan.key", 1_600_000), ("Notes.pdf", 1_700_000)] {
+        for (name, bytes) in [("Thesis.mov", 1_500_000), ("Plan.docx", 1_600_000), ("Notes.pdf", 1_700_000)] {
             try fixture.file("Documents/" + name, bytes: bytes, modified: daysAgo(1))
             try fixture.file("Downloads/old " + name, bytes: bytes, modified: daysAgo(30))
         }
@@ -164,7 +164,7 @@ struct FunctionalAuditLargeFilesTests {
 
         // After the scan one copy to keep is edited, and another is deleted.
         try Data(repeating: 0x01, count: 900_000).write(to: fixture.url("Documents/Thesis.mov"))
-        try FileManager.default.removeItem(at: fixture.url("Documents/Plan.key"))
+        try FileManager.default.removeItem(at: fixture.url("Documents/Plan.docx"))
 
         model.selectExtraCopies()
         model.moveSelectedToTrash()
@@ -172,7 +172,7 @@ struct FunctionalAuditLargeFilesTests {
 
         #expect(trash.moved == ["old Notes.pdf"])
         #expect(fixture.exists("Downloads/old Thesis.mov"))
-        #expect(fixture.exists("Downloads/old Plan.key"))
+        #expect(fixture.exists("Downloads/old Plan.docx"))
         #expect(model.result.duplicates.count == 2, "the sets that were held back stay listed")
         #expect(model.message?.contains("the copy to keep changed since the scan") == true)
     }
@@ -324,27 +324,27 @@ struct FunctionalAuditLargeFilesTests {
     @MainActor
     @Test func musicAndTVMediaFoldersAreLeftAlone() async throws {
         let fixture = try Fixture()
-        // The same track or film added to the app twice.
-        try fixture.file("Music/Music/Media.localized/Music/Artist/Album/01 Song.m4a", bytes: 1_500_000)
-        try fixture.file("Music/Music/Media.localized/Music/Artist/Album/01 Song 1.m4a", bytes: 1_500_000)
-        try fixture.file("Music/iTunes/iTunes Media/Music/Old.m4a", bytes: 1_600_000)
-        try fixture.file("Music/iTunes/iTunes Media/Music/Old 1.m4a", bytes: 1_600_000)
+        // The same music video or film added to the app twice.
+        try fixture.file("Music/Music/Media.localized/Music/Artist/Album/01 Video.m4v", bytes: 1_500_000)
+        try fixture.file("Music/Music/Media.localized/Music/Artist/Album/01 Video 1.m4v", bytes: 1_500_000)
+        try fixture.file("Music/iTunes/iTunes Media/Music/Old.m4v", bytes: 1_600_000)
+        try fixture.file("Music/iTunes/iTunes Media/Music/Old 1.m4v", bytes: 1_600_000)
         try fixture.file("Movies/TV/Media.localized/Movies/Film.m4v", bytes: 1_700_000)
         try fixture.file("Movies/TV/Media.localized/Movies/Film 1.m4v", bytes: 1_700_000)
         // The user's own files beside them.
-        try fixture.file("Music/Recordings/take.wav", bytes: 1_800_000)
-        try fixture.file("Movies/take copy.wav", bytes: 1_800_000)
+        try fixture.file("Music/Recordings/take.mov", bytes: 1_800_000)
+        try fixture.file("Movies/take copy.mov", bytes: 1_800_000)
         let desktop = FixtureDesktop()
         let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash), desktop: desktop, kind: .duplicates)
 
         try await scan(model)
-        #expect(copyNames(model) == [["take.wav", "take copy.wav"]])
+        #expect(copyNames(model) == [["take.mov", "take copy.mov"]])
 
         // Chosen on purpose, a media folder is still looked in.
         desktop.folder = fixture.url("Music/Music")
         model.chooseFolder()
         try await scan(model)
-        #expect(copyNames(model) == [["01 Song.m4a", "01 Song 1.m4a"]])
+        #expect(copyNames(model) == [["01 Video.m4v", "01 Video 1.m4v"]])
     }
 
     // MARK: Put Back

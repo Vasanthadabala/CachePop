@@ -40,7 +40,7 @@ struct LargeFilesView: View {
 
     private var introDetail: String {
         model.kind == .duplicates
-            ? "Find identical copies of files over 1 MB. Review them before moving the extra copies to the Trash."
+            ? "Find identical videos, photos, installers, PDFs and Word documents. Review them before moving the extra copies to the Trash."
             : "Find files over \(model.thresholdDescription). Review them before moving them to the Trash."
     }
 
@@ -57,7 +57,7 @@ struct LargeFilesView: View {
             ] + shared
         case .duplicates:
             return [
-                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Same contents, checked byte for byte, whatever they're called."),
+                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Videos, photos, installers, PDFs and Word documents, checked byte for byte."),
                 FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest copy of each file is kept unless you tick it.")
             ] + shared
         }
@@ -308,7 +308,7 @@ private struct LargeFilesResultsView: View {
     @ViewBuilder
     private var duplicateList: some View {
         if model.result.duplicates.isEmpty {
-            EmptyStateView(symbolName: "doc.on.doc", title: "No duplicates", message: "No identical files over 1 MB were found here.")
+            EmptyStateView(symbolName: "doc.on.doc", title: "No duplicates", message: "No identical videos, photos, installers, PDFs or Word documents were found here.")
                 .frame(height: 170)
                 .card()
         } else {

@@ -8,6 +8,8 @@ enum AppSection: String, Identifiable {
     case largeFiles
     /// Identical copies of files in the user's folders.
     case duplicates
+    /// Sorts a folder's loose files into folders by kind.
+    case organize
     case photos
     case systemMonitor
     case diskUsage
@@ -29,7 +31,7 @@ enum AppSection: String, Identifiable {
 
     /// The sections listed in the View menu, in the sidebar's order: Smart Scan (⌘0), then the
     /// numbered ones, with Duplicates under Large Files.
-    static let navigation: [AppSection] = [.smartScan, .cleanUp, .largeFiles, .duplicates, .photos, .diskUsage, .apps, .loginItems,
+    static let navigation: [AppSection] = [.smartScan, .cleanUp, .largeFiles, .duplicates, .organize, .photos, .diskUsage, .apps, .loginItems,
                                            .maintenance, .systemMonitor]
 
     var title: String {
@@ -38,6 +40,7 @@ enum AppSection: String, Identifiable {
         case .cleanUp:    "Clean Up"
         case .largeFiles: "Large Files"
         case .duplicates: "Duplicates"
+        case .organize:   "Organize"
         case .photos:     "Photos"
         case .systemMonitor: "System Monitor"
         case .diskUsage:  "Disk Usage"
@@ -54,6 +57,7 @@ enum AppSection: String, Identifiable {
         case .cleanUp:    "trash"
         case .largeFiles: "arrow.up.doc"
         case .duplicates: "doc.on.doc"
+        case .organize:   "folder.badge.gearshape"
         case .photos:     "photo.on.rectangle.angled"
         case .systemMonitor: "gauge.with.dots.needle.50percent"
         case .diskUsage:  "chart.pie"
@@ -71,6 +75,7 @@ enum AppSection: String, Identifiable {
         case .cleanUp:    "trash.fill"
         case .largeFiles: "arrow.up.doc.fill"
         case .duplicates: "doc.on.doc.fill"
+        case .organize:   "folder.fill.badge.gearshape"
         case .photos:     "photo.fill.on.rectangle.fill"
         case .systemMonitor: "gauge.with.dots.needle.50percent"
         case .diskUsage:  "chart.pie.fill"
@@ -81,11 +86,16 @@ enum AppSection: String, Identifiable {
         }
     }
 
-    /// ⌘0 for Smart Scan, ⌘1 … ⌘8 for the numbered sections. Settings uses ⌘, instead.
-    var shortcut: KeyEquivalent {
-        if self == .settings { return "," }
-        guard let index = Self.numbered.firstIndex(of: self) else { return "0" }
-        return KeyEquivalent(Character(String(index + 1)))
+    /// ⌘0 for Smart Scan, ⌘1 … ⌘9 for the numbered sections, ⌘, for Settings. Organize came
+    /// after the digits ran out, so it has none.
+    var shortcut: KeyEquivalent? {
+        switch self {
+        case .settings: return ","
+        case .smartScan: return "0"
+        default:
+            guard let index = Self.numbered.firstIndex(of: self) else { return nil }
+            return KeyEquivalent(Character(String(index + 1)))
+        }
     }
 }
 
@@ -105,6 +115,7 @@ final class AppModel {
             case .smartScan: if cleanUp.scope == .quick { cleanUp.cancelPendingReset() }
             case .apps: apps.cancelPendingReset()
             case .loginItems: loginItems.cancelPendingReset()
+            case .organize: organize.cancelPendingReset()
             default: break
             }
         }
@@ -114,6 +125,7 @@ final class AppModel {
     let cleanUp: CleanUpViewModel
     let largeFiles: LargeFilesViewModel
     let duplicates: LargeFilesViewModel
+    let organize: OrganizeViewModel
     let photos: PhotosViewModel
     let diskUsage: DiskUsageViewModel
     let monitor: SystemMonitorViewModel
@@ -173,6 +185,7 @@ final class AppModel {
         cleanUp = CleanUpViewModel(engine: CleanupEngine(env: environment))
         largeFiles = LargeFilesViewModel(home: environment.home, settings: settings)
         duplicates = LargeFilesViewModel(home: environment.home, settings: settings, kind: .duplicates)
+        organize = OrganizeViewModel(home: environment.home)
         // Demo mode runs against a fixture home, and must never read the real Photos library.
         photos = PhotosViewModel(home: environment.home,
                                  allowsLibrary: environment.home.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL)
@@ -383,6 +396,7 @@ final class AppModel {
             cleanUp.resetForNavigation()
         case .largeFiles: largeFiles.resetForNavigation()
         case .duplicates: duplicates.resetForNavigation()
+        case .organize: organize.resetForNavigation()
         case .photos: photos.resetForNavigation()
         case .diskUsage: diskUsage.resetForNavigation()
         case .apps: apps.resetForNavigation()
@@ -499,6 +513,8 @@ final class AppModel {
             if largeFiles.phase != .scanning { largeFiles.scan() }
         case .duplicates:
             if duplicates.phase != .scanning { duplicates.scan() }
+        case .organize:
+            if organize.phase == .preview { organize.lookAtFiles() }
         case .photos:
             if photos.phase != .scanning { photos.scan() }
         case .diskUsage:

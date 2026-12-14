@@ -57,7 +57,8 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 | ✨ **Smart Scan** | The page CachePop opens on. One button runs a quick scan of app caches and logs, shows what's safe to clean, and opens the details of each line in place. |
 | 🗑️ **Clean Up** | Scans for caches and junk, groups them by type, and cleans only what you tick. |
 | 📄 **Large Files** | Finds big files in your personal folders and moves the ones you choose to the Trash. |
-| 📑 **Duplicates** | Finds identical copies of files in your personal folders, keeps the newest of each, and moves the extra copies you choose to the Trash. |
+| 📑 **Duplicates** | Finds identical videos, photos, installers, PDFs and Word documents in your personal folders, keeps the newest of each, and moves the extra copies you choose to the Trash. |
+| 🗂️ **Organize** | Sorts a folder's loose files into Images, Videos, Audio, Documents, Installers and Archives folders inside it, after showing where each one goes. Undo puts them all back. |
 | 🖼️ **Photos** | Finds similar shots and blurry, too-dark or overexposed photos in your Photos library and folders. |
 | 📈 **System Monitor** | CPU, GPU, Memory, Drive, Battery and Sensors, with live histories and busy processes. |
 | 🥧 **Disk Usage** | Shows what's taking up space, folder by folder. |
@@ -103,13 +104,21 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 
 ### Large Files, Duplicates and Photos
 
-- **Two sections:** Large Files lists files over its size (100 MB unless you change it in Settings) and Duplicates lists identical copies of files over 1 MB. Each scans only for its own kind, in the same folders: the home folders, or those chosen in Settings.
+- **Two sections:** Large Files lists files over its size (100 MB unless you change it in Settings) and Duplicates lists identical copies of videos, photos, installers (`.dmg`, `.pkg`, `.mpkg`, `.xip`, `.iso`), PDFs and Word documents (`.doc`, `.docx`) over 100 KB, and nothing else. Each scans only for its own kind, in the same folders: the home folders, or those chosen in Settings.
 - **Duplicates:** files count as duplicates only when their contents match exactly. Empty files and files with a resource fork are never matched. The newest copy is kept. If the dates match, the copy without a Finder-style name such as "Report copy" or "Report (1)" is kept.
 - **Space freed:** a file with two names (hard links) counts as one large file. When copies may share storage on disk, sizes are shown as "up to".
 - **At least one copy stays:** before moving a duplicate to the Trash, CachePop checks that a copy you're keeping hasn't changed. If you tick every copy, the confirmation says so first.
 - **Left alone:** folders on your Never Clean list, the media folders of the Music and TV apps (unless you choose one yourself), source-code projects (folders with a marker such as `.git` or `package.json`), and dependency folders such as `node_modules`. The Never Clean list is checked again before files move, for photos in folders too.
 - **Photos in folders:** a RAW file and the JPEG or HEIC saved with it count as one shot. Files stored only in iCloud aren't opened, so checking a folder doesn't download them.
 - **Put Back:** files and folder photos you restore return to the lists, with their duplicate sets and similar groups.
+
+### Organize
+
+- **Six folders:** Images, Videos, Audio, Documents (PDFs, Word documents, spreadsheets, slides and text files), Installers (`.dmg`, `.pkg`, `.mpkg`, `.xip`, `.iso`) and Archives. Each is made inside the chosen folder only when a file needs it, and an existing folder of that name is used as it is.
+- **Loose files only:** files directly in the chosen folder move. Subfolders, apps, hidden files, links and files of other kinds stay where they are. A Pages, Numbers or Keynote document or an installer saved as a package moves like one file.
+- **Preview first:** the page lists where each file would go before anything moves. Files are only moved, never copied or deleted, and a name already taken gets a number, as the Finder does: "Report 2.pdf".
+- **Undo:** puts every file back where it was and removes the folders the sort made once they're empty. It stays available after leaving the section, until the next sort. A file moved since, or whose old place is taken, stays where it is.
+- **Folders it won't sort:** the home folder itself, anything outside it or on another drive, Library and hidden folders, folders inside an app or a library, the Music and TV media folders, and code projects. Moving files there could break an app, a library or a project.
 
 ### Smart Scan and Maintenance
 
@@ -171,7 +180,7 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Bars:** a bar with parts uses shades of its page's color: a strong one, a light one, and a very light one for what's left. Large Files and Duplicates show what's ticked and what isn't this way; Login Items shows agents, apps and what's off. Clean Up's bar and scanning ring are the exception: each part takes its category's icon color.
 - **Stop:** the button that stops a scan or a clean is a neutral capsule with a stop mark, so it stands out on an otherwise empty page in light and dark. Chrome stays neutral: the sidebar and the pages share one background (macOS's sidebar material in light mode, a dark grey in dark mode), selected sidebar rows use a background highlight, and cards have no edge: white in light mode, black in dark mode. Sheets, raised plates and selected tabs follow the cards: white in light mode, black in dark mode. Reduce Transparency removes the wash and draws the material and floating bars solid.
 - **One primary action:** each page has one button in its section's color. Every other button and menu (**Scan Again**, **Open Settings**, **Start Over**, filters) is neutral: grey with the text color, white in dark mode, drawn the same whether the window is active or not. System Monitor's header buttons are filled in its slate with white text. Tab switches show the chosen tab on a white plate in light mode and a black one in dark mode. Floating selection bars use Liquid Glass; content never does.
-- **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Duplicates, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged.
+- **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Duplicates, Organize, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged.
 - **Clean Up list:** the summary card at the top shows the total found, a bar showing how much of it is ticked, and **Scan Again**. Below it, each category has one row with a checkbox, icon, name, item count, size and arrow. The checkbox selects everything in the category that isn't locked, including items that don't come back, which the confirmation lists separately; a dash means only some of it is selected. Click anywhere else on the row to open its dialog. The count includes every item, while the size covers only what can be cleaned now. If everything is locked, the row shows "In use" or "No access" instead of a size. Categories with nothing in them aren't listed, and any notes about them appear below the list.
 - **Category dialogs:** each item shows its checkbox, icon, name, size, what happens after cleaning, and any reason it's locked. Simulators also have a menu to erase or delete them, and Android emulators one to wipe their data or delete them. Items in **iPhone & iPad**, **Deleted apps & projects** and **App caches, logs & Trash** that have separate entries show how many. Click the item or its arrow to list them below it, then choose them one by one. Xcode, simulator and developer cache items are selected whole. Test clones, SwiftUI previews and unavailable simulators each have their own row. The checkbox at the top selects the whole category. Dialogs with more than eight items and entries also have a search field, which finds entries even when their item is closed. Right-click an item for **Always Skip**; downloads and extra app builds also have **Show in Finder** there. Changes apply right away, and nothing is cleaned until you confirm. Pressing ⇧⌘⌫ in a dialog closes it and opens the confirmation.
 - **Downloads dialog:** has Name, Date modified and Size columns. Each row has a Finder icon and a Show in Finder button, and long names are shortened in the middle. One "Moved to the Trash" label at the top covers every download.
@@ -339,7 +348,7 @@ Then pick the **CachePop** scheme and press **⌘R**.
 | Shortcut | Action |
 |---|---|
 | ⌘0 | Go to Smart Scan |
-| ⌘1 – ⌘9 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items, Maintenance, Duplicates |
+| ⌘1 – ⌘9 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items, Maintenance, Duplicates (Organize is in the View menu, without a shortcut) |
 | ⌘, | Settings |
 | ⌘R | Scan again |
 | ⇧⌘⌫ | Clean what's selected in Clean Up (asks you to confirm first) |

@@ -220,6 +220,17 @@ nonisolated private enum FixtureBuilder {
         try file("Documents/Invoices/Invoice-0412.pdf", mb: 1.6)
         try fileManager.copyItem(at: home.appendingPathComponent("Documents/Invoices/Invoice-0412.pdf"), to: home.appendingPathComponent("Downloads/Invoice-0412.pdf"))
         try fileManager.copyItem(at: home.appendingPathComponent("Documents/Invoices/Invoice-0412.pdf"), to: home.appendingPathComponent("Downloads/Invoice-0412 (1).pdf"))
+        try file("Documents/Proposal.docx", mb: 0.4)
+        try fileManager.copyItem(at: home.appendingPathComponent("Documents/Proposal.docx"), to: home.appendingPathComponent("Downloads/Proposal.docx"))
+
+        // A messy folder (for the Organize screen). Every size differs, and all are under
+        // 100 KB, so none of them is a duplicate.
+        let inbox = ["Holiday.jpg", "Screenshot 2026-12-01.png", "Trip.mov", "Podcast episode.mp3", "Lease.pdf",
+                     "Budget.xlsx", "Meeting notes.txt", "Figma-Setup.dmg", "Fonts.zip", "deploy.sh"]
+        for (index, name) in inbox.enumerated() {
+            try file("Desktop/Inbox/" + name, mb: 0.02 + Double(index) * 0.007)
+        }
+        try file("Desktop/Inbox/Old drafts/draft.docx", mb: 0.03)
         try file("Projects/App/Sources/main.swift", mb: 0.01)
 
         // Build output inside project folders
