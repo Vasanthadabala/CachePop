@@ -46,6 +46,9 @@ final class LargeFilesViewModel {
 
     /// What was found, with a large file that's also an extra copy counted once, as a copy.
     private(set) var reviewBytes: Int64 = 0
+    /// The duplicate sets of identical files, and below them the likely copies.
+    private(set) var identicalSets: [DuplicateSet] = []
+    private(set) var likelySets: [DuplicateSet] = []
     private(set) var largeFilesBytes: Int64 = 0
     private(set) var selection = Selection()
     private(set) var filteredLargeFiles: [FoundFile] = []
@@ -54,6 +57,7 @@ final class LargeFilesViewModel {
     private var kindCounts: [FileKind: Int] = [:]
     @ObservationIgnored private var filesByID: [String: FoundFile] = [:]
     @ObservationIgnored private var extraCopyIDs: Set<String> = []
+    @ObservationIgnored private var likelyCopyIDs: Set<String> = []
     @ObservationIgnored private var otherLargeFileIDs: Set<String> = []
 
     /// The ticked files that are still listed.
@@ -65,6 +69,7 @@ final class LargeFilesViewModel {
         var bytesIsUpperBound = false
         var largeFilesBytes: Int64 = 0
         var extraCopiesBytes: Int64 = 0
+        var likelyCopiesBytes: Int64 = 0
         /// Sets with every copy ticked, in either list. The confirmation says so before they go.
         var setsWithEveryCopyTicked = 0
     }
@@ -156,6 +161,9 @@ final class LargeFilesViewModel {
             chosenFolder = url
         }
     }
+
+    /// Scans `folder` instead of the home folders, as if it were chosen from the folder menu.
+    func use(_ folder: URL) { chosenFolder = folder }
 
     func useHomeFolders() {
         chosenFolder = nil
@@ -258,6 +266,9 @@ final class LargeFilesViewModel {
     private func updateTotals() {
         filesByID = Dictionary(allFiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         extraCopyIDs = Set(result.extraCopies.map(\.id))
+        likelyCopyIDs = Set(result.likelyCopies.map(\.id))
+        identicalSets = result.duplicates.filter(\.match.isIdentical)
+        likelySets = result.duplicates.filter { !$0.match.isIdentical }
         let others = result.otherLargeFiles
         otherLargeFileIDs = Set(others.map(\.id))
         largeFilesBytes = others.reduce(0) { $0 + $1.size }
@@ -306,6 +317,8 @@ final class LargeFilesViewModel {
             if file.sharesStorage { updated.bytesIsUpperBound = true }
             if extraCopyIDs.contains(id) {
                 updated.extraCopiesBytes += file.size
+            } else if likelyCopyIDs.contains(id) {
+                updated.likelyCopiesBytes += file.size
             } else if otherLargeFileIDs.contains(id) {
                 updated.largeFilesBytes += file.size
             }
@@ -321,7 +334,8 @@ final class LargeFilesViewModel {
         if selectedIDs.contains(file.id) { selectedIDs.remove(file.id) } else { selectedIDs.insert(file.id) }
     }
 
-    /// Ticks every copy except the newest in each duplicate set.
+    /// Ticks every copy except the newest in each set of identical files. Likely copies aren't
+    /// the same bytes, so they're only ever ticked by hand.
     func selectExtraCopies() {
         // As one change, so the selection is added up once.
         selectedIDs.formUnion(extraCopyIDs)
@@ -400,7 +414,7 @@ final class LargeFilesViewModel {
                 remaining.largeFiles.removeAll { moved.contains($0.id) }
                 remaining.duplicates = remaining.duplicates.compactMap { set in
                     let files = set.files.filter { !moved.contains($0.id) }
-                    return files.count > 1 ? DuplicateSet(id: set.id, files: files) : nil
+                    return files.count > 1 ? DuplicateSet(id: set.id, files: files, match: set.match) : nil
                 }
                 result = remaining
                 selectedIDs.subtract(moved)
@@ -457,7 +471,7 @@ final class LargeFilesViewModel {
             previous.largeFiles = previous.largeFiles.compactMap { lost.contains($0.id) ? nil : refreshed($0) }
             previous.duplicates = previous.duplicates.compactMap { set in
                 let files = set.files.compactMap { lost.contains($0.id) ? nil : refreshed($0) }
-                return files.count > 1 ? DuplicateSet(id: set.id, files: files) : nil
+                return files.count > 1 ? DuplicateSet(id: set.id, files: files, match: set.match) : nil
             }
             result = previous
             message = outcome.failures.isEmpty

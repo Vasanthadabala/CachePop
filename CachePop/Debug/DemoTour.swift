@@ -171,6 +171,15 @@ enum DemoTour {
             snap("08-duplicates-dark", folder)
             NSApp.appearance = NSAppearance(named: .aqua)
             await pause(0.5)
+
+            // Likely copies on their own: Pictures holds one picture saved as JPEG and as PNG.
+            model.duplicates.startOver()
+            model.duplicates.use(model.duplicates.home.appendingPathComponent("Pictures", isDirectory: true))
+            model.duplicates.scan()
+            await waitUntil(timeout: 600) { model.duplicates.phase == .results }
+            await pause(1)
+            snap("08b-duplicates-likely", folder)
+            model.duplicates.useHomeFolders()
         }
 
         // Organize: sorting a messy folder, then putting it back.

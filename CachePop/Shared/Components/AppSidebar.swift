@@ -472,7 +472,7 @@ extension AppModel {
         case .duplicates:
             switch duplicates.phase {
             case .start:
-                return SidebarStatus(subtitle: "Identical copies")
+                return SidebarStatus(subtitle: "Identical and likely copies")
             case .scanning:
                 return SidebarStatus(subtitle: "Scanning…", isBusy: true)
             case .results:

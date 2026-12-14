@@ -76,8 +76,8 @@ struct FunctionalAuditLargeFilesTests {
         #expect(settings.largeFileThreshold == 1_000_000_000)
         #expect(model.thresholdDescription == "1 GB")
 
-        // Shown as "100 KB" (100,000 bytes): at the floor for duplicates.
-        let small = try fixture.file("Downloads/a.pdf", bytes: 100_000)
+        // Shown as "10 KB" (10,000 bytes): at the floor for duplicates.
+        let small = try fixture.file("Downloads/a.pdf", bytes: 10_000)
         try FileManager.default.copyItem(at: small, to: fixture.url("Downloads/b.pdf"))
         #expect(LargeFilesScanner.scan(roots: [fixture.url("Downloads")]).duplicates.count == 1)
     }

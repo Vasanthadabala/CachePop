@@ -46,10 +46,10 @@ struct DuplicatesSectionTests {
 
     @Test func wordDocumentsUnder1MBAreFoundButTinyFilesAreNot() throws {
         let fixture = try Fixture()
-        try fixture.file("Documents/Letter.docx", bytes: 150_000)
-        try fixture.file("Downloads/Letter.docx", bytes: 150_000)
-        try fixture.file("Documents/Note.pdf", bytes: 40_000)
-        try fixture.file("Downloads/Note.pdf", bytes: 40_000)
+        try fixture.file("Documents/Letter.docx", bytes: 15_000)
+        try fixture.file("Downloads/Letter.docx", bytes: 15_000)
+        try fixture.file("Documents/Note.pdf", bytes: 5_000)
+        try fixture.file("Downloads/Note.pdf", bytes: 5_000)
 
         let result = LargeFilesScanner.scan(roots: [fixture.url("Documents"), fixture.url("Downloads")], finding: [.duplicates])
 
@@ -95,7 +95,7 @@ struct DuplicatesSectionTests {
                              maintenanceRunner: InertMaintenanceRunner(delay: .zero))
 
         #expect(model.largeFiles.kind == .largeFiles && model.duplicates.kind == .duplicates)
-        #expect(model.sidebarStatus(for: .duplicates).subtitle == "Identical copies")
+        #expect(model.sidebarStatus(for: .duplicates).subtitle == "Identical and likely copies")
         #expect(model.sidebarStatus(for: .largeFiles).subtitle.hasPrefix("Files over"))
     }
 

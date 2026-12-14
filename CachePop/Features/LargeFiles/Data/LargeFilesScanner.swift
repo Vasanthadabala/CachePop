@@ -7,9 +7,9 @@ import Foundation
 nonisolated enum LargeFilesScanner {
     /// Decimal megabytes, the way sizes are shown: 100 MB is 100,000,000 bytes.
     static let largeFileThreshold: Int64 = 100 * 1_000_000
-    /// Smaller copies aren't worth the user's attention. Low enough for Word documents and
-    /// PDFs, which are often well under 1 MB; only the kinds below are compared, so it stays quick.
-    static let duplicateMinimumSize: Int64 = 100_000
+    /// Smaller copies aren't worth the user's attention. Low enough for Word documents, which
+    /// are often 15–60 KB; only the kinds below are compared, so it stays quick.
+    static let duplicateMinimumSize: Int64 = 10_000
     /// Duplicates compares only videos, photos, installers, PDFs and Word documents. Photos are
     /// the formats the Photos section reads; videos are found by type, as Large Files' Videos
     /// filter finds them.
@@ -150,6 +150,7 @@ nonisolated enum LargeFilesScanner {
         if findsCopies {
             progress("Comparing files with the same size…")
             result.duplicates = duplicateSets(bySize.values.filter { $0.count > 1 })
+            result.copyCandidates = bySize.values.flatMap { $0 }
         }
         return result
     }
