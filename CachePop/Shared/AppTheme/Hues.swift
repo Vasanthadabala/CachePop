@@ -102,6 +102,7 @@ extension AppSection {
         case .cleanUp:       AppTheme.Modules.cleanUp
         case .largeFiles:    AppTheme.Modules.largeFiles
         case .duplicates:    AppTheme.Modules.duplicates
+        case .organize:      AppTheme.Modules.organize
         case .photos:        AppTheme.Modules.photos
         case .systemMonitor: AppTheme.Modules.systemMonitor
         case .diskUsage:     AppTheme.Modules.diskUsage

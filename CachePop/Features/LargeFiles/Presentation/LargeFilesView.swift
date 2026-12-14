@@ -40,7 +40,7 @@ struct LargeFilesView: View {
 
     private var introDetail: String {
         model.kind == .duplicates
-            ? "Find identical copies of files over 1 MB. Review them before moving the extra copies to the Trash."
+            ? "Find copies of your videos, photos, installers, PDFs and Word documents, identical or saved again. Review them before moving the extra copies to the Trash."
             : "Find files over \(model.thresholdDescription). Review them before moving them to the Trash."
     }
 
@@ -57,9 +57,11 @@ struct LargeFilesView: View {
             ] + shared
         case .duplicates:
             return [
-                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Same contents, checked byte for byte, whatever they're called."),
-                FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest copy of each file is kept unless you tick it.")
-            ] + shared
+                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Videos, photos, installers, PDFs and Word documents, checked byte for byte."),
+                FeatureIntroPoint(symbolName: "sparkle.magnifyingglass", title: "Likely copies", subtitle: "The same photo, video or document saved again, converted, or with new metadata."),
+                FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest copy of each file is kept unless you tick it."),
+                FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects and libraries skipped", subtitle: "Source folders, build output and the Photos and Music libraries are left alone.")
+            ]
         }
     }
 }
@@ -219,12 +221,16 @@ private struct LargeFilesResultsView: View {
             let count = model.result.largeFiles.count
             return "\(count) large \(count == 1 ? "file" : "files")"
         case .duplicates:
-            let count = model.result.duplicates.count
-            return "\(count) \(count == 1 ? "set" : "sets") of copies"
+            let identical = model.identicalSets.count
+            let likely = model.likelySets.count
+            if identical == 0, likely > 0 { return "\(likely) \(likely == 1 ? "set" : "sets") of likely copies" }
+            let sets = "\(identical) \(identical == 1 ? "set" : "sets") of copies"
+            return likely > 0 ? sets + " and \(likely) likely" : sets
         }
     }
 
-    /// The page's colour for what's ticked, and a very light shade of it for what isn't.
+    /// The page's colour for ticked copies, a light shade for ticked likely copies, and a very
+    /// light one for what isn't ticked.
     private var segments: [BreakdownSegment] {
         let style = model.section.style
         switch model.kind {
@@ -232,9 +238,14 @@ private struct LargeFilesResultsView: View {
             return [BreakdownSegment(id: "large", title: "Large files", color: style.control,
                                      total: model.largeFilesBytes, selected: model.selection.largeFilesBytes)]
         case .duplicates:
-            let copiesTotal = model.reviewBytes - model.largeFilesBytes
-            return [BreakdownSegment(id: "copies", title: "Extra copies", color: style.control,
-                                     total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))]
+            let identicalTotal = model.result.identicalExtraBytes
+            let likelyTotal = max(model.reviewBytes - model.largeFilesBytes - identicalTotal, 0)
+            return [
+                BreakdownSegment(id: "copies", title: "Extra copies", color: style.control,
+                                 total: identicalTotal, selected: min(model.selection.extraCopiesBytes, identicalTotal)),
+                BreakdownSegment(id: "likely", title: "Likely copies", color: style.light,
+                                 total: likelyTotal, selected: min(model.selection.likelyCopiesBytes, likelyTotal))
+            ]
         }
     }
 
@@ -308,49 +319,100 @@ private struct LargeFilesResultsView: View {
     @ViewBuilder
     private var duplicateList: some View {
         if model.result.duplicates.isEmpty {
-            EmptyStateView(symbolName: "doc.on.doc", title: "No duplicates", message: "No identical files over 1 MB were found here.")
+            EmptyStateView(symbolName: "doc.on.doc", title: "No duplicates", message: "No copies of videos, photos, installers, PDFs or Word documents were found here.")
                 .frame(height: 170)
                 .card()
         } else {
-            HStack {
-                InlineNote(text: "The newest copy of each file is kept unless you tick it.")
-                Spacer()
-                Button("Select Extra Copies", action: model.selectExtraCopies)
-            }
+            if !model.identicalSets.isEmpty {
+                HStack {
+                    InlineNote(text: "The newest copy of each file is kept unless you tick it.")
+                    Spacer()
+                    Button("Select Extra Copies", action: model.selectExtraCopies)
+                }
 
-            // Lazy: a home folder can hold thousands of sets, all redrawn on every tick.
-            LazyVStack(spacing: AppTheme.Spacing.m) {
-                ForEach(model.result.duplicates) { set in
-                    VStack(spacing: 0) {
-                        CardHeader(
-                            set.files.first?.name ?? "File",
-                            symbolName: "doc.on.doc"
-                        ) {
-                            HStack(spacing: AppTheme.Spacing.s) {
-                                Pill(text: "\(set.files.count) copies")
-                                SizeText(bytes: set.extraBytes, isUpperBound: set.mayShareStorage, emphasized: true)
-                            }
-                        }
-                        RowDivider(leadingInset: 0)
-                        ForEach(Array(set.files.enumerated()), id: \.element.id) { index, file in
-                            if index > 0 { RowDivider(leadingInset: 72) }
-                            FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id),
-                                    tag: index == 0 ? (set.firstIsNewest ? "Newest" : "Kept") : nil,
-                                    isCurrent: model.currentFileID == file.id, onPreview: { model.preview(file) }) {
-                                model.toggle(file)
-                            }
-                        }
-                        if model.allCopiesSelected(set) {
-                            RowDivider(leadingInset: 0)
-                            InlineNote(text: "Every copy is ticked, so none would be left.", symbolName: "exclamationmark.triangle", tone: .warning)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, AppTheme.Spacing.m)
-                                .padding(.vertical, 7)
-                        }
-                    }
-                    .card()
+                // Lazy: a home folder can hold thousands of sets, all redrawn on every tick.
+                LazyVStack(spacing: AppTheme.Spacing.m) {
+                    ForEach(model.identicalSets) { setCard($0) }
                 }
             }
+
+            if !model.likelySets.isEmpty {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    Text("Likely copies")
+                        .font(AppTheme.Typography.title2)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    InlineNote(text: "The same photo, video or document, but not the same bytes. Nothing here is ticked for you.")
+                }
+                .padding(.top, model.identicalSets.isEmpty ? 0 : AppTheme.Spacing.s)
+
+                LazyVStack(spacing: AppTheme.Spacing.m) {
+                    ForEach(model.likelySets) { setCard($0) }
+                }
+            }
+        }
+    }
+
+    private func setCard(_ set: DuplicateSet) -> some View {
+        VStack(spacing: 0) {
+            CardHeader(set.files.first?.name ?? "File", symbolName: set.match.symbolName) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    if let label = set.match.label { Pill(text: label) }
+                    Pill(text: "\(set.files.count) copies")
+                    SizeText(bytes: set.extraBytes, isUpperBound: set.mayShareStorage, emphasized: true)
+                }
+            }
+            RowDivider(leadingInset: 0)
+            ForEach(Array(set.files.enumerated()), id: \.element.id) { index, file in
+                if index > 0 { RowDivider(leadingInset: 72) }
+                FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id),
+                        tag: index == 0 ? keptTag(set) : nil,
+                        isCurrent: model.currentFileID == file.id, onPreview: { model.preview(file) }) {
+                    model.toggle(file)
+                }
+            }
+            if model.allCopiesSelected(set) {
+                RowDivider(leadingInset: 0)
+                InlineNote(text: "Every copy is ticked, so none would be left.", symbolName: "exclamationmark.triangle", tone: .warning)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, 7)
+            }
+        }
+        .card()
+    }
+
+    /// What the first copy is: the newest, or for photos and videos that aren't identical the
+    /// largest, which is likely the best.
+    private func keptTag(_ set: DuplicateSet) -> String {
+        switch set.match {
+        case .samePhoto, .sameVideo:
+            let sizes = set.files.map(\.size)
+            if sizes.count > 1, sizes[0] > sizes[1] { return "Largest" }
+            return set.firstIsNewest ? "Newest" : "Kept"
+        case .identical, .sameDocument:
+            return set.firstIsNewest ? "Newest" : "Kept"
+        }
+    }
+}
+
+extension DuplicateMatch {
+    /// How a set of likely copies matched. Identical copies need no label.
+    var label: String? {
+        switch self {
+        case .identical:    nil
+        case .samePhoto:    "Same photo"
+        case .sameVideo:    "Same video"
+        case .sameDocument: "Same text"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .identical:    "doc.on.doc"
+        case .samePhoto:    "photo"
+        case .sameVideo:    "film"
+        case .sameDocument: "doc.text"
         }
     }
 }

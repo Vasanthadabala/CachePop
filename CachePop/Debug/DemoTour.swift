@@ -171,6 +171,38 @@ enum DemoTour {
             snap("08-duplicates-dark", folder)
             NSApp.appearance = NSAppearance(named: .aqua)
             await pause(0.5)
+
+            // Likely copies on their own: Pictures holds one picture saved as JPEG and as PNG.
+            model.duplicates.startOver()
+            model.duplicates.use(model.duplicates.home.appendingPathComponent("Pictures", isDirectory: true))
+            model.duplicates.scan()
+            await waitUntil(timeout: 600) { model.duplicates.phase == .results }
+            await pause(1)
+            snap("08b-duplicates-likely", folder)
+            model.duplicates.useHomeFolders()
+        }
+
+        // Organize: sorting a messy folder, then putting it back.
+        model.section = .organize
+        await pause(0.8)
+        snap("08c-organize-start", folder)
+        if !readOnly {
+            model.organize.use(model.organize.home.appendingPathComponent("Desktop/Inbox", isDirectory: true))
+            model.organize.lookAtFiles()
+            await waitUntil(timeout: 60) { model.organize.phase == .preview }
+            await pause(1)
+            snap("08d-organize-preview", folder)
+            model.organize.sort()
+            await waitUntil(timeout: 60) { model.organize.phase == .done }
+            await pause(0.8)
+            snap("08e-organize-done", folder)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            await pause(0.8)
+            snap("08e-organize-done-dark", folder)
+            NSApp.appearance = NSAppearance(named: .aqua)
+            model.organize.undo()
+            await waitUntil(timeout: 60) { model.organize.lastSort == nil && !model.organize.isUndoing }
+            await pause(0.5)
         }
 
         model.section = .photos

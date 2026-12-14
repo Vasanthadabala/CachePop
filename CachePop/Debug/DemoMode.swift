@@ -220,6 +220,17 @@ nonisolated private enum FixtureBuilder {
         try file("Documents/Invoices/Invoice-0412.pdf", mb: 1.6)
         try fileManager.copyItem(at: home.appendingPathComponent("Documents/Invoices/Invoice-0412.pdf"), to: home.appendingPathComponent("Downloads/Invoice-0412.pdf"))
         try fileManager.copyItem(at: home.appendingPathComponent("Documents/Invoices/Invoice-0412.pdf"), to: home.appendingPathComponent("Downloads/Invoice-0412 (1).pdf"))
+        try file("Documents/Proposal.docx", mb: 0.4)
+        try fileManager.copyItem(at: home.appendingPathComponent("Documents/Proposal.docx"), to: home.appendingPathComponent("Downloads/Proposal.docx"))
+
+        // A messy folder (for the Organize screen). Every size differs, so none of them is a
+        // duplicate.
+        let inbox = ["Holiday.jpg", "Screenshot 2026-12-01.png", "Trip.mov", "Podcast episode.mp3", "Lease.pdf",
+                     "Budget.xlsx", "Meeting notes.txt", "Figma-Setup.dmg", "Fonts.zip", "deploy.sh"]
+        for (index, name) in inbox.enumerated() {
+            try file("Desktop/Inbox/" + name, mb: 0.02 + Double(index) * 0.007)
+        }
+        try file("Desktop/Inbox/Old drafts/draft.docx", mb: 0.03)
         try file("Projects/App/Sources/main.swift", mb: 0.01)
 
         // Build output inside project folders
@@ -290,6 +301,10 @@ nonisolated private enum FixtureBuilder {
                                    ("Fog", 128, "2026:07:14 18:00:00"), ("Night", 4, "2026:07:14 20:00:00"), ("Bright", 252, "2026:07:15 12:00:00")] {
             try cameraPhoto(home.appendingPathComponent("Pictures/\(name).jpg"), level: level, date: date)
         }
+        // One picture saved twice, as JPEG and as PNG: not the same bytes, so Duplicates lists
+        // them as likely copies.
+        try sunset(home.appendingPathComponent("Pictures/Sunset.jpg"), type: "public.jpeg")
+        try sunset(home.appendingPathComponent("Pictures/Edits/Sunset edited.png"), type: "public.png")
         for path in ["Library/Application Support/com.figma.Desktop", "Library/Containers/com.figma.Desktop",
                      "Library/Preferences/com.figma.Desktop.plist", "Library/Application Support/com.electron.zoomus",
                      "Library/Preferences/com.sketchup.SketchUp.2021.plist", "Library/Preferences/net.whatsapp.WhatsApp.plist"] {
@@ -344,6 +359,32 @@ nonisolated private enum FixtureBuilder {
         let metadata: [CFString: Any] = [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Demo", kCGImagePropertyTIFFModel: "Camera"],
                                        kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: date]]
         CGImageDestinationAddImage(destination, image, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// A sky, a sun and a hill, saved as `type`.
+    private static func sunset(_ url: URL, type: String) throws {
+        let width = 1200, height = 800
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let gradient = CGGradient(colorsSpace: space, colors: [CGColor(red: 0.32, green: 0.2, blue: 0.5, alpha: 1),
+                                                                     CGColor(red: 0.98, green: 0.58, blue: 0.3, alpha: 1)] as CFArray,
+                                        locations: [0, 1]) else { throw CocoaError(.fileWriteUnknown) }
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: .zero, options: [])
+        context.setFillColor(CGColor(red: 1, green: 0.86, blue: 0.45, alpha: 1))
+        context.fillEllipse(in: CGRect(x: 700, y: 260, width: 220, height: 220))
+        context.setFillColor(CGColor(red: 0.12, green: 0.22, blue: 0.18, alpha: 1))
+        context.move(to: .zero)
+        context.addCurve(to: CGPoint(x: width, y: 120), control1: CGPoint(x: 400, y: 420), control2: CGPoint(x: 800, y: 40))
+        context.addLine(to: CGPoint(x: width, y: 0))
+        context.fillPath()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let image = context.makeImage(),
+              let destination = CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
 

@@ -93,6 +93,8 @@ struct RootView: View {
             LargeFilesView(model: model.largeFiles)
         case .duplicates:
             LargeFilesView(model: model.duplicates)
+        case .organize:
+            OrganizeView(model: model.organize)
         case .photos:
             PhotosView(model: model.photos)
         case .systemMonitor:

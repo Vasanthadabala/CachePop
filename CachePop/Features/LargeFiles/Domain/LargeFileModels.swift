@@ -49,13 +49,36 @@ nonisolated struct FoundFile: Identifiable, Sendable, Hashable {
 
 
 /// Files with identical contents. Sorted newest first, so the first is the one to keep.
+/// How the files of a set were found to be copies.
+nonisolated enum DuplicateMatch: Sendable, Equatable {
+    /// Byte for byte the same.
+    case identical
+    /// Not the same bytes, but the same picture: converted, resized a little, or with its tags
+    /// or other metadata changed.
+    case samePhoto
+    /// Not the same bytes, but the same length, shape and picture: re-saved or with its metadata
+    /// changed.
+    case sameVideo
+    /// Not the same bytes, but the same pages and text: re-saved, or with its author, title or
+    /// dates changed.
+    case sameDocument
+
+    var isIdentical: Bool { self == .identical }
+}
+
 nonisolated struct DuplicateSet: Identifiable, Sendable, Equatable {
     let id: String
     let files: [FoundFile]
+    var match: DuplicateMatch = .identical
 
     var fileSize: Int64 { files.first?.size ?? 0 }
-    /// Space taken by every copy beyond the first.
-    var extraBytes: Int64 { fileSize * Int64(max(files.count - 1, 0)) }
+    /// Space taken by every copy beyond the first. Likely copies differ in size, so each counts
+    /// its own.
+    var extraBytes: Int64 {
+        match.isIdentical
+            ? fileSize * Int64(max(files.count - 1, 0))
+            : files.dropFirst().reduce(0) { $0 + $1.size }
+    }
     /// False when another copy has the same modification date. The first is then the one kept
     /// because of its name and place, not because it is newer.
     var firstIsNewest: Bool {
@@ -82,10 +105,17 @@ nonisolated struct LargeFilesResult: Sendable, Equatable {
     var externalRoots: [URL] = []
 
     var duplicateExtraBytes: Int64 { duplicates.reduce(0) { $0 + $1.extraBytes } }
-    var extraCopies: [FoundFile] { duplicates.flatMap { Array($0.files.dropFirst()) } }
+    var identicalExtraBytes: Int64 { duplicates.filter(\.match.isIdentical).reduce(0) { $0 + $1.extraBytes } }
+    /// The copies beyond the first in sets of identical files: the ones Select Extra Copies ticks.
+    var extraCopies: [FoundFile] { duplicates.filter(\.match.isIdentical).flatMap { Array($0.files.dropFirst()) } }
+    /// The same in sets of likely copies, which are only ever ticked by hand.
+    var likelyCopies: [FoundFile] { duplicates.filter { !$0.match.isIdentical }.flatMap { Array($0.files.dropFirst()) } }
+    /// Every file of the kinds Duplicates compares, from a duplicates scan, for the deeper check
+    /// that follows it. Emptied before the result is shown.
+    var copyCandidates: [FoundFile] = []
     /// Keep the headline and its two categories from counting large duplicate copies twice.
     var otherLargeFiles: [FoundFile] {
-        let copies = Set(extraCopies.map(\.id))
+        let copies = Set((extraCopies + likelyCopies).map(\.id))
         return largeFiles.filter { !copies.contains($0.id) }
     }
 

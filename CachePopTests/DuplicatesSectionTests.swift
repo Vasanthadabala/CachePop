@@ -9,8 +9,8 @@ import Testing
 struct DuplicatesSectionTests {
     @Test func eachScanFindsOnlyItsOwnKind() throws {
         let fixture = try Fixture()
-        try fixture.file("Files/copy-one.bin", bytes: 1_200_000)
-        try fixture.file("Files/copy-two.bin", bytes: 1_200_000)
+        try fixture.file("Files/copy-one.pdf", bytes: 1_200_000)
+        try fixture.file("Files/copy-two.pdf", bytes: 1_200_000)
         try fixture.file("Files/big.bin", bytes: 3_000_000)
         let root = [fixture.url("Files")]
 
@@ -24,6 +24,36 @@ struct DuplicatesSectionTests {
 
         let both = LargeFilesScanner.scan(roots: root, largeThreshold: 2_000_000)
         #expect(both.largeFiles.count == 1 && both.duplicates.count == 1, "Without a choice it still finds both")
+    }
+
+    @Test func onlyVideosPhotosInstallersPDFsAndWordDocumentsAreCompared() throws {
+        let fixture = try Fixture()
+        // Each pair has its own size: the fixture fills every file with the same byte.
+        let compared = ["clip.mov", "clip.mp4", "IMG_1.heic", "IMG_2.jpg", "Shot.dng", "Setup.dmg", "Tool.pkg",
+                        "Xcode.xip", "Linux.iso", "Invoice.pdf", "Letter.doc", "Report.docx"]
+        let ignored = ["Backup.zip", "Slides.key", "Song.m4a", "Notes.txt", "Budget.xlsx", "Data.bin", "Report.pages"]
+        for (index, name) in (compared + ignored).enumerated() {
+            let bytes = 200_000 + index * 8_192
+            try fixture.file("Files/" + name, bytes: bytes)
+            try fixture.file("Files/Copies/" + name, bytes: bytes)
+        }
+
+        let result = LargeFilesScanner.scan(roots: [fixture.url("Files")], finding: [.duplicates])
+
+        #expect(Set(result.duplicates.compactMap { $0.files.first?.name }) == Set(compared))
+        #expect(result.duplicates.allSatisfy { $0.files.count == 2 })
+    }
+
+    @Test func wordDocumentsUnder1MBAreFoundButTinyFilesAreNot() throws {
+        let fixture = try Fixture()
+        try fixture.file("Documents/Letter.docx", bytes: 15_000)
+        try fixture.file("Downloads/Letter.docx", bytes: 15_000)
+        try fixture.file("Documents/Note.pdf", bytes: 5_000)
+        try fixture.file("Downloads/Note.pdf", bytes: 5_000)
+
+        let result = LargeFilesScanner.scan(roots: [fixture.url("Documents"), fixture.url("Downloads")], finding: [.duplicates])
+
+        #expect(result.duplicates.map { $0.files.map(\.name) } == [["Letter.docx", "Letter.docx"]])
     }
 
     @Test func theDuplicatesPageFindsCopiesAndTheLargeFilesPageDoesnt() async throws {
@@ -65,7 +95,7 @@ struct DuplicatesSectionTests {
                              maintenanceRunner: InertMaintenanceRunner(delay: .zero))
 
         #expect(model.largeFiles.kind == .largeFiles && model.duplicates.kind == .duplicates)
-        #expect(model.sidebarStatus(for: .duplicates).subtitle == "Identical copies")
+        #expect(model.sidebarStatus(for: .duplicates).subtitle == "Identical and likely copies")
         #expect(model.sidebarStatus(for: .largeFiles).subtitle.hasPrefix("Files over"))
     }
 

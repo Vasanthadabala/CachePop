@@ -21,6 +21,11 @@ extension LargeFilesViewModel {
                   kind: kind)
     }
 }
+extension OrganizeViewModel {
+    convenience init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.init(home: home, organizer: FolderOrganizer(), desktop: MacDesktopInteraction())
+    }
+}
 extension PhotosViewModel {
     convenience init(home: URL = FileManager.default.homeDirectoryForCurrentUser, allowsLibrary: Bool = true) {
         self.init(home: home, allowsLibrary: allowsLibrary, scanner: LivePhotoScanner(), library: LivePhotoLibrary(),
