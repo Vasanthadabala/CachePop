@@ -14,9 +14,11 @@ extension DiskUsageViewModel {
     }
 }
 extension LargeFilesViewModel {
-    convenience init(home: URL = FileManager.default.homeDirectoryForCurrentUser, settings: AppSettings? = nil) {
+    convenience init(home: URL = FileManager.default.homeDirectoryForCurrentUser, settings: AppSettings? = nil,
+                     kind: FileSearch = .largeFiles) {
         self.init(home: home, settings: settings, scanner: LiveLargeFilesScanner(), classifier: SystemFileClassifier(),
-                  fileActions: FileActionService.shared, restorer: LiveTrashRestorer(), desktop: MacDesktopInteraction())
+                  fileActions: FileActionService.shared, restorer: LiveTrashRestorer(), desktop: MacDesktopInteraction(),
+                  kind: kind)
     }
 }
 extension PhotosViewModel {

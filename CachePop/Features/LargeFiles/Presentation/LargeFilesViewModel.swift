@@ -1,20 +1,19 @@
 import SwiftUI
 
+/// One section that finds files in the user's folders to review and move to the Trash. The app
+/// has two: Large Files (`kind` `.largeFiles`) and Duplicates (`.duplicates`). They share
+/// everything about ticking, checking and moving files, and each scans only for its own kind.
 @Observable
 @MainActor
 final class LargeFilesViewModel {
     enum Phase { case start, scanning, results }
 
-    enum Tab: String, CaseIterable, Identifiable {
-        case large
-        case duplicates
-        var id: String { rawValue }
-    }
+    /// Which section this is, and what its scan looks for.
+    let kind: FileSearch
 
     /// Set without `withAnimation`; the page animates it. Inside `withAnimation`, after other changes,
     /// SwiftUI could redraw the sidebar before the new phase was stored and leave its spinner running.
     private(set) var phase: Phase = .start
-    var tab: Tab = .large
     /// nil means the standard home folders.
     private(set) var chosenFolder: URL?
     private(set) var result: LargeFilesResult = .empty {
@@ -91,7 +90,9 @@ final class LargeFilesViewModel {
     @ObservationIgnored private var resetWhenIdle = false
 
     init(home: URL, settings: (any LargeFilePreferencesProviding)?, scanner: any LargeFilesScanning, classifier: any FileClassifying,
-         fileActions: any FileActionPerforming, restorer: any TrashRestoring, desktop: any DesktopInteracting) {
+         fileActions: any FileActionPerforming, restorer: any TrashRestoring, desktop: any DesktopInteracting,
+         kind: FileSearch = .largeFiles) {
+        self.kind = kind
         self.home = home
         self.settings = settings
         self.scanner = scanner
@@ -141,9 +142,17 @@ final class LargeFilesViewModel {
             : "Never Clean covers \(skipped.count) of these folders, so they weren't checked."
     }
 
+    var externalFoldersNotice: String? {
+        let external = result.externalRoots
+        guard let first = external.first else { return nil }
+        return external.count == 1
+            ? "“\(first.lastPathComponent)” is on another drive, so it wasn't checked. CachePop only looks through this Mac's internal drive."
+            : "\(external.count) of these folders are on another drive, so they weren't checked. CachePop only looks through this Mac's internal drive."
+    }
+
     func chooseFolder() {
-        if let url = desktop.chooseFolder(startingAt: chosenFolder ?? home,
-                                          message: "Choose a folder to look for large and duplicate files.") {
+        let message = kind == .duplicates ? "Choose a folder to look for duplicate files." : "Choose a folder to look for large files."
+        if let url = desktop.chooseFolder(startingAt: chosenFolder ?? home, message: message) {
             chosenFolder = url
         }
     }
@@ -178,10 +187,11 @@ final class LargeFilesViewModel {
         // Standard home folders on the Never Clean list were left out on purpose; folders the user
         // named are worth a word when they were left out.
         let namedRoots = chosenFolder != nil || !(settings?.largeFileFolders ?? []).isEmpty
+        let finding = kind
         phase = .scanning
 
         task = Task { [weak self, scanner] in
-            var result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped) { [weak self] path in
+            var result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped, finding: finding) { [weak self] path in
                 Task { @MainActor [weak self] in
                     guard let self, self.scanRevision == revision else { return }
                     self.currentPath = path
@@ -190,7 +200,6 @@ final class LargeFilesViewModel {
             guard let self, !Task.isCancelled, self.scanRevision == revision else { return }
             if !namedRoots { result.skippedRoots = [] }
             self.result = result
-            self.tab = result.largeFiles.isEmpty && !result.duplicates.isEmpty ? .duplicates : .large
             self.phase = .results
             // The walk's file lists and hash buffers are freed by now, but the allocator keeps
             // their pages resident until asked.
@@ -230,7 +239,6 @@ final class LargeFilesViewModel {
         }
         resetWhenIdle = false
         startOver()
-        tab = .large
         chosenFolder = nil
         kindFilter = nil
         ageFilter = .any
@@ -270,7 +278,7 @@ final class LargeFilesViewModel {
             previewURL = nil
         } else if let id = currentFileID, let file = filesByID[id] {
             previewURL = file.url
-        } else if let first = filteredLargeFiles.first {
+        } else if let first = filteredLargeFiles.first ?? result.duplicates.first?.files.first {
             preview(first)
         }
     }

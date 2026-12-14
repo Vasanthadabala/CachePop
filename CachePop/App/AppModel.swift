@@ -6,6 +6,8 @@ enum AppSection: String, Identifiable {
     case smartScan
     case cleanUp
     case largeFiles
+    /// Identical copies of files in the user's folders.
+    case duplicates
     case photos
     case systemMonitor
     case diskUsage
@@ -22,16 +24,20 @@ enum AppSection: String, Identifiable {
 
     /// The sections with a number: ⌘1 … ⌘8. These keep their numbers when the sidebar is
     /// rearranged, so a shortcut someone has learned goes on working.
-    static let numbered: [AppSection] = [.cleanUp, .largeFiles, .photos, .systemMonitor, .diskUsage, .apps, .loginItems, .maintenance]
+    /// Duplicates came later, so it takes ⌘9 rather than moving the others.
+    static let numbered: [AppSection] = [.cleanUp, .largeFiles, .photos, .systemMonitor, .diskUsage, .apps, .loginItems, .maintenance, .duplicates]
 
-    /// The sections listed in the View menu, in order: Smart Scan (⌘0), then the numbered ones.
-    static let navigation: [AppSection] = [.smartScan] + numbered
+    /// The sections listed in the View menu, in the sidebar's order: Smart Scan (⌘0), then the
+    /// numbered ones, with Duplicates under Large Files.
+    static let navigation: [AppSection] = [.smartScan, .cleanUp, .largeFiles, .duplicates, .photos, .diskUsage, .apps, .loginItems,
+                                           .maintenance, .systemMonitor]
 
     var title: String {
         switch self {
         case .smartScan:  "Smart Scan"
         case .cleanUp:    "Clean Up"
         case .largeFiles: "Large Files"
+        case .duplicates: "Duplicates"
         case .photos:     "Photos"
         case .systemMonitor: "System Monitor"
         case .diskUsage:  "Disk Usage"
@@ -46,7 +52,8 @@ enum AppSection: String, Identifiable {
         switch self {
         case .smartScan:  "sparkles"
         case .cleanUp:    "trash"
-        case .largeFiles: "doc.on.doc"
+        case .largeFiles: "arrow.up.doc"
+        case .duplicates: "doc.on.doc"
         case .photos:     "photo.on.rectangle.angled"
         case .systemMonitor: "gauge.with.dots.needle.50percent"
         case .diskUsage:  "chart.pie"
@@ -62,7 +69,8 @@ enum AppSection: String, Identifiable {
         switch self {
         case .smartScan:  "sparkles"
         case .cleanUp:    "trash.fill"
-        case .largeFiles: "doc.on.doc.fill"
+        case .largeFiles: "arrow.up.doc.fill"
+        case .duplicates: "doc.on.doc.fill"
         case .photos:     "photo.fill.on.rectangle.fill"
         case .systemMonitor: "gauge.with.dots.needle.50percent"
         case .diskUsage:  "chart.pie.fill"
@@ -105,6 +113,7 @@ final class AppModel {
     let history: CleanHistory
     let cleanUp: CleanUpViewModel
     let largeFiles: LargeFilesViewModel
+    let duplicates: LargeFilesViewModel
     let photos: PhotosViewModel
     let diskUsage: DiskUsageViewModel
     let monitor: SystemMonitorViewModel
@@ -163,6 +172,7 @@ final class AppModel {
         self.notifications = notifications ?? SystemNotifications()
         cleanUp = CleanUpViewModel(engine: CleanupEngine(env: environment))
         largeFiles = LargeFilesViewModel(home: environment.home, settings: settings)
+        duplicates = LargeFilesViewModel(home: environment.home, settings: settings, kind: .duplicates)
         // Demo mode runs against a fixture home, and must never read the real Photos library.
         photos = PhotosViewModel(home: environment.home,
                                  allowsLibrary: environment.home.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL)
@@ -203,9 +213,11 @@ final class AppModel {
         }
         cleanUp.onAlwaysSkip = { [settings] item in settings.neverClean(item: item) }
         largeFiles.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
+        duplicates.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         photos.onSpaceChanged = { [weak self] in self?.refreshDiskWhileSettling() }
         // A scan's freed buffers stay resident until the allocator is asked to let them go.
         largeFiles.releaseUnusedMemory = { await MemoryResources.releaseUnusedPages() }
+        duplicates.releaseUnusedMemory = { await MemoryResources.releaseUnusedPages() }
         photos.releaseUnusedMemory = { await MemoryResources.releaseUnusedPages() }
         // Photos skips the user's Never Clean folders, like Clean Up and Large Files.
         photos.neverCleanFolders = { [settings] in settings.neverCleanFolders }
@@ -370,6 +382,7 @@ final class AppModel {
             isShowingHistory = false
             cleanUp.resetForNavigation()
         case .largeFiles: largeFiles.resetForNavigation()
+        case .duplicates: duplicates.resetForNavigation()
         case .photos: photos.resetForNavigation()
         case .diskUsage: diskUsage.resetForNavigation()
         case .apps: apps.resetForNavigation()
@@ -484,6 +497,8 @@ final class AppModel {
             if cleanUp.phase != .cleaning && cleanUp.phase != .scanning { cleanUp.scan() }
         case .largeFiles:
             if largeFiles.phase != .scanning { largeFiles.scan() }
+        case .duplicates:
+            if duplicates.phase != .scanning { duplicates.scan() }
         case .photos:
             if photos.phase != .scanning { photos.scan() }
         case .diskUsage:

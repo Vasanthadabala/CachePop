@@ -339,6 +339,8 @@ nonisolated enum ProjectBuildScanner {
             guard parts.count >= 4, root.path != homePath, !(parts.count == 3 && parts[1] == "Users"),
                   !(parts.count == 3 && parts[1] == "Volumes"),
                   !parts.dropFirst().contains(where: { $0.hasPrefix(".") || $0 == "Library" }) else { return nil }
+            // A project recorded on an external disk is left alone: only the internal drive is scanned.
+            guard context.env.isOnInternalDrive(root) else { return nil }
             if isOwnHome {
                 // Scratch folders tools work in, which come and go.
                 if ["/private/", "/tmp/", "/var/"].contains(where: root.path.hasPrefix) { return nil }

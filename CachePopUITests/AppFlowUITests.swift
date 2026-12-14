@@ -155,8 +155,9 @@ final class AppFlowUITests: XCTestCase {
         XCTAssertTrue(app.windows["main"].waitForExistence(timeout: 15))
         app.windows["main"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).click()
         let window = app.windows["main"]
+        // The smallest window (940 × 720).
         XCTAssertLessThanOrEqual(window.frame.width, 960)
-        XCTAssertLessThanOrEqual(window.frame.height, 690)
+        XCTAssertLessThanOrEqual(window.frame.height, 740)
 
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(app.popUpButtons["Appearance"].waitForExistence(timeout: 5))
@@ -187,9 +188,11 @@ final class AppFlowUITests: XCTestCase {
         app.buttons["Find Large Files"].click()
         XCTAssertTrue(app.buttons["Start Over"].waitForExistence(timeout: 30))
         capture("Compact Large Files", app: app)
-        let duplicates = app.radioButtons.matching(NSPredicate(format: "label BEGINSWITH 'Duplicates'")).firstMatch
-        XCTAssertTrue(duplicates.waitForExistence(timeout: 5))
-        duplicates.click()
+        // Duplicates is its own section, ⌘9.
+        app.typeKey("9", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Find Duplicates"].waitForExistence(timeout: 5))
+        app.buttons["Find Duplicates"].click()
+        XCTAssertTrue(app.buttons["Start Over"].waitForExistence(timeout: 30))
         capture("Compact duplicate headers \(appearance)", app: app)
 
         app.typeKey("1", modifierFlags: .command)

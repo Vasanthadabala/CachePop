@@ -413,7 +413,7 @@ private struct LargeFilesSettings: View {
             }
         }
 
-        SettingsCard("Scan folders") {
+        SettingsCard("Folders for Large Files and Duplicates") {
             HStack(spacing: AppTheme.Spacing.xs) {
                 if !settings.largeFileFolders.isEmpty {
                     Button("Use Home Folders") { withAnimation { settings.largeFileFolders = [] } }

@@ -70,13 +70,11 @@ struct NavigationResetTests {
         model.largeFiles.selectedIDs = Set(model.largeFiles.result.largeFiles.map(\.id))
         model.largeFiles.kindFilter = .videos
         model.largeFiles.ageFilter = .threeMonths
-        model.largeFiles.tab = .duplicates
         model.largeFiles.isConfirming = true
         model.section = .photos
         #expect(model.largeFiles.phase == .start && model.largeFiles.result.largeFiles.isEmpty)
         #expect(model.largeFiles.selectedIDs.isEmpty && !model.largeFiles.isConfirming)
         #expect(model.largeFiles.kindFilter == nil && model.largeFiles.ageFilter == .any)
-        #expect(model.largeFiles.tab == .large)
 
         model.photos.scan()
         try await waitFor { model.photos.phase == .results }

@@ -153,8 +153,17 @@ enum DemoTour {
             await pause(0.6)
             snap("07b-large-files-filter", folder)
             model.largeFiles.kindFilter = nil
-            model.largeFiles.tab = .duplicates
-            model.largeFiles.selectExtraCopies()
+        }
+
+        // Duplicates: its own section, under Large Files.
+        model.section = .duplicates
+        await pause(0.8)
+        snap("08a-duplicates-start", folder)
+        if !readOnly {
+            model.duplicates.scan()
+            await waitUntil(timeout: 600) { model.duplicates.phase == .results }
+            await pause(1)
+            model.duplicates.selectExtraCopies()
             await pause(0.8)
             snap("08-duplicates", folder)
             NSApp.appearance = NSAppearance(named: .darkAqua)

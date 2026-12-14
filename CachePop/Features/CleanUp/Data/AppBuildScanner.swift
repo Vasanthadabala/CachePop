@@ -26,7 +26,8 @@ nonisolated enum AppBuildScanner {
         for candidate in candidates {
             guard !Task.isCancelled else { break }
             let url = candidate.resolvingSymlinksInPath()
-            guard isDisposableBuild(candidate), seen.insert(url.path).inserted,
+            // A build on an external disk is left alone: only the internal drive is scanned.
+            guard context.env.isOnInternalDrive(url), isDisposableBuild(candidate), seen.insert(url.path).inserted,
                   // The existing Derived data item already accounts for this storage.
                   !url.path.hasPrefix(derivedData + "/"),
                   let info = MetadataReader.propertyList(from: url.appendingPathComponent("Contents/Info.plist")),

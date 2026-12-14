@@ -1,6 +1,7 @@
 import QuickLook
 import SwiftUI
 
+/// The Large Files and Duplicates pages: the same page, showing what its model's `kind` finds.
 struct LargeFilesView: View {
     @Bindable var model: LargeFilesViewModel
 
@@ -8,23 +9,11 @@ struct LargeFilesView: View {
         ZStack {
             switch model.phase {
             case .start:
-                FeatureIntroScreen(
-                    points: [
-                        FeatureIntroPoint(symbolName: "arrow.up.doc.fill", title: "Large files", subtitle: "Anything over \(model.thresholdDescription). Change it in Settings."),
-                        FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Duplicates", subtitle: "Identical contents, checked byte for byte."),
-                        FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects are skipped", subtitle: "Source folders and build output are left alone."),
-                        FeatureIntroPoint(symbolName: "photo.fill.on.rectangle.fill", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.")
-                    ],
-                    pointsTitle: "What it looks for"
-                ) {
-                    FeatureIntroHeader(
-                        section: .largeFiles,
-                        title: "Large files and duplicates",
-                        detail: "Find files over \(model.thresholdDescription) and identical copies. Review them before moving them to the Trash."
-                    ) {
+                FeatureIntroScreen(points: introPoints, pointsTitle: "What it looks for") {
+                    FeatureIntroHeader(section: model.section, title: introTitle, detail: introDetail) {
                         FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.s) {
                             Button(action: model.scan) {
-                                Label("Find Large Files", systemImage: "magnifyingglass")
+                                Label(model.kind == .duplicates ? "Find Duplicates" : "Find Large Files", systemImage: "magnifyingglass")
                             }
                             .buttonStyle(CapsuleButtonStyle())
                             .keyboardShortcut(.defaultAction)
@@ -35,7 +24,7 @@ struct LargeFilesView: View {
                 }
             case .scanning:
                 ProgressPanel(
-                    title: "Looking for large and duplicate files…",
+                    title: model.kind == .duplicates ? "Looking for duplicate files…" : "Looking for large files…",
                     detail: model.currentPath.isEmpty ? nil : abbreviate(model.currentPath, home: model.home),
                     onCancel: model.cancelScan
                 )
@@ -46,6 +35,38 @@ struct LargeFilesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(AppTheme.Motion.quick, value: model.phase)
     }
+
+    private var introTitle: String { model.kind == .duplicates ? "Duplicates" : "Large files" }
+
+    private var introDetail: String {
+        model.kind == .duplicates
+            ? "Find identical copies of files over 1 MB. Review them before moving the extra copies to the Trash."
+            : "Find files over \(model.thresholdDescription). Review them before moving them to the Trash."
+    }
+
+    private var introPoints: [FeatureIntroPoint] {
+        let shared = [
+            FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects are skipped", subtitle: "Source folders and build output are left alone."),
+            FeatureIntroPoint(symbolName: "photo.fill.on.rectangle.fill", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.")
+        ]
+        switch model.kind {
+        case .largeFiles:
+            return [
+                FeatureIntroPoint(symbolName: "arrow.up.doc.fill", title: "Large files", subtitle: "Anything over \(model.thresholdDescription). Change it in Settings."),
+                FeatureIntroPoint(symbolName: "line.3.horizontal.decrease.circle.fill", title: "Kind and age", subtitle: "Show only videos, archives or files you haven't touched in a while.")
+            ] + shared
+        case .duplicates:
+            return [
+                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Same contents, checked byte for byte, whatever they're called."),
+                FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest copy of each file is kept unless you tick it.")
+            ] + shared
+        }
+    }
+}
+
+extension LargeFilesViewModel {
+    /// The sidebar section this page is.
+    var section: AppSection { kind == .duplicates ? .duplicates : .largeFiles }
 }
 
 private struct ScopePicker: View {
@@ -92,24 +113,20 @@ private struct LargeFilesResultsView: View {
                     if let skipped = model.skippedFoldersNotice {
                         NoticeBanner(text: skipped, tone: .info)
                     }
+                    if let external = model.externalFoldersNotice {
+                        NoticeBanner(text: external, tone: .info)
+                    }
 
-                    HStack(spacing: AppTheme.Spacing.xs) {
-                        PillPicker(title: "Show", selection: $model.tab, options: [
-                            (LargeFilesViewModel.Tab.large, "Large files  \(model.result.largeFiles.count)"),
-                            (LargeFilesViewModel.Tab.duplicates, "Duplicates  \(model.result.duplicates.count)")
-                        ])
-                        .fixedSize()
-
-                        Spacer(minLength: AppTheme.Spacing.s)
-
-                        if model.tab == .large && !model.result.largeFiles.isEmpty {
+                    if model.kind == .largeFiles && !model.result.largeFiles.isEmpty {
+                        HStack(spacing: AppTheme.Spacing.xs) {
+                            Spacer(minLength: AppTheme.Spacing.s)
                             filterMenus
                         }
+                        .padding(.top, AppTheme.Spacing.xxs)
                     }
-                    .padding(.top, AppTheme.Spacing.xxs)
 
-                    switch model.tab {
-                    case .large: largeList
+                    switch model.kind {
+                    case .largeFiles: largeList
                     case .duplicates: duplicateList
                     }
                 }
@@ -176,7 +193,7 @@ private struct LargeFilesResultsView: View {
             caption: "Found",
             value: found.number,
             unit: found.unit,
-            detail: "in \(model.result.largeFiles.count) large \(model.result.largeFiles.count == 1 ? "file" : "files") and \(model.result.duplicates.count) \(model.result.duplicates.count == 1 ? "set" : "sets") of copies · \(model.scopeName)"
+            detail: "in \(foundDescription) · \(model.scopeName)"
         ) {
             Button {
                 model.startOver()
@@ -187,7 +204,7 @@ private struct LargeFilesResultsView: View {
             if total > 0 {
                 let segments = segments
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    BreakdownBar(segments: segments, unselectedColor: AppSection.largeFiles.style.tint.opacity(0.18))
+                    BreakdownBar(segments: segments, unselectedColor: model.section.style.tint.opacity(0.18))
                     FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.xs) {
                         ForEach(segments.filter { $0.total > 0 }) { LegendItem(segment: $0) }
                     }
@@ -196,17 +213,29 @@ private struct LargeFilesResultsView: View {
         }
     }
 
-    /// Three shades of the page's orange: a strong one for large files, a light one for extra
-    /// copies, and a very light one for what isn't ticked.
+    private var foundDescription: String {
+        switch model.kind {
+        case .largeFiles:
+            let count = model.result.largeFiles.count
+            return "\(count) large \(count == 1 ? "file" : "files")"
+        case .duplicates:
+            let count = model.result.duplicates.count
+            return "\(count) \(count == 1 ? "set" : "sets") of copies"
+        }
+    }
+
+    /// The page's colour for what's ticked, and a very light shade of it for what isn't.
     private var segments: [BreakdownSegment] {
-        let copiesTotal = model.reviewBytes - model.largeFilesBytes
-        let style = AppSection.largeFiles.style
-        return [
-            BreakdownSegment(id: "large", title: "Large files", color: style.control,
-                             total: model.largeFilesBytes, selected: model.selection.largeFilesBytes),
-            BreakdownSegment(id: "copies", title: "Extra copies", color: style.light,
-                             total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))
-        ]
+        let style = model.section.style
+        switch model.kind {
+        case .largeFiles:
+            return [BreakdownSegment(id: "large", title: "Large files", color: style.control,
+                                     total: model.largeFilesBytes, selected: model.selection.largeFilesBytes)]
+        case .duplicates:
+            let copiesTotal = model.reviewBytes - model.largeFilesBytes
+            return [BreakdownSegment(id: "copies", title: "Extra copies", color: style.control,
+                                     total: copiesTotal, selected: min(model.selection.extraCopiesBytes, copiesTotal))]
+        }
     }
 
     @ViewBuilder

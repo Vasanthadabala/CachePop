@@ -56,7 +56,8 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 |---|---|
 | ✨ **Smart Scan** | The page CachePop opens on. One button runs a quick scan of app caches and logs, shows what's safe to clean, and opens the details of each line in place. |
 | 🗑️ **Clean Up** | Scans for caches and junk, groups them by type, and cleans only what you tick. |
-| 📄 **Large Files** | Finds big files and exact duplicates in your personal folders and moves the ones you choose to the Trash. |
+| 📄 **Large Files** | Finds big files in your personal folders and moves the ones you choose to the Trash. |
+| 📑 **Duplicates** | Finds identical copies of files in your personal folders, keeps the newest of each, and moves the extra copies you choose to the Trash. |
 | 🖼️ **Photos** | Finds similar shots and blurry, too-dark or overexposed photos in your Photos library and folders. |
 | 📈 **System Monitor** | CPU, GPU, Memory, Drive, Battery and Sensors, with live histories and busy processes. |
 | 🥧 **Disk Usage** | Shows what's taking up space, folder by folder. |
@@ -100,8 +101,9 @@ Some items have rules of their own:
 
 The cache rules follow [Apple's cache-directory guidance](https://developer.apple.com/documentation/foundation/url/cachesdirectory), [JetBrains' system-directory layout](https://www.jetbrains.com/help/idea/directories-used-by-the-ide-to-store-settings-caches-plugins-and-logs.html), and [Electron's separation of caches from persistent app storage](https://www.electronjs.org/docs/latest/api/app/).
 
-### Large Files and Photos
+### Large Files, Duplicates and Photos
 
+- **Two sections:** Large Files lists files over its size (100 MB unless you change it in Settings) and Duplicates lists identical copies of files over 1 MB. Each scans only for its own kind, in the same folders: the home folders, or those chosen in Settings.
 - **Duplicates:** files count as duplicates only when their contents match exactly. Empty files and files with a resource fork are never matched. The newest copy is kept. If the dates match, the copy without a Finder-style name such as "Report copy" or "Report (1)" is kept.
 - **Space freed:** a file with two names (hard links) counts as one large file. When copies may share storage on disk, sizes are shown as "up to".
 - **At least one copy stays:** before moving a duplicate to the Trash, CachePop checks that a copy you're keeping hasn't changed. If you tick every copy, the confirmation says so first.
@@ -119,7 +121,8 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 ### Applications, Login Items and Disk Usage
 
 - **Last opened:** the date comes from Spotlight, as in Finder. Apps with no record show "Not opened yet". An app counts as unused after 60 days without being opened, or 60 days after it was added if it was never opened. Large apps are 1 GB or more.
-- **Shared files:** Library files used by another installed app or another copy of the same app start unticked. For example, all Firefox editions share one profile folder.
+- **Data outside the Library:** some apps keep their data in a folder at the top of your home folder, and those are listed too, labelled **Home Folder**: Codex's `~/.codex` (conversations, thread history, settings), Claude Code's `~/.claude`, VS Code's `~/.vscode` and Antigravity's `~/.gemini/antigravity`.
+- **Shared files:** files used by another installed app, another copy of the same app, or a command-line tool or editor extension start unticked. For example, all Firefox editions share one profile folder, and `~/.codex` is also the Codex command's and Codex extension's.
 - **Uninstalling:** **Uninstall** becomes available once the app's Library files have been found. Only the files listed in the confirmation are removed, even if your selection changes while it's open.
 - **Before an uninstall:** if your account can't move an app, or what's listed is only a link to the app, CachePop doesn't quit it or touch its files. If something inside the app is still running, or CachePop can't check, nothing is moved.
 - **Never Clean:** Library files on your Never Clean list, or holding a folder on it, are listed but never ticked or moved.
@@ -165,10 +168,10 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 
 - **Section colors:** each section has its own color: a gradient on its sidebar icon and the icon in the page bar, one flat shade on its main button, checkboxes and progress rings, and a faint wash of the same color across the top of its page. Blue is the main color: Smart Scan, the disk bar in the sidebar and the menu bar panels use it.
 - **Icons on a page:** the icon of each category, card or fix is drawn like a sidebar icon, white on a colored tile, and each one in a list has its own color. This covers Smart Scan's tiles and their details, Clean Up's categories, the cards on each section's start page and Maintenance's fixes. Figures, ticks and buttons stay in the section's color. A Smart Scan tile with nothing found goes gray.
-- **Bars:** a bar with parts uses shades of its page's color: a strong one, a light one, and a very light one for what's left. Large Files shows large files, extra copies and what isn't ticked this way; Login Items shows agents, apps and what's off. Clean Up's bar and scanning ring are the exception: each part takes its category's icon color.
+- **Bars:** a bar with parts uses shades of its page's color: a strong one, a light one, and a very light one for what's left. Large Files and Duplicates show what's ticked and what isn't this way; Login Items shows agents, apps and what's off. Clean Up's bar and scanning ring are the exception: each part takes its category's icon color.
 - **Stop:** the button that stops a scan or a clean is a neutral capsule with a stop mark, so it stands out on an otherwise empty page in light and dark. Chrome stays neutral: the sidebar and the pages share one background (macOS's sidebar material in light mode, a dark grey in dark mode), selected sidebar rows use a background highlight, and cards have no edge: white in light mode, black in dark mode. Sheets, raised plates and selected tabs follow the cards: white in light mode, black in dark mode. Reduce Transparency removes the wash and draws the material and floating bars solid.
 - **One primary action:** each page has one button in its section's color. Every other button and menu (**Scan Again**, **Open Settings**, **Start Over**, filters) is neutral: grey with the text color, white in dark mode, drawn the same whether the window is active or not. System Monitor's header buttons are filled in its slate with white text. Tab switches show the chosen tab on a white plate in light mode and a black one in dark mode. Floating selection bars use Liquid Glass; content never does.
-- **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged.
+- **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Duplicates, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged.
 - **Clean Up list:** the summary card at the top shows the total found, a bar showing how much of it is ticked, and **Scan Again**. Below it, each category has one row with a checkbox, icon, name, item count, size and arrow. The checkbox selects everything in the category that isn't locked, including items that don't come back, which the confirmation lists separately; a dash means only some of it is selected. Click anywhere else on the row to open its dialog. The count includes every item, while the size covers only what can be cleaned now. If everything is locked, the row shows "In use" or "No access" instead of a size. Categories with nothing in them aren't listed, and any notes about them appear below the list.
 - **Category dialogs:** each item shows its checkbox, icon, name, size, what happens after cleaning, and any reason it's locked. Simulators also have a menu to erase or delete them, and Android emulators one to wipe their data or delete them. Items in **iPhone & iPad**, **Deleted apps & projects** and **App caches, logs & Trash** that have separate entries show how many. Click the item or its arrow to list them below it, then choose them one by one. Xcode, simulator and developer cache items are selected whole. Test clones, SwiftUI previews and unavailable simulators each have their own row. The checkbox at the top selects the whole category. Dialogs with more than eight items and entries also have a search field, which finds entries even when their item is closed. Right-click an item for **Always Skip**; downloads and extra app builds also have **Show in Finder** there. Changes apply right away, and nothing is cleaned until you confirm. Pressing ⇧⌘⌫ in a dialog closes it and opens the confirmation.
 - **Downloads dialog:** has Name, Date modified and Size columns. Each row has a Finder icon and a Show in Finder button, and long names are shortened in the middle. One "Moved to the Trash" label at the top covers every download.
@@ -288,6 +291,7 @@ flowchart LR
 
 ### Safety rules
 
+- CachePop only looks through this Mac's internal drive. Projects and app builds on an external disk, a network share or a disk image are left alone, even when Xcode, Claude Code, Codex or an editor has recorded them, and a Large Files folder on another drive is skipped with a note saying so.
 - Build output in project folders is the one thing Clean Up touches outside those locations, and it only ever goes to the Trash. Each folder has to be recognisable as build output when it's scanned and again when it's moved.
 - The files Clean Up deletes itself are only ever in known locations: cache, log and tool locations in your home folder, the Trash, and your account's cache folder under `/var/folders`. In that last one, only clang's module cache and third-party apps' own folders qualify, never Apple's. Tools such as `simctl`, Homebrew and Docker do their own cleanup.
 - Protected places (Documents, Mail messages, Photos, keychains…) are never touched by Clean Up, and symlinks or `..` can't sneak a path out of an allowed folder. Inside Apple's app containers, only specific items are allowed, such as Safari's cache, opened Mail attachments, Xcode's device install files and the macOS caches listed above.
@@ -335,7 +339,7 @@ Then pick the **CachePop** scheme and press **⌘R**.
 | Shortcut | Action |
 |---|---|
 | ⌘0 | Go to Smart Scan |
-| ⌘1 – ⌘8 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items, Maintenance |
+| ⌘1 – ⌘9 | Go to Clean Up, Large Files, Photos, System Monitor, Disk Usage, Applications, Login Items, Maintenance, Duplicates |
 | ⌘, | Settings |
 | ⌘R | Scan again |
 | ⇧⌘⌫ | Clean what's selected in Clean Up (asks you to confirm first) |

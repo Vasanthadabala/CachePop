@@ -77,6 +77,9 @@ nonisolated struct LargeFilesResult: Sendable, Equatable {
     /// Folders the scan was pointed at but left out, because each is on the Never Clean list or
     /// inside a folder that is.
     var skippedRoots: [URL] = []
+    /// Folders the scan was pointed at but left out because they're on an external, network or
+    /// disk-image drive: CachePop only looks through the internal drive.
+    var externalRoots: [URL] = []
 
     var duplicateExtraBytes: Int64 { duplicates.reduce(0) { $0 + $1.extraBytes } }
     var extraCopies: [FoundFile] { duplicates.flatMap { Array($0.files.dropFirst()) } }
