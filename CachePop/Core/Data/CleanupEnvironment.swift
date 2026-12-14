@@ -10,6 +10,8 @@ nonisolated struct CleanupEnvironment: Sendable {
     var space: any SpaceMeasuring
     var trash: any TrashMoving
     var apps: any AppCataloging = LiveAppCatalog()
+    /// Scans only look through the internal drive; tests stand in for external ones.
+    var isOnInternalDrive: @Sendable (URL) -> Bool = { InternalDrive.contains($0) }
     var now: @Sendable () -> Date = { Date() }
     /// How long to wait for APFS to hand back freed space before measuring.
     var settleTimeout: TimeInterval = 6

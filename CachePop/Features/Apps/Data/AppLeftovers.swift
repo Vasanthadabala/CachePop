@@ -38,7 +38,43 @@ nonisolated enum AppLeftovers {
         /// Identifier prefixes (lowercased) of other apps that keep their data in the same
         /// folders. While one of them is installed, what this rule finds starts unticked.
         var sharedWith: [String] = []
+        /// Command-line tools and editor extensions that use the same folders, as paths from the
+        /// home folder or absolute ones. A trailing "*" matches any name that starts that way
+        /// ("openai.chatgpt-*" for every version). While one exists, what this rule finds starts
+        /// unticked.
+        var sharedWithTools: [String] = []
     }
+
+    /// Where a command-line tool installed by Homebrew, an installer script, npm, Bun or a
+    /// Node version manager (nvm, Volta, pnpm, Yarn, asdf, mise, fnm, n) would be. A GUI app
+    /// doesn't get the shell's PATH, so the usual places are looked at instead.
+    static func commandLocations(_ command: String, npmPackage: String) -> [String] {
+        let bins = [
+            "/opt/homebrew/bin", "/usr/local/bin", ".local/bin", ".npm-global/bin", ".bun/bin",
+            ".nvm/versions/node/*/bin", ".volta/bin", "Library/pnpm", ".local/share/pnpm", ".yarn/bin",
+            ".asdf/shims", ".local/share/mise/shims", ".local/share/fnm/node-versions/*/installation/bin",
+            "n/bin", ".n/bin"
+        ]
+        let packages = [
+            "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules", ".npm-global/lib/node_modules",
+            ".nvm/versions/node/*/lib/node_modules", ".volta/tools/image/packages"
+        ]
+        return bins.map { "\($0)/\(command)" } + packages.map { "\($0)/\(npmPackage)" }
+    }
+
+    /// Where an editor extension would be, in VS Code, its Insiders edition, VSCodium, Cursor
+    /// or Windsurf.
+    static func extensionLocations(_ id: String) -> [String] {
+        [".vscode", ".vscode-insiders", ".vscode-oss", ".cursor", ".windsurf"].map { "\($0)/extensions/\(id)-*" }
+    }
+
+    /// Where the Codex command and Codex's editor extension would be.
+    private static let codexTools = commandLocations("codex", npmPackage: "@openai/codex")
+        + extensionLocations("openai.chatgpt")
+
+    /// Where the Claude Code command and its editor extension would be.
+    private static let claudeCodeTools = commandLocations("claude", npmPackage: "@anthropic-ai/claude-code")
+        + [".claude/local/claude"] + extensionLocations("anthropic.claude-code")
 
     /// Vendor-folder rules by lowercased bundle identifier.
     static let vendorRules: [String: VendorRule] = {
@@ -57,7 +93,16 @@ nonisolated enum AppLeftovers {
                 "Library/Application Support/Google/AndroidStudio*",
                 "Library/Caches/Google/AndroidStudio*",
                 "Library/Logs/Google/AndroidStudio*"
-            ])
+            ]),
+            // Apps that keep their data in a folder at the top of the home folder rather than in
+            // the Library. Codex's conversations, thread history and settings are in ~/.codex.
+            "com.openai.codex": VendorRule(paths: [".codex"], sharedWithTools: codexTools),
+            // Claude Code's settings, conversations and memory.
+            "com.anthropic.claudefordesktop": VendorRule(paths: [".claude", ".claude.json"], sharedWithTools: claudeCodeTools),
+            // Installed extensions, and storage the Insiders edition shares.
+            "com.microsoft.vscode": VendorRule(paths: [".vscode", ".vscode-shared"], sharedWith: ["com.microsoft.vscodeinsiders"]),
+            // Gemini's own settings stay: other Gemini tools use ~/.gemini too.
+            "com.google.antigravity": VendorRule(paths: [".gemini/antigravity"])
         ]
         // JetBrains IDEs keep "JetBrains/IntelliJIdea2026.3" in three Library folders. An older
         // Community edition has its own app ("….ce") but its folders are listed under the main
@@ -95,10 +140,11 @@ nonisolated enum AppLeftovers {
         if let rule = vendorRules[id] {
             let shared = rule.sharedWith.contains { prefix in
                 otherBundleIDs.contains { $0 != id && $0.hasPrefix(prefix) }
-            }
+            } || rule.sharedWithTools.contains { toolExists($0, home: home, fileManager: fileManager) }
             for pattern in rule.paths {
                 guard !Task.isCancelled else { return [] }
-                let category = folders.first { pattern.hasPrefix($0.path + "/") }?.category ?? "Application Support"
+                let category = folders.first { pattern.hasPrefix($0.path + "/") }?.category
+                    ?? (pattern.hasPrefix("Library/") ? "Application Support" : "Home Folder")
                 if pattern.hasSuffix("*") {
                     let prefixURL = home.appendingPathComponent(String(pattern.dropLast()))
                     let parent = prefixURL.deletingLastPathComponent()
@@ -140,6 +186,27 @@ nonisolated enum AppLeftovers {
         }
 
         return found
+    }
+
+    /// Whether a tool in `sharedWithTools` is installed: a path from the home folder or an
+    /// absolute one. A "*" at the end of any one folder name matches every name that starts that
+    /// way, so ".nvm/versions/node/*/bin/codex" finds the command under any Node version.
+    static func toolExists(_ pattern: String, home: URL, fileManager: FileManager = .default) -> Bool {
+        let path = pattern.hasPrefix("/") ? pattern : home.appendingPathComponent(pattern).path
+        guard path.contains("*") else { return fileManager.fileExists(atPath: path) }
+        var current = [URL(fileURLWithPath: "/")]
+        for part in path.split(separator: "/").map(String.init) {
+            if part.hasSuffix("*") {
+                let start = part.dropLast().lowercased()
+                current = current.flatMap { folder in
+                    fileManager.children(of: folder).filter { $0.lastPathComponent.lowercased().hasPrefix(start) }
+                }
+            } else {
+                current = current.map { $0.appendingPathComponent(part) }
+            }
+            if current.isEmpty { return false }
+        }
+        return current.contains { fileManager.fileExists(atPath: $0.path) }
     }
 
     /// Whether a Library entry is this app's: its identifier exactly, with a file extension

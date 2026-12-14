@@ -262,7 +262,7 @@ private struct AppDetailPane: View {
                     .tracking(-1)
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                Text(libraryBytes(app) == nil ? "\(parts.unit) · measuring Library…" : "\(parts.unit) in total")
+                Text(libraryBytes(app) == nil ? "\(parts.unit) · measuring its files…" : "\(parts.unit) in total")
                     .font(.system(size: 16))
                     .foregroundStyle(AppTheme.Colors.textSecondary)
             }
@@ -274,7 +274,7 @@ private struct AppDetailPane: View {
                     Tape.Segment(from: appEnd, to: totalEnd, color: AppTheme.Palette.graphite.solid, striped: true)
                 ],
                 leading: app.isProtected && app.sizeBytes == 0 ? "App: part of macOS" : "App \(app.formattedSize)",
-                center: libraryBytes(app).map { "Library \(ByteSize.string($0))" },
+                center: libraryBytes(app).map { "Data \(ByteSize.string($0))" },
                 trailing: "Largest app \(ByteSize.string(largest))"
             ))
             .id(app.id)
@@ -290,7 +290,7 @@ private struct AppDetailPane: View {
     private func leftovers(_ app: ApplicationDetails) -> some View {
         VStack(spacing: 0) {
             CardHeader(
-                "Files in your Library",
+                "Files it keeps",
                 subtitle: leftoverSubtitle,
                 symbolName: "folder"
             ) {
@@ -311,7 +311,7 @@ private struct AppDetailPane: View {
             }
 
             if model.selectedAppSharesFiles && !model.selectedAppHasAnotherCopy && !app.isProtected {
-                InlineNote(text: "Another installed app keeps its data in some of these files, so those start unticked.",
+                InlineNote(text: "Another app or tool also uses some of these files, so those start unticked.",
                            symbolName: "exclamationmark.triangle", tone: .warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.m)

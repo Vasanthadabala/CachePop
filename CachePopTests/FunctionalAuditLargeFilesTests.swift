@@ -158,7 +158,7 @@ struct FunctionalAuditLargeFilesTests {
             try fixture.file("Downloads/old " + name, bytes: bytes, modified: daysAgo(30))
         }
         let trash = ReviewedTrash(folder: fixture.userTrash)
-        let model = largeFilesModel(fixture, trash: trash)
+        let model = largeFilesModel(fixture, trash: trash, kind: .duplicates)
         try await scan(model)
         try #require(model.result.duplicates.count == 3)
 
@@ -233,7 +233,7 @@ struct FunctionalAuditLargeFilesTests {
         let fixture = try Fixture()
         try fixture.file("Documents/Movie.mov", bytes: 1_500_000, modified: daysAgo(1))
         try fixture.file("Downloads/Movie old.mov", bytes: 1_500_000, modified: daysAgo(30))
-        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash))
+        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash), kind: .duplicates)
         try await scan(model)
         let set = try #require(model.result.duplicates.first)
 
@@ -277,7 +277,7 @@ struct FunctionalAuditLargeFilesTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let settings = AppSettings(defaults: defaults, canChangeLoginItem: false)
         let trash = ReviewedTrash(folder: fixture.userTrash)
-        let model = largeFilesModel(fixture, trash: trash, settings: settings)
+        let model = largeFilesModel(fixture, trash: trash, settings: settings, kind: .duplicates)
         try await scan(model)
         try #require(model.result.duplicates.count == 1)
 
@@ -335,7 +335,7 @@ struct FunctionalAuditLargeFilesTests {
         try fixture.file("Music/Recordings/take.wav", bytes: 1_800_000)
         try fixture.file("Movies/take copy.wav", bytes: 1_800_000)
         let desktop = FixtureDesktop()
-        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash), desktop: desktop)
+        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash), desktop: desktop, kind: .duplicates)
 
         try await scan(model)
         #expect(copyNames(model) == [["take.wav", "take copy.wav"]])
@@ -354,7 +354,7 @@ struct FunctionalAuditLargeFilesTests {
         let fixture = try Fixture()
         try fixture.file("Documents/Report.pdf", bytes: 1_500_000, modified: daysAgo(1))
         try fixture.file("Downloads/Report old.pdf", bytes: 1_500_000, modified: daysAgo(30))
-        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash))
+        let model = largeFilesModel(fixture, trash: ReviewedTrash(folder: fixture.userTrash), kind: .duplicates)
         try await scan(model)
 
         model.selectExtraCopies()
@@ -428,10 +428,11 @@ struct FunctionalAuditLargeFilesTests {
     @MainActor
     private func largeFilesModel(_ fixture: Fixture, trash: ReviewedTrash, settings: AppSettings? = nil,
                                  desktop: FixtureDesktop? = nil,
-                                 scanner: any LargeFilesScanning = LiveLargeFilesScanner()) -> LargeFilesViewModel {
+                                 scanner: any LargeFilesScanning = LiveLargeFilesScanner(),
+                                 kind: FileSearch = .largeFiles) -> LargeFilesViewModel {
         LargeFilesViewModel(home: fixture.home, settings: settings, scanner: scanner,
                             classifier: SystemFileClassifier(), fileActions: trash,
-                            restorer: LiveTrashRestorer(), desktop: desktop ?? FixtureDesktop())
+                            restorer: LiveTrashRestorer(), desktop: desktop ?? FixtureDesktop(), kind: kind)
     }
 
     @MainActor

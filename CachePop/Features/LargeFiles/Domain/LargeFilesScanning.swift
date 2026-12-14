@@ -10,11 +10,22 @@ nonisolated enum LargeFilePolicy {
         ["Music/Music", "Music/iTunes", "Movies/TV"].map { home.appendingPathComponent($0, isDirectory: true) }
     }
 }
+/// What a scan of the user's folders looks for. Large Files and Duplicates are two sections,
+/// and each runs its own scan.
+nonisolated enum FileSearch: Sendable, Hashable {
+    case largeFiles
+    case duplicates
+}
+
 nonisolated protocol LargeFilesScanning: Sendable {
     func defaultRoots(home: URL) -> [URL]
     func scan(roots: [URL], threshold: Int64, progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult
     /// The same scan, leaving out the `skipping` folders and everything inside them.
     func scan(roots: [URL], threshold: Int64, skipping: [URL],
+              progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult
+    /// The same, looking only for `finding`: large files skip comparing files, duplicates skip
+    /// listing large ones.
+    func scan(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
               progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult
 }
 
@@ -23,6 +34,12 @@ nonisolated extension LargeFilesScanning {
     func scan(roots: [URL], threshold: Int64, skipping: [URL],
               progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult {
         await scan(roots: roots, threshold: threshold, progress: progress)
+    }
+
+    /// Scanners that always find both are used as they are.
+    func scan(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
+              progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult {
+        await scan(roots: roots, threshold: threshold, skipping: skipping, progress: progress)
     }
 }
 

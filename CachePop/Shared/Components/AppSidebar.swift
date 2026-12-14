@@ -13,32 +13,14 @@ struct AppSidebar: View {
                 .padding(.top, 2)
                 .padding(.bottom, 14)
 
-            row(.smartScan)
-
-            SidebarGroupLabel("Free up space")
-                .padding(.top, 14)
-            VStack(spacing: 2) {
-                row(.cleanUp)
-                row(.largeFiles)
-                row(.photos)
-                row(.diskUsage)
+            // The window's smallest size fits every row. Should the rows still not fit, they
+            // scroll, and Settings and the disk stay in view: a sidebar taller than the window
+            // would push the bottom of every page out of it too.
+            ScrollView {
+                sections
+                    .padding(.bottom, AppTheme.Spacing.m)
             }
-
-            SidebarGroupLabel("Apps & startup")
-                .padding(.top, 14)
-            VStack(spacing: 2) {
-                row(.apps)
-                row(.loginItems)
-            }
-
-            SidebarGroupLabel("System")
-                .padding(.top, 14)
-            VStack(spacing: 2) {
-                row(.maintenance)
-                row(.systemMonitor)
-            }
-
-            Spacer(minLength: AppTheme.Spacing.m)
+            .scrollBounceBehavior(.basedOnSize)
 
             SidebarFooter(
                 disk: model.disk,
@@ -59,6 +41,36 @@ struct AppSidebar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("appSidebar")
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row(.smartScan)
+
+            SidebarGroupLabel("Free up space")
+                .padding(.top, 14)
+            VStack(spacing: 2) {
+                row(.cleanUp)
+                row(.largeFiles)
+                row(.duplicates)
+                row(.photos)
+                row(.diskUsage)
+            }
+
+            SidebarGroupLabel("Apps & startup")
+                .padding(.top, 14)
+            VStack(spacing: 2) {
+                row(.apps)
+                row(.loginItems)
+            }
+
+            SidebarGroupLabel("System")
+                .padding(.top, 14)
+            VStack(spacing: 2) {
+                row(.maintenance)
+                row(.systemMonitor)
+            }
+        }
     }
 
     // The shortcuts live in the View menu (AppCommands), so they work from anywhere.
@@ -447,12 +459,24 @@ extension AppModel {
         case .largeFiles:
             switch largeFiles.phase {
             case .start:
-                return SidebarStatus(subtitle: "Big files & duplicates")
+                return SidebarStatus(subtitle: "Files over \(largeFiles.thresholdDescription)")
             case .scanning:
                 return SidebarStatus(subtitle: "Scanning…", isBusy: true)
             case .results:
                 let total = largeFiles.reviewBytes
                 return SidebarStatus(subtitle: total > 0 ? "To review" : "Nothing large found",
+                                     badge: total > 0 ? ByteSize.string(total) : nil)
+            }
+
+        case .duplicates:
+            switch duplicates.phase {
+            case .start:
+                return SidebarStatus(subtitle: "Identical copies")
+            case .scanning:
+                return SidebarStatus(subtitle: "Scanning…", isBusy: true)
+            case .results:
+                let total = duplicates.reviewBytes
+                return SidebarStatus(subtitle: total > 0 ? "To review" : "No duplicates found",
                                      badge: total > 0 ? ByteSize.string(total) : nil)
             }
 

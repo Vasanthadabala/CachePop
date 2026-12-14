@@ -37,7 +37,7 @@ enum DemoMode {
             guard let screen = NSScreen.screens.first,
                   let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
             let area = screen.visibleFrame
-            let size = isAuditUITest ? NSSize(width: 940, height: 668) : AppTheme.Layout.defaultWindowSize
+            let size = isAuditUITest ? AppTheme.Layout.minimumWindowSize : AppTheme.Layout.defaultWindowSize
             window.setFrame(NSRect(x: area.minX + 30, y: area.minY + 30,
                                    width: min(size.width, area.width - 60), height: min(size.height, area.height - 60)), display: true)
             window.makeKeyAndOrderFront(nil)

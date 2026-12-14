@@ -41,8 +41,12 @@ nonisolated enum LargeFilesScanner {
         largeThreshold: Int64 = largeFileThreshold,
         maximumFiles: Int = fileLimit,
         skipping: [URL] = [],
+        isOnInternalDrive: (URL) -> Bool = { InternalDrive.contains($0) },
+        finding: Set<FileSearch> = [.largeFiles, .duplicates],
         progress: @Sendable (String) -> Void = { _ in }
     ) -> LargeFilesResult {
+        let findsLarge = finding.contains(.largeFiles)
+        let findsCopies = finding.contains(.duplicates)
         var result = LargeFilesResult()
         var bySize: [Int64: [FoundFile]] = [:]
         // A file with two names (hard links) is one large file, not two.
@@ -54,6 +58,11 @@ nonisolated enum LargeFilesScanner {
         ]
 
         for root in distinctRoots(roots) {
+            // Only the internal drive is scanned. Said in the results, like the Never Clean list.
+            guard isOnInternalDrive(root) else {
+                result.externalRoots.append(root)
+                continue
+            }
             // Said in the results: otherwise a folder on the list would only show as "nothing found".
             if skipped.covers(root) {
                 result.skippedRoots.append(root)
@@ -99,7 +108,7 @@ nonisolated enum LargeFilesScanner {
                     if result.scannedFileCount.isMultiple(of: 2_000) { progress(url.deletingLastPathComponent().path) }
 
                     let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
-                    guard size >= largeThreshold || size >= duplicateMinimumSize else { return }
+                    guard (findsLarge && size >= largeThreshold) || (findsCopies && size >= duplicateMinimumSize) else { return }
                     let modified = values.contentModificationDate
                     let logicalSize = Int64(values.fileSize ?? 0)
                     // Only the data fork is hashed. A file with nothing in it, or with a resource
@@ -112,10 +121,10 @@ nonisolated enum LargeFilesScanner {
                     guard let identity = FileReviewIdentity.read(url) else { unreadable += 1; return }
                     let file = FoundFile(url: url, size: size, modified: modified, identity: identity,
                                          sharesStorage: sharesStorage)
-                    if size >= largeThreshold, largeStorage.insert(identity.storage).inserted {
+                    if findsLarge, size >= largeThreshold, largeStorage.insert(identity.storage).inserted {
                         result.largeFiles.append(file)
                     }
-                    if size >= duplicateMinimumSize, hashCoversContents {
+                    if findsCopies, size >= duplicateMinimumSize, hashCoversContents {
                         bySize[logicalSize, default: []].append(file)
                     }
                 }
@@ -125,8 +134,10 @@ nonisolated enum LargeFilesScanner {
         }
 
         result.largeFiles.sort { $0.size > $1.size }
-        progress("Comparing files with the same size…")
-        result.duplicates = duplicateSets(bySize.values.filter { $0.count > 1 })
+        if findsCopies {
+            progress("Comparing files with the same size…")
+            result.duplicates = duplicateSets(bySize.values.filter { $0.count > 1 })
+        }
         return result
     }
 

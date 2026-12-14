@@ -48,7 +48,7 @@ struct RootView: View {
                 }
             }
         }
-        .frame(minWidth: 940, minHeight: 640)
+        .frame(minWidth: AppTheme.Layout.minimumWindowSize.width, minHeight: AppTheme.Layout.minimumWindowSize.height)
         .onAppear {
             model.resumeMainWindowContent()
             model.openMainWindow = { [openWindow] in openWindow(id: CachePopApp.mainWindowID) }
@@ -91,6 +91,8 @@ struct RootView: View {
             CleanUpView(model: model.cleanUp, disk: model.disk, history: model.history, isShowingHistory: $model.isShowingHistory)
         case .largeFiles:
             LargeFilesView(model: model.largeFiles)
+        case .duplicates:
+            LargeFilesView(model: model.duplicates)
         case .photos:
             PhotosView(model: model.photos)
         case .systemMonitor:

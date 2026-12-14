@@ -11,4 +11,9 @@ nonisolated struct LiveLargeFilesScanner: LargeFilesScanning {
               progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult {
         LargeFilesScanner.scan(roots: roots, largeThreshold: threshold, skipping: skipping, progress: progress)
     }
+    @concurrent
+    func scan(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
+              progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult {
+        LargeFilesScanner.scan(roots: roots, largeThreshold: threshold, skipping: skipping, finding: [finding], progress: progress)
+    }
 }

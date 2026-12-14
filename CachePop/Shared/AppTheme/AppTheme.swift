@@ -98,8 +98,12 @@ enum AppTheme {
     }
 
     enum Layout {
-        /// A compact first-launch window; macOS may restore a size the user chose later.
-        static let defaultWindowSize = CGSize(width: 1000, height: 680)
+        /// The first-launch window, with room for the whole sidebar and each page's bottom bar;
+        /// macOS may restore a size the user chose later.
+        static let defaultWindowSize = CGSize(width: 1100, height: 760)
+        /// The smallest window: its height fits every sidebar row, Settings and the disk card, with
+        /// about one row (38 pt) to spare. A window macOS restores smaller grows to it.
+        static let minimumWindowSize = CGSize(width: 940, height: 720)
         /// Space between the window's edges and a page's content, the same on every page.
         static let pageGutter: CGFloat = 20
         /// Space left under scrolling content for the floating action bar.
@@ -369,6 +373,7 @@ extension AppTheme {
         static let smartScan = ModuleStyle(start: 0x2466EA, end: 0x4F8DFF, darkStart: 0x6A9DFF, darkEnd: 0x98BDFF)
         static let cleanUp = ModuleStyle(start: 0x0B8F63, end: 0x0FA98F, darkStart: 0x34D399, darkEnd: 0x4FE3C8)
         static let largeFiles = ModuleStyle(start: 0xD9600C, end: 0xF08A24, darkStart: 0xFF9A4D, darkEnd: 0xFFC062)
+        static let duplicates = ModuleStyle(start: 0x0C8A80, end: 0x1EB3A2, darkStart: 0x3BD1BF, darkEnd: 0x7CE5D6)
         static let photos = ModuleStyle(start: 0xDB3E7A, end: 0xF46B63, darkStart: 0xFF6FA3, darkEnd: 0xFF9488)
         static let diskUsage = ModuleStyle(start: 0x8A40D6, end: 0xCC49B4, darkStart: 0xB682F7, darkEnd: 0xEE86D6)
         static let apps = ModuleStyle(start: 0x5856F0, end: 0xA259F7, darkStart: 0x8E8CFF, darkEnd: 0xC29BFF)
