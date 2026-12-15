@@ -155,7 +155,7 @@ nonisolated extension NSColor {
 extension View {
     /// The one primary action on a screen. It takes the section's colour from the tint.
     func primaryAction() -> some View {
-        buttonStyle(.borderedProminent)
+        buttonStyle(ProminentButtonStyle())
             .controlSize(.large)
     }
 
@@ -237,7 +237,7 @@ struct NeutralButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let metrics = Metrics.of(controlSize)
+        let metrics = ButtonMetrics.of(controlSize)
         let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
         return configuration.label
             .font(.system(size: metrics.fontSize))
@@ -249,21 +249,52 @@ struct NeutralButtonStyle: ButtonStyle {
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
     }
+}
 
-    /// macOS's own sizes for a bordered button.
-    private struct Metrics {
-        let fontSize: CGFloat
-        let horizontal: CGFloat
-        let height: CGFloat
-        let radius: CGFloat
+/// The main action in a sheet or a bar: filled in the view's tint (the section's colour) with
+/// white text. Drawn here because macOS's own prominent button goes grey whenever the window
+/// isn't in front, so the one button that matters looked switched off; this one looks the same
+/// either way, like `NeutralButtonStyle`. Disabled, it's that neutral grey, dimmed, so it doesn't
+/// read as a choice.
+struct ProminentButtonStyle: ButtonStyle {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
 
-        static func of(_ size: ControlSize) -> Metrics {
-            switch size {
-            case .mini: Metrics(fontSize: 10, horizontal: 7, height: 16, radius: 5)
-            case .small: Metrics(fontSize: 11, horizontal: 9, height: 20, radius: 6)
-            case .large, .extraLarge: Metrics(fontSize: 13, horizontal: 14, height: 28, radius: 14)
-            default: Metrics(fontSize: 13, horizontal: 11, height: 24, radius: 7)
+    func makeBody(configuration: Configuration) -> some View {
+        let metrics = ButtonMetrics.of(controlSize)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        return configuration.label
+            .font(.system(size: metrics.fontSize, weight: .semibold))
+            .foregroundStyle(isEnabled ? Color.white : AppTheme.Colors.textPrimary)
+            .lineLimit(1)
+            .padding(.horizontal, metrics.horizontal)
+            .frame(minHeight: metrics.height)
+            .background {
+                if isEnabled {
+                    shape.fill(configuration.role == .destructive ? AnyShapeStyle(Color(nsColor: .systemRed)) : AnyShapeStyle(.tint))
+                        .overlay(shape.fill(.black.opacity(configuration.isPressed ? 0.14 : 0)))
+                } else {
+                    shape.fill(AppTheme.Colors.neutralButton)
+                }
             }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+/// macOS's own sizes for a bordered button, shared by the app's two button styles.
+private struct ButtonMetrics {
+    let fontSize: CGFloat
+    let horizontal: CGFloat
+    let height: CGFloat
+    let radius: CGFloat
+
+    static func of(_ size: ControlSize) -> ButtonMetrics {
+        switch size {
+        case .mini: ButtonMetrics(fontSize: 10, horizontal: 7, height: 16, radius: 5)
+        case .small: ButtonMetrics(fontSize: 11, horizontal: 9, height: 20, radius: 6)
+        case .large, .extraLarge: ButtonMetrics(fontSize: 13, horizontal: 14, height: 28, radius: 14)
+        default: ButtonMetrics(fontSize: 13, horizontal: 11, height: 24, radius: 7)
         }
     }
 }

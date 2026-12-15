@@ -43,20 +43,25 @@ struct CardHeader<Trailing: View>: View {
     var symbolName: String?
     /// Only when the card is one of several categories told apart by colour.
     var hue: Hue?
+    /// For a card that stands for a part of the page: its icon white on this colour. Without
+    /// `hue` or `style` the icon is neutral, for cards repeated once per thing found.
+    var style: ModuleStyle?
     @ViewBuilder var trailing: Trailing
 
-    init(_ title: String, subtitle: String? = nil, symbolName: String? = nil, hue: Hue? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+    init(_ title: String, subtitle: String? = nil, symbolName: String? = nil, hue: Hue? = nil, style: ModuleStyle? = nil,
+         @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
         self.title = title
         self.subtitle = subtitle
         self.symbolName = symbolName
         self.hue = hue
+        self.style = style
         self.trailing = trailing()
     }
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             if let symbolName {
-                IconTile(symbolName: symbolName, hue: hue)
+                IconTile(symbolName: symbolName, hue: hue, style: style)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -86,7 +91,8 @@ struct IconTile: View {
     let symbolName: String
     var size: CGFloat = 28
     var tone: Tone = .neutral
-    /// A category glyph on a soft tint, shared with its chart and legend.
+    /// A category's colour, shared with its chart and legend: a white glyph on it, drawn like a
+    /// sidebar icon, so a category reads the same wherever it's shown.
     var hue: Hue?
     /// A white glyph on a section colour: the section's own icon, and the icon of each
     /// category or point on a page, drawn the same way as the sidebar's.
@@ -115,21 +121,9 @@ struct IconTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         if let style {
-            Image(systemName: symbolName)
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background(shape.fill(style.gradient))
-                // A lit top edge, so the tile reads as a little raised.
-                .overlay(shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.8))
+            colouredTile(shape, fill: AnyShapeStyle(style.gradient))
         } else if let hue {
-            Image(systemName: symbolName)
-                .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(hue.solid)
-                .frame(width: size, height: size)
-                .background(shape.fill(hue.wash))
+            colouredTile(shape, fill: AnyShapeStyle(hue.solid))
         } else {
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.44, weight: .medium))
@@ -137,6 +131,20 @@ struct IconTile: View {
                 .frame(width: size, height: size)
                 .background(shape.fill(fill))
         }
+    }
+}
+
+extension IconTile {
+    /// White on a colour, with a lit top edge so the tile reads as a little raised.
+    fileprivate func colouredTile(_ shape: RoundedRectangle, fill: AnyShapeStyle) -> some View {
+        Image(systemName: symbolName)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                lineWidth: 0.8))
     }
 }
 

@@ -83,26 +83,23 @@ private struct CleanUpStartView: View {
     }
 }
 
-/// "Freed 12.4 GB in 8 cleans · last 2 days ago · History"
+/// "Freed 12.4 GB in 8 cleans", which opens the history: the same quiet link as Smart Scan's.
 private struct HistorySummary: View {
     let history: CleanHistory
     let last: CleanHistoryEntry
     let onShowHistory: () -> Void
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.xs) {
-            Image(systemName: "clock.arrow.circlepath")
-                .foregroundStyle(AppTheme.Colors.textSecondary)
-            Text("Freed \(ByteSize.string(history.lifetimeFreedBytes)) in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans")")
-                .foregroundStyle(AppTheme.Colors.textSecondary)
+        Button(action: onShowHistory) {
+            Label("Freed \(ByteSize.string(history.lifetimeFreedBytes)) in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans")",
+                  systemImage: "clock.arrow.circlepath")
+                .font(AppTheme.Typography.callout)
                 .monospacedDigit()
                 .lineLimit(1)
-            Button("History", action: onShowHistory)
-                .buttonStyle(NeutralButtonStyle())
-                .controlSize(.small)
         }
-        .font(AppTheme.Typography.callout)
-        .help("Last clean \(last.date.formatted(.relative(presentation: .named)))")
+        .buttonStyle(.plain)
+        .foregroundStyle(AppTheme.Colors.textSecondary)
+        .help("Show the history of cleans. Last clean \(last.date.formatted(.relative(presentation: .named))).")
     }
 }
 
@@ -177,38 +174,46 @@ private struct CleanUpScanningView: View {
     }
 }
 
+/// One category on a line: its name, then what it found or a spinner. What it covers is in
+/// the tooltip, as on the start page's cards.
 private struct ScanningRow: View {
     let kind: CleanupGroupKind
     let group: CleanupGroup?
+
+    @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             IconTile(symbolName: kind.tileSymbolName, style: kind.style)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(kind.title)
-                    .font(AppTheme.Typography.headline)
-                Text(kind.scanDescription)
-                    .font(AppTheme.Typography.caption)
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .lineLimit(1)
-            }
+            Text(kind.title)
+                .font(AppTheme.Typography.headline)
+                .lineLimit(1)
 
             Spacer(minLength: AppTheme.Spacing.s)
 
+            // The same slot for the spinner and the tick, so a row doesn't shift when it's done.
             if let group {
                 SizeText(bytes: group.totalBytes, emphasized: true)
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(AppTheme.Status.success)
-                    .transition(.scale.combined(with: .opacity))
-            } else {
-                ProgressView()
-                    .controlSize(.small)
+                    .transition(.opacity)
             }
+            ZStack {
+                if group != nil {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(AppTheme.Status.success)
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    Spinner(size: 13, lineWidth: 1.8, color: moduleStyle.tint)
+                }
+            }
+            .frame(width: 18)
         }
         .padding(.horizontal, AppTheme.Spacing.m)
-        .frame(height: 46)
+        .frame(height: 42)
+        .help(kind.scanDescription)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(group.map { "Found \(ByteSize.string($0.totalBytes))" } ?? "Scanning")
     }
 }
 
@@ -274,7 +279,7 @@ struct CleanUpResultView: View {
                 }
 
                 VStack(spacing: 0) {
-                    CardHeader("What was cleaned", subtitle: summaryLine, symbolName: "checklist")
+                    CardHeader("What was cleaned", subtitle: summaryLine, symbolName: "checklist", style: AppSection.cleanUp.style)
                     RowDivider(leadingInset: 0)
                     ForEach(Array(report.entries.enumerated()), id: \.element.id) { index, entry in
                         if index > 0 { RowDivider(leadingInset: 40) }

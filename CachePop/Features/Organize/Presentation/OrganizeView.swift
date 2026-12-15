@@ -62,12 +62,13 @@ struct OrganizeView: View {
 extension FileCategory {
     var symbolName: String {
         switch self {
-        case .images:     "photo"
-        case .videos:     "film"
+        // Filled, for a white glyph on the category's colour.
+        case .images:     "photo.fill"
+        case .videos:     "film.fill"
         case .audio:      "music.note"
-        case .documents:  "doc.text"
-        case .installers: "shippingbox"
-        case .archives:   "archivebox"
+        case .documents:  "doc.text.fill"
+        case .installers: "shippingbox.fill"
+        case .archives:   "archivebox.fill"
         }
     }
 
@@ -287,7 +288,9 @@ private struct OrganizeDone: View {
                         HStack(spacing: AppTheme.Spacing.s) {
                             Button("Show in Finder", action: model.showFolder)
                                 .primaryAction()
+                            // The same height as the button beside it.
                             Button("Undo", action: model.undo)
+                                .secondaryAction()
                                 .disabled(model.isUndoing)
                         }
                     }

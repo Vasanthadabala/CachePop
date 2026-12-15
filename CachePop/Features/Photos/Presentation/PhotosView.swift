@@ -193,19 +193,25 @@ private struct PhotosResultsView: View {
         }
     }
 
+    private func countLine(_ count: Int, _ label: String) -> String? {
+        count > 0 ? "\(count) \(label)" : nil
+    }
+
     private var summary: some View {
         let result = model.result
-        let parts = [
-            "\(result.similar.count) \(result.similar.count == 1 ? "group" : "groups") of similar shots",
-            "\(result.photos(with: .blurry).count) blurry",
-            "\(result.photos(with: .dark).count) too dark",
-            "\(result.photos(with: .overexposed).count) overexposed"
-        ]
+        // Only what was found, so the line stays short; each tab below carries its own count too.
+        let similar = result.similar.count
+        let found = [
+            similar > 0 ? "\(similar) \(similar == 1 ? "group" : "groups") of similar shots" : nil,
+            countLine(result.photos(with: .blurry).count, "blurry"),
+            countLine(result.photos(with: .dark).count, "too dark"),
+            countLine(result.photos(with: .overexposed).count, "overexposed")
+        ].compactMap { $0 }
         return TapeHeader(
             caption: "To review",
             value: result.reviewCount.formatted(),
             unit: result.reviewCount == 1 ? "photo" : "photos",
-            detail: parts.joined(separator: " · ") + " · \(result.analyzedCount.formatted()) checked in \(model.scope.title.lowercased())"
+            detail: (found + ["\(result.analyzedCount.formatted()) checked"]).joined(separator: " · ")
         ) {
             Button {
                 model.startOver()
@@ -303,6 +309,10 @@ private struct PhotoTile: View {
 
     @State private var thumbnail: PhotoThumbnails.Box?
 
+    private var folder: URL? {
+        photo.isInLibrary ? nil : photo.fileURL?.deletingLastPathComponent()
+    }
+
     private var caption: String {
         [photo.date?.formatted(date: .abbreviated, time: .omitted), photo.bytes.map(ByteSize.string)]
             .compactMap { $0 }
@@ -352,11 +362,13 @@ private struct PhotoTile: View {
                 .font(AppTheme.Typography.caption)
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .lineLimit(1)
-            Text(photo.isInLibrary ? "Photos library" : abbreviate(photo.fileURL?.deletingLastPathComponent().path ?? ""))
+            // The folder's name fits under a tile; its whole path is in the tooltip.
+            Text(photo.isInLibrary ? "Photos library" : folder?.lastPathComponent ?? "")
                 .font(AppTheme.Typography.caption)
                 .foregroundStyle(AppTheme.Colors.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(folder.map { abbreviate($0.path) } ?? "")
         }
         .frame(width: Self.side)
         .contentShape(Rectangle())

@@ -195,7 +195,7 @@ private struct LargeFilesResultsView: View {
             caption: "Found",
             value: found.number,
             unit: found.unit,
-            detail: "in \(foundDescription) · \(model.scopeName)"
+            detail: "in \(foundDescription) · \(model.scopeSummary)"
         ) {
             Button {
                 model.startOver()

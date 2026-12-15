@@ -19,6 +19,7 @@ struct RootView: View {
                         // Navigation is permanent. A restored split-view collapse would put
                         // the custom page bar underneath the window's traffic lights.
                         .padding(.top, 36)
+                        .overlay(alignment: .top) { sidebarTitleStrip }
                         .frame(width: 236)
                     let section = model.section ?? .home
                     VStack(spacing: 0) {
@@ -78,6 +79,19 @@ struct RootView: View {
         #if DEBUG
         .task { await DemoTour.runIfRequested(model: model) }
         #endif
+    }
+
+    /// The strip above the sidebar, beside the traffic lights, works like the page bar: there
+    /// macOS's own double-click would shrink the window to its earlier size, not the default.
+    private var sidebarTitleStrip: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(WindowDragGesture())
+            .fillsWindowOnDoubleClick()
+            .allowsWindowActivationEvents(true)
+            .frame(height: 36)
+            .padding(.leading, 80)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder

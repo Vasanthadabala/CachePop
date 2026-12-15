@@ -51,8 +51,8 @@ struct SystemMonitorView: View {
                     .accessibilityIdentifier("monitorOptions")
                 }
                 .controlSize(.small)
-                // Filled in the page's colour, with white text.
-                .buttonStyle(.borderedProminent)
+                // Filled in the page's colour, with white text, whether or not the window is in front.
+                .buttonStyle(ProminentButtonStyle())
                 if let exportError { InlineNote(text: exportError, tone: .warning) }
                 PillPicker(title: "Monitor page", selection: $model.activePage,
                            options: MonitorPage.allCases.map { ($0, $0.rawValue) })
@@ -62,7 +62,10 @@ struct SystemMonitorView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         MonitorPageContent(model: model, fanControl: fanControl, disk: disk, onOpenSection: onOpenSection)
                     }.frame(maxWidth: .infinity).padding(.bottom, 12).id("monitorPageTop")
-                }.accessibilityIdentifier("monitorPageContent")
+                }
+                // Cards fade as they pass under the page tabs, instead of being cut off.
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .accessibilityIdentifier("monitorPageContent")
             }
             .padding(.horizontal, AppTheme.Layout.pageGutter).padding(.top, 12)
             .onChange(of: page) { _, new in
@@ -248,19 +251,16 @@ struct FanControlPanel: View {
     }
 }
 
-/// The look of a small `.borderedProminent` button, for a control that can't take that style
-/// itself: white on System Monitor's colour while the window is active, like the buttons beside
-/// it, and the text colour on grey while it isn't.
+/// The look of a small `ProminentButtonStyle` button, for a control that can't take that style
+/// itself: white on System Monitor's colour, like the buttons beside it, whether or not the
+/// window is in front.
 private struct FilledLikeProminentButton: ViewModifier {
-    @Environment(\.controlActiveState) private var activeState
-
     func body(content: Content) -> some View {
-        let isActive = activeState != .inactive
         content
-            .tint(isActive ? Color.white : AppTheme.Colors.textPrimary)
+            .tint(Color.white)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isActive ? AppSection.systemMonitor.style.control : AppTheme.Colors.track)
+                    .fill(AppSection.systemMonitor.style.control)
             )
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }

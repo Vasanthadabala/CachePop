@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The bar across the top of every section: its icon, where you are and its live status.
-/// It sits in the window's title-bar row and drags the window like a title bar. It has no
-/// fill of its own, so the section's colour shows through from behind.
+/// It sits in the window's title-bar row and works like a title bar: it drags the window, and a
+/// double-click fills the screen or shrinks the window back. It has no fill of its own, so the
+/// section's colour shows through from behind.
 struct PageBar: View {
     let section: AppSection
     let subtitle: String
@@ -38,6 +39,7 @@ struct PageBar: View {
         }
         .contentShape(Rectangle())
         .gesture(WindowDragGesture())
+        .fillsWindowOnDoubleClick()
         .allowsWindowActivationEvents(true)
     }
 

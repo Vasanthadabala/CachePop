@@ -170,7 +170,8 @@ private struct GeneralSettings: View {
     @State private var isConfirmingHelperRemoval = false
 
     var body: some View {
-        SettingsCard("General") {
+        // Not "General" again under the General tab.
+        SettingsCard("CachePop") {
             SettingsRow(title: "Appearance") {
                 Picker("Appearance", selection: $settings.appearance) {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
@@ -193,7 +194,7 @@ private struct GeneralSettings: View {
                 .padding(.horizontal, 6)
         }
 
-        SettingsCard("Low-space alerts") {
+        SettingsCard("Disk space") {
             SettingsRow(title: "Low-space alerts") {
                 SettingsSwitch(title: "Low-space alerts", isOn: $settings.lowSpaceAlerts)
                     .onChange(of: settings.lowSpaceAlerts) { _, isOn in
