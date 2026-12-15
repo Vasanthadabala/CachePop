@@ -130,6 +130,15 @@ final class LargeFilesViewModel {
         return folders.count == 1 ? URL(fileURLWithPath: first).lastPathComponent : "\(folders.count) folders"
     }
 
+    /// Where it looked, short enough for one line under the figure: the chosen folder, the one
+    /// folder from Settings, how many there are, or the home folders. `scopeName` lists them.
+    var scopeSummary: String {
+        if let chosenFolder { return "“\(chosenFolder.lastPathComponent)”" }
+        let folders = settings?.largeFileFolders ?? []
+        guard !folders.isEmpty else { return "your home folders" }
+        return folders.count == 1 ? URL(fileURLWithPath: folders[0]).lastPathComponent : "\(folders.count) folders"
+    }
+
     var scopeName: String {
         if let chosenFolder { return "“\(chosenFolder.lastPathComponent)”" }
         let folders = settings?.largeFileFolders ?? []

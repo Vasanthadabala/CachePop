@@ -21,7 +21,7 @@ struct MonitorDetailsView: View {
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ProminentButtonStyle())
             }
             PillPicker(title: "Details", selection: $tab, options: [(0, "Temperatures & Peaks"), (1, "Status Checks")])
                 .fixedSize()
@@ -35,7 +35,7 @@ struct MonitorDetailsView: View {
                     .neutralTint()
                     TextField("Find a sensor", text: $search).textFieldStyle(.roundedBorder)
                     Button("Reset Peaks") { model.resetMaximums() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ProminentButtonStyle())
                         .accessibilityIdentifier("resetMonitorPeaks")
                 }
                 HStack {

@@ -163,9 +163,10 @@ private struct SmartScanHero: View {
         return VStack(alignment: .leading, spacing: 0) {
             HeroCaption(text: disk.volumeName)
             HeroFigure(number: disk.totalBytes > 0 ? free.number : "—", unit: disk.totalBytes > 0 ? "\(free.unit) free" : "")
+            // Short enough for two lines beside the ring, with no word left alone on a third.
             Text(disk.totalBytes > 0
-                 ? "\(ByteSize.string(disk.usedBytes)) of \(ByteSize.string(disk.totalBytes)) used. A quick scan looks at app caches and logs, which your Mac makes again by itself. Nothing is removed until you say so."
-                 : "A quick scan looks at app caches and logs, which your Mac makes again by itself. Nothing is removed until you say so.")
+                 ? "\(ByteSize.string(disk.usedBytes)) of \(ByteSize.string(disk.totalBytes)) used. A quick scan finds app caches and logs, which your Mac makes again by itself. You choose what goes."
+                 : "A quick scan finds app caches and logs, which your Mac makes again by itself. You choose what goes.")
                 .heroDetail()
 
             HStack(spacing: AppTheme.Spacing.m) {

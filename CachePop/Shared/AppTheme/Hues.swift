@@ -5,8 +5,8 @@ extension PhotoIssue {
     var symbolName: String {
         switch self {
         case .blurry: "camera.aperture"
-        case .dark: "moon"
-        case .overexposed: "sun.max"
+        case .dark: "moon.fill"
+        case .overexposed: "sun.max.fill"
         }
     }
 }

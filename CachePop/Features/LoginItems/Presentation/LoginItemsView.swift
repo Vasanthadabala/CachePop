@@ -62,7 +62,7 @@ struct LoginItemsView: View {
     private var agentsSection: some View {
         StartupSection(
             title: "Agents",
-            symbol: "gearshape.2",
+            symbol: "gearshape.2.fill",
             items: model.agents,
             model: model
         ) {
@@ -196,7 +196,8 @@ private struct StartupSection<Footer: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(title, symbolName: symbol) {
+            // The page's colour, like the bar above that counts these.
+            CardHeader(title, symbolName: symbol, style: AppSection.loginItems.style) {
                 Text("\(items.filter(\.isOn).count) of \(items.count) on")
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
