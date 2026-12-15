@@ -206,7 +206,27 @@ final class CleanUpViewModel {
         let blocked = Set(updated.allItems.filter(\.isBlocked).map(\.id))
         if !selectedIDs.isDisjoint(with: blocked) { isConfirming = false }
         selectedIDs.subtract(blocked)
+        keepUnlockedEntriesUnticked(from: before, to: updated)
         result = updated
+    }
+
+    /// A browser that quits unlocks its entry in Browser caches. Like a row that unlocks, it
+    /// stays unticked until it's ticked: an item ticked whole keeps the entries it had.
+    private func keepUnlockedEntriesUnticked(from before: CleanupScanResult, to updated: CleanupScanResult) {
+        for item in updated.allItems where item.hasEntryLocks && isSelected(item) && selectedEntryIDs[item.id] == nil {
+            guard let old = before.allItems.first(where: { $0.id == item.id }) else { continue }
+            let wasLocked = Set(old.lockedEntries.map(\.id))
+            let unlocked = item.entries.filter { wasLocked.contains($0.id) && !$0.isBlocked }
+            guard !unlocked.isEmpty else { continue }
+            let unlockedIDs = Set(unlocked.map(\.id))
+            selectedEntryIDs[item.id] = Set(item.entries.filter { !$0.isBlocked && !unlockedIDs.contains($0.id) }.map(\.id))
+        }
+        // An entry that locks while the confirmation is open changes what it lists.
+        let newlyLocked = updated.allItems.contains { item in
+            item.hasEntryLocks && isSelected(item)
+                && item.lockedEntries.count > (before.allItems.first { $0.id == item.id }?.lockedEntries.count ?? 0)
+        }
+        if newlyLocked { isConfirming = false }
     }
 
     // MARK: Selection
@@ -238,8 +258,8 @@ final class CleanUpViewModel {
         guard let ids = selectedEntryIDs[item.id] else {
             return wholeItem(item, actionID: actionID).supportsEveryEntry ? .on : .mixed
         }
-        // An item without entries of its own is its only entry.
-        return partItem(item, ids: ids, actionID: actionID).count == max(item.entries.count, 1) ? .on : .mixed
+        // An item without entries of its own is its only entry. A locked entry can't be ticked.
+        return partItem(item, ids: ids, actionID: actionID).count == max(item.entries.count - item.lockedEntries.count, 1) ? .on : .mixed
     }
 
     private func wholeItem(_ item: CleanupItem, actionID: String) -> WholeItem {
@@ -263,7 +283,7 @@ final class CleanUpViewModel {
         var supports = true
         var count = 0
         var bytes: Int64 = 0
-        for entry in item.inspectionEntries where isChosen(entry) {
+        for entry in item.inspectionEntries where isChosen(entry) && !entry.isBlocked {
             if entry.operations[actionID] != nil {
                 count += 1
                 bytes += entry.sizeBytes ?? 0
@@ -296,7 +316,8 @@ final class CleanUpViewModel {
         guard isSelected(item) else { return }
         let ids = selectedEntryIDs[item.id]
         let actionID = action(for: item).id
-        for entry in item.inspectionEntries where (ids?.contains(entry.id) ?? true) && entry.operations[actionID] != nil {
+        for entry in item.inspectionEntries where (ids?.contains(entry.id) ?? true) && !entry.isBlocked
+            && entry.operations[actionID] != nil {
             body(entry)
         }
     }
@@ -306,12 +327,12 @@ final class CleanUpViewModel {
     }
 
     func isSelected(_ entry: CleanupEntry, in item: CleanupItem) -> Bool {
-        isSelected(item) && (selectedEntryIDs[item.id]?.contains(entry.id) ?? true)
+        !entry.isBlocked && isSelected(item) && (selectedEntryIDs[item.id]?.contains(entry.id) ?? true)
     }
 
     func setSelected(_ entry: CleanupEntry, in item: CleanupItem, _ selected: Bool) {
-        guard phase == .review, scannedItem(item.id)?.isBlocked == false,
-              item.inspectionEntries.contains(where: { $0.id == entry.id }),
+        guard phase == .review, let scanned = scannedItem(item.id), !scanned.isBlocked,
+              scanned.inspectionEntries.contains(where: { $0.id == entry.id && !$0.isBlocked }),
               entry.operations[action(for: item).id] != nil else { return }
         // In one pass: unticking one entry of an item ticked whole otherwise copied all of its
         // entries, then their IDs, before hashing each.

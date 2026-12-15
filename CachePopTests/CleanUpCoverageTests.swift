@@ -9,18 +9,23 @@ struct OpenAppCachesTests {
         runningAppBundleIDs: ["com.brave.browser.helper", "com.brave.browser"],
         runningAppNames: ["com.brave.browser": "Brave Browser", "com.brave.browser.helper": "Brave Browser Helper (Aperitif)"]
     )
+    private let slackCache = "Library/Caches/com.tinyspeck.slackmacgap/Cache.db"
+    private let slackOpen = ProcessSnapshot(
+        runningAppBundleIDs: ["com.tinyspeck.slackmacgap.helper", "com.tinyspeck.slackmacgap"],
+        runningAppNames: ["com.tinyspeck.slackmacgap": "Slack", "com.tinyspeck.slackmacgap.helper": "Slack Helper (Renderer)"]
+    )
 
     @Test func anOpenAppsCachesCarryWhereTheAppIsForItsIcon() async throws {
-        let helper = "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Helpers/Brave Browser Helper.app"
-        var open = braveOpen
-        open.runningAppPaths = ["com.brave.browser": ["/Applications/Brave Browser.app"], "com.brave.browser.helper": [helper]]
+        var open = slackOpen
+        open.runningAppPaths = ["com.tinyspeck.slackmacgap": ["/Applications/Slack.app"]]
         let fixture = try Fixture()
-        try fixture.file(braveCache, bytes: 12_000_000)
+        try fixture.file(slackCache, bytes: 12_000_000)
         let engine = CleanupEngine(env: fixture.environment(processes: FakeProcessInspector(open)))
-        let item = try #require(await engine.scan().item("general.openApp.bravebrowser"))
-        #expect(item.appPath == "/Applications/Brave Browser.app")
+        let item = try #require(await engine.scan().item("general.openApp.slack"))
+        #expect(item.appPath == "/Applications/Slack.app")
 
         // With only a helper left running, the icon is still the app's.
+        let helper = "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Helpers/Brave Browser Helper.app"
         let helperOnly = ProcessSnapshot(
             runningAppBundleIDs: ["com.brave.browser.helper"],
             runningAppNames: ["com.brave.browser.helper": "Brave Browser Helper (Aperitif)"],
@@ -29,19 +34,19 @@ struct OpenAppCachesTests {
         #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Brave Browser", processes: helperOnly) == "/Applications/Brave Browser.app")
         // Where the app is isn't known: no icon rather than a wrong one.
         #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Brave Browser", processes: braveOpen) == nil)
-        #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Slack", processes: open) == nil)
+        #expect(AppCacheOwnership.bundlePath(ofAppNamed: "Slack", processes: slackOpen) == nil)
     }
 
     @Test func anOpenAppsCachesAreShownLockedAndUnlockWhenItQuits() async throws {
         let fixture = try Fixture()
-        try fixture.file(braveCache, bytes: 12_000_000)
-        let processes = FakeProcessInspector(braveOpen)
+        try fixture.file(slackCache, bytes: 12_000_000)
+        let processes = FakeProcessInspector(slackOpen)
         let engine = CleanupEngine(env: fixture.environment(processes: processes))
 
         let scanned = await engine.scan()
-        let locked = try #require(scanned.item("general.openApp.bravebrowser"))
-        #expect(locked.title == "Brave Browser caches", "Named after the app, not its helper")
-        #expect(locked.blockedReason == "Brave Browser is open. Quit it to clean this.")
+        let locked = try #require(scanned.item("general.openApp.slack"))
+        #expect(locked.title == "Slack caches", "Named after the app, not its helper")
+        #expect(locked.blockedReason == "Slack is open. Quit it to clean this.")
         #expect(locked.sizeBytes >= 12_000_000 && !locked.entries.isEmpty)
         let group = try #require(scanned.groups.first { $0.kind == .general })
         #expect(group.totalBytes < 12_000_000, "What can't be cleaned yet isn't counted as found")
@@ -50,34 +55,34 @@ struct OpenAppCachesTests {
         // Cleaning anyway keeps everything.
         let refused = await engine.clean([.init(item: locked, action: locked.defaultAction)])
         guard case .skipped = refused.entries.first?.outcome else { Issue.record("Expected it to be skipped"); return }
-        #expect(fixture.exists(braveCache))
+        #expect(fixture.exists(slackCache))
 
         processes.set(.empty)
-        let unlocked = try #require(await engine.refreshRunningApps(in: scanned).item("general.openApp.bravebrowser"))
+        let unlocked = try #require(await engine.refreshRunningApps(in: scanned).item("general.openApp.slack"))
         #expect(!unlocked.isBlocked)
 
         // Opened again after it unlocked: kept.
-        processes.set(braveOpen)
+        processes.set(slackOpen)
         _ = await engine.clean([.init(item: unlocked, action: unlocked.defaultAction)])
-        #expect(fixture.exists(braveCache))
+        #expect(fixture.exists(slackCache))
 
         processes.set(.empty)
         _ = await engine.clean([.init(item: unlocked, action: unlocked.defaultAction)])
-        #expect(!fixture.exists(braveCache))
+        #expect(!fixture.exists(slackCache))
     }
 
     @Test @MainActor func alwaysSkippingAnOpenAppKeepsItsCachesOnceItIsClosedToo() async throws {
         let fixture = try Fixture()
-        try fixture.file(braveCache, bytes: 12_000_000)
+        try fixture.file(slackCache, bytes: 12_000_000)
         try fixture.file("Library/Caches/com.example.closed/data")
         let suite = "CachePop.coverage.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults, canChangeLoginItem: false)
-        let processes = FakeProcessInspector(braveOpen)
+        let processes = FakeProcessInspector(slackOpen)
         let engine = CleanupEngine(env: fixture.environment(processes: processes))
 
-        let locked = try #require(await engine.scan().item("general.openApp.bravebrowser"))
+        let locked = try #require(await engine.scan().item("general.openApp.slack"))
         settings.neverClean(item: locked)
         processes.set(.empty)
         let later = await engine.scan(settings: settings.cleanupSettings)
@@ -88,11 +93,111 @@ struct OpenAppCachesTests {
 
     @Test func alwaysSkippingAppCachesAlsoHidesOpenApps() async throws {
         let fixture = try Fixture()
+        try fixture.file(slackCache, bytes: 12_000_000)
         try fixture.file(braveCache, bytes: 12_000_000)
         let settings = CleanupSettings(neverClean: NeverCleanList(itemIDs: ["general.appCaches"]))
+        var open = slackOpen
+        open.runningAppBundleIDs.formUnion(braveOpen.runningAppBundleIDs)
+        open.runningAppNames.merge(braveOpen.runningAppNames) { mine, _ in mine }
+        let engine = CleanupEngine(env: fixture.environment(processes: FakeProcessInspector(open)))
+
+        let result = await engine.scan(settings: settings)
+        #expect(result.item("general.openApp.slack") == nil)
+        #expect(result.item("general.browserCaches") == nil)
+    }
+
+    // MARK: Browsers
+
+    @Test func anOpenBrowserIsLockedInsideBrowserCachesAndTheOthersStayCleanable() async throws {
+        let fixture = try Fixture()
+        try fixture.file(braveCache, bytes: 12_000_000)
+        let chromeCache = "Library/Caches/Google/Chrome/Default/Cache/data_1"
+        try fixture.file(chromeCache, bytes: 3_000_000)
+        let processes = FakeProcessInspector(braveOpen)
+        let engine = CleanupEngine(env: fixture.environment(processes: processes))
+
+        let scanned = await engine.scan()
+        #expect(scanned.item("general.openApp.bravebrowser") == nil, "No row of its own")
+        let browsers = try #require(scanned.item("general.browserCaches"))
+        #expect(!browsers.isBlocked)
+        let brave = try #require(browsers.entries.first { $0.title == "Brave Browser" })
+        let chrome = try #require(browsers.entries.first { $0.title == "Google Chrome" })
+        #expect(brave.blockedReason == "Brave Browser is open. Quit it to clean this.")
+        #expect(!chrome.isBlocked)
+        #expect(browsers.availableBytes < 12_000_000 && browsers.sizeBytes >= 15_000_000)
+        let group = try #require(scanned.groups.first { $0.kind == .general })
+        #expect(group.totalBytes < 12_000_000, "The open browser's caches aren't counted as found")
+        #expect(group.notes.contains { $0.contains("more is in the caches of open apps") })
+
+        // Ticked whole, it cleans the closed browser's caches and keeps the open one's.
+        let selections = browsers.scopedSelections(actionID: nil)
+        #expect(selections.count == 1 && selections[0].item.entries.map(\.title) == ["Google Chrome"])
+        _ = await engine.clean(selections)
+        #expect(fixture.exists(braveCache))
+        #expect(!fixture.exists(chromeCache))
+
+        // It unlocks when the browser quits; opened again before the clean, it's kept.
+        processes.set(.empty)
+        let unlocked = try #require(await engine.refreshRunningApps(in: scanned).item("general.browserCaches"))
+        #expect(unlocked.lockedEntries.isEmpty && unlocked.availableBytes == unlocked.sizeBytes)
+        processes.set(braveOpen)
+        let report = await engine.clean(unlocked.scopedSelections(actionID: nil))
+        #expect(fixture.exists(braveCache))
+        #expect(report.skipped.contains { if case .skipped(let reason) = $0.outcome { reason.contains("Brave Browser is open") } else { false } })
+
+        processes.set(.empty)
+        _ = await engine.clean(unlocked.scopedSelections(actionID: nil))
+        #expect(!fixture.exists(braveCache))
+    }
+
+    @Test func browserCachesIsLockedWholeOnlyWhenEveryBrowserIsOpen() async throws {
+        let fixture = try Fixture()
+        try fixture.file(braveCache, bytes: 12_000_000)
         let engine = CleanupEngine(env: fixture.environment(processes: FakeProcessInspector(braveOpen)))
 
-        #expect(await engine.scan(settings: settings).item("general.openApp.bravebrowser") == nil)
+        let browsers = try #require(await engine.scan().item("general.browserCaches"))
+        #expect(browsers.blockedReason == "Brave Browser is open. Quit it to clean this.")
+        #expect(browsers.entries.count == 1)
+    }
+
+    @Test func aBrowsersFoldersAreOneEntryWhateverTheyreCalled() async throws {
+        let fixture = try Fixture()
+        try fixture.file(braveCache, bytes: 1_000)
+        let profile = "Library/Application Support/BraveSoftware/Brave-Browser"
+        try fixture.file("\(profile)/Local State")
+        try fixture.file("\(profile)/Default/Preferences")
+        try fixture.file("\(profile)/Default/Code Cache/data", bytes: 1_000)
+        let engine = CleanupEngine(env: fixture.environment())
+
+        let browsers = try #require(await engine.scan().item("general.browserCaches"))
+        #expect(browsers.entries.map(\.title) == ["Brave Browser"])
+        #expect(browsers.defaultAction.operation.paths.count == 2)
+    }
+
+    @Test @MainActor func anUnlockedBrowserStaysUntickedUntilItsTicked() async throws {
+        let fixture = try Fixture()
+        try fixture.file(braveCache, bytes: 12_000_000)
+        try fixture.file("Library/Caches/Google/Chrome/Default/Cache/data_1", bytes: 3_000_000)
+        let processes = FakeProcessInspector(braveOpen)
+        let engine = CleanupEngine(env: fixture.environment(processes: processes))
+        let model = CleanUpViewModel(engine: engine)
+        model.apply(await engine.scan())
+
+        let browsers = try #require(model.result.item("general.browserCaches"))
+        let brave = try #require(browsers.entries.first { $0.title == "Brave Browser" })
+        #expect(model.isSelected(browsers) && model.selectionState(for: browsers) == .on)
+        #expect(!model.isSelected(brave, in: browsers))
+        model.setSelected(brave, in: browsers, true)
+        #expect(!model.isSelected(brave, in: browsers), "A locked entry can't be ticked")
+        #expect(model.selectedBytes(for: browsers) == browsers.availableBytes)
+
+        processes.set(.empty)
+        await model.refreshRunningApps()
+        let unlocked = try #require(model.result.item("general.browserCaches"))
+        #expect(unlocked.lockedEntries.isEmpty)
+        #expect(!model.isSelected(brave, in: unlocked) && model.selectionState(for: unlocked) == .mixed)
+        model.setSelected(brave, in: unlocked, true)
+        #expect(model.selectionState(for: unlocked) == .on)
     }
 
     @Test func aRunningExtensionDoesNotLockItsAppsCaches() {

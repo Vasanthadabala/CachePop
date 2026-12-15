@@ -813,11 +813,27 @@ nonisolated enum GeneralScanner {
         // The caches of apps that are open, by app name.
         var openApps: [String: [URL]] = [:]
 
+        // Every browser's caches, open or not, for one Browser caches item.
+        var browsers = BrowserCacheSources()
+
         // How far a quick scan has got: app caches take about half the time, so they report
         // folder by folder up to 0.5 themselves, and each later step a share of the rest.
-        items += appCaches(context, openApps: &openApps)
+        items += appCaches(context, openApps: &openApps, browsers: &browsers)
         context.report(0.5)
-        if let webCaches = appWebCaches(context, openApps: &openApps) { items.append(webCaches) }
+        let webCaches = appWebCaches(context, openApps: &openApps, browsers: &browsers)
+        // Safari's cache is a browser's like the others, unless CachePop can't see it: then it
+        // keeps its own row, which asks for Full Disk Access.
+        if let safari = safariCache(context) {
+            if safari.needsFullDiskAccess {
+                items.append(safari)
+            } else if !context.settings.neverClean.itemIDs.contains(safari.id),
+                      case .deleteContents(let folders) = safari.defaultAction.operation {
+                browsers.add("Safari", folders: folders, bytes: safari.sizeBytes, inUseCheck: safariCheck)
+            }
+        }
+        let browserItem = browserCaches(context, browsers)
+        if let browserItem { items.append(browserItem) }
+        if let webCaches { items.append(webCaches) }
         context.report(0.6)
         if let macOS = macOSCaches(context) { items.append(macOS) }
         context.report(0.68)
@@ -828,14 +844,14 @@ nonisolated enum GeneralScanner {
             let listed = names.prefix(4).joined(separator: ", ") + (names.count > 4 ? " and \(names.count - 4) more" : "")
             notes.append("Small caches of open apps are left alone: \(listed). Quit them and scan again to include them.")
         }
-        if !open.items.isEmpty {
-            let bytes = open.items.reduce(Int64(0)) { $0 + $1.sizeBytes }
-            notes.append("\(ByteSize.string(bytes)) more is in the caches of open apps. Quit an app and its row unlocks.")
+        // Open browsers' caches are locked inside Browser caches rather than in rows of their own.
+        let lockedBrowserBytes = browserItem.map { $0.isBlocked ? $0.sizeBytes : $0.sizeBytes - $0.availableBytes } ?? 0
+        let lockedBytes = open.items.reduce(lockedBrowserBytes) { $0 + $1.sizeBytes }
+        if lockedBytes > 0 {
+            notes.append("\(ByteSize.string(lockedBytes)) more is in the caches of open apps. Quit an app and its caches unlock.")
         }
         context.report(0.72)
         if let updates = googleUpdateDownloads(context) { items.append(updates) }
-        context.report(0.76)
-        if let safari = safariCache(context) { items.append(safari) }
         context.report(0.8)
         if let mail = mailAttachments(context) { items.append(mail) }
         context.report(0.84)
@@ -945,9 +961,10 @@ nonisolated enum GeneralScanner {
         return (items, smaller)
     }
 
-    /// Apps' caches, and browsers' apart from them: a browser's caches are web caches, which
-    /// Smart Scan shows with Safari's.
-    static func appCaches(_ context: ScanContext, openApps: inout [String: [URL]]) -> [CleanupItem] {
+    /// Apps' caches. Browsers' go to `browsers` instead, open or not: a browser's caches are
+    /// listed with the other browsers', and Smart Scan shows them as web caches.
+    static func appCaches(_ context: ScanContext, openApps: inout [String: [URL]],
+                          browsers: inout BrowserCacheSources) -> [CleanupItem] {
         let caches = context.env.path("Library/Caches")
         let ownBundleID = (Bundle.main.bundleIdentifier ?? "").lowercased()
         let excluded = DeveloperCacheScanner.libraryCacheFolderNames.union(appleCacheFolders)
@@ -967,10 +984,8 @@ nonisolated enum GeneralScanner {
             includesJetBrains: !context.settings.neverClean.itemIDs.contains("dev.jetbrains"),
             includesAndroidStudio: !context.settings.neverClean.itemIDs.contains("general.androidStudioCaches")
         ) + AppCacheDiscovery.sandboxCaches(context) + userCacheFolders(context, excluding: ownBundleID)
-        // Skipping App caches for good also leaves out the caches of open apps, and skipping
-        // Browser caches those of open browsers.
+        // Skipping App caches for good also leaves out the caches of open apps.
         let isSkipped = context.settings.neverClean.itemIDs.contains("general.appCaches")
-        let skipsBrowsers = context.settings.neverClean.itemIDs.contains("general.browserCaches")
         for (index, folder) in folders.enumerated() where FileManager.default.isDirectory(folder) {
             context.report(0.05 + 0.45 * Double(index) / Double(folders.count))
             let name = folder.lastPathComponent.lowercased()
@@ -978,17 +993,25 @@ nonisolated enum GeneralScanner {
             let ownerFolder = AppCacheOwnership.ownerFolderName(of: folder)
             // A running extension keeps its caches. Nobody can quit one, so it isn't mentioned.
             if context.processes.isAppExtension(ownerFolder.lowercased()) { continue }
-            if let owner = AppCacheOwnership.runningOwner(ofFolder: ownerFolder, processes: context.processes) {
-                let isBrowser = AppCacheOwnership.isBrowser(owner) || AppCacheOwnership.isBrowser(ownerFolder)
-                if !isSkipped, !(skipsBrowsers && isBrowser) { openApps[owner, default: []].append(folder) }
+            let folderName = folder.lastPathComponent == "Caches" ? ownerFolder : folder.lastPathComponent
+            let app = IDECachePolicy.displayName(for: ownerFolder)
+                ?? AppCacheDiscovery.displayName(ofFolder: folderName, apps: context.env.apps)
+            let owner = AppCacheOwnership.runningOwner(ofFolder: ownerFolder, processes: context.processes)
+            let isBrowser = IDECachePolicy.displayName(for: ownerFolder) == nil
+                && (AppCacheOwnership.isBrowser(app) || AppCacheOwnership.isBrowser(ownerFolder)
+                    || owner.map(AppCacheOwnership.isBrowser) == true)
+            if let owner, !isBrowser {
+                if !isSkipped { openApps[owner, default: []].append(folder) }
                 continue
             }
             let size = DirectorySizer.size(of: folder)
             if size.hasUnreadableParts && size.bytes == 0 { unreadable += 1 }
-            if size.bytes > 0 {
-                let folderName = folder.lastPathComponent == "Caches" ? ownerFolder : folder.lastPathComponent
-                let app = IDECachePolicy.displayName(for: ownerFolder)
-                    ?? AppCacheDiscovery.displayName(ofFolder: folderName, apps: context.env.apps)
+            guard size.bytes > 0 else { continue }
+            if isBrowser {
+                // An open browser's are listed too, locked until it quits.
+                browsers.add(AppCacheOwnership.browserName(ofFolder: folderName, apps: context.env.apps),
+                             folders: [folder], bytes: size.bytes)
+            } else {
                 eligible.append((folder, size.bytes, app))
             }
         }
@@ -1026,23 +1049,52 @@ nonisolated enum GeneralScanner {
             )
         }
 
-        let browsers = eligible.filter {
-            AppCacheOwnership.isBrowser($0.app) || AppCacheOwnership.isBrowser(AppCacheOwnership.ownerFolderName(of: $0.url))
-        }
-        let browserFolders = Set(browsers.map(\.url))
-        let others = eligible.filter { !browserFolders.contains($0.url) }
-        let studioNote = others.contains { IDECachePolicy.displayName(for: AppCacheOwnership.ownerFolderName(of: $0.url)) != nil }
+        let studioNote = eligible.contains { IDECachePolicy.displayName(for: AppCacheOwnership.ownerFolderName(of: $0.url)) != nil }
             ? " IDE Local History, settings and plugins are kept; indexes rebuild afterwards." : ""
         return [
             item(id: "general.appCaches", title: "App caches",
                  explanation: "Temporary files apps keep so they load faster. Apps re-create what they need; the first launch afterwards may be a little slower." + studioNote,
-                 cleaned: "Deleted. Apps re-create their caches.", owner: "app", isWebCache: false, caches: others),
-            // Skipping App caches for good used to cover browsers' too, so it still does.
-            isSkipped ? nil : item(
-                id: "general.browserCaches", title: "Browser caches",
-                explanation: "Pages, scripts and images your browsers keep so sites load faster. They're saved again as you browse. History, bookmarks and sign-ins aren't part of this.",
-                cleaned: "Deleted. Browsers save pages again as you browse.", owner: "browser", isWebCache: true, caches: browsers)
+                 cleaned: "Deleted. Apps re-create their caches.", owner: "app", isWebCache: false, caches: eligible)
         ].compactMap { $0 }
+    }
+
+    /// Every browser's caches as one item, a browser to an entry: its folders in
+    /// ~/Library/Caches, its profiles' caches in Application Support, and Safari's. An open
+    /// browser's entry is locked until it quits, while the others can still be cleaned.
+    static func browserCaches(_ context: ScanContext, _ browsers: BrowserCacheSources) -> CleanupItem? {
+        // Skipping App caches for good used to cover browsers' too, so it still does.
+        let skipped = context.settings.neverClean.itemIDs
+        guard !skipped.contains("general.appCaches"), !skipped.contains("general.browserCaches") else { return nil }
+        let sources = browsers.sources.filter { $0.bytes > 0 }
+        guard !sources.isEmpty else { return nil }
+        var item = CleanupItem(
+            id: "general.browserCaches",
+            group: .general,
+            title: "Browser caches",
+            explanation: "Pages, scripts and images your browsers keep so sites load faster. They're saved again as you browse. History, bookmarks and sign-ins aren't part of this.",
+            detail: [ScanFormatting.count(sources.count, "browser"),
+                     ScanFormatting.largest(sources.map { ($0.name, $0.bytes) })].compactMap { $0 }.joined(separator: " · "),
+            sizeBytes: sources.reduce(Int64(0)) { $0 + $1.bytes },
+            actions: [CleanupAction(
+                id: "delete",
+                title: "Delete",
+                operation: .deleteContents(sources.flatMap(\.folders)),
+                regeneration: .automatic,
+                explanation: "Deleted. Browsers save pages again as you browse."
+            )],
+            isRecommended: true,
+            inUseCheck: .appCacheOwners,
+            entries: sources.map { source in
+                CleanupEntry(id: source.name, title: source.name,
+                             detail: source.folders.map(\.path).joined(separator: "\n"), sizeBytes: source.bytes,
+                             operations: ["delete": .deleteContents(source.folders)],
+                             location: source.folders.count == 1 ? source.folders.first : nil,
+                             inUseCheck: source.check)
+            }.sorted { ($0.sizeBytes ?? 0) > ($1.sizeBytes ?? 0) },
+            isWebCache: true
+        )
+        EntryLocks.apply(to: &item, processes: context.processes)
+        return item
     }
 
     /// Apps' folders in the account's cache folder outside home, which belongs to the logged-in
@@ -1056,7 +1108,8 @@ nonisolated enum GeneralScanner {
     /// Page, script and graphics caches that apps built on web technology (Electron and
     /// Chromium: Claude, VS Code, Obsidian, Slack…) keep in Application Support rather than in
     /// ~/Library/Caches. Skipped for apps that are open.
-    static func appWebCaches(_ context: ScanContext, openApps: inout [String: [URL]]) -> CleanupItem? {
+    static func appWebCaches(_ context: ScanContext, openApps: inout [String: [URL]],
+                             browsers: inout BrowserCacheSources) -> CleanupItem? {
         let isSkipped = context.settings.neverClean.itemIDs.contains("general.appWebCaches")
         let ownName = (Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "CachePop").lowercased()
         var eligible: [(app: String, caches: [URL], bytes: Int64)] = []
@@ -1064,7 +1117,16 @@ nonisolated enum GeneralScanner {
         for caches in AppCacheDiscovery.webApps(home: context.env.home, excluding: ownName) {
             guard let first = caches.first else { continue }
             let name = AppCacheOwnership.ownerFolderName(of: first)
-            if let owner = AppCacheOwnership.runningOwner(ofFolder: name, processes: context.processes) {
+            let owner = AppCacheOwnership.runningOwner(ofFolder: name, processes: context.processes)
+            // A browser's profile caches are listed with its other caches, under Browser caches.
+            if AppCacheOwnership.isBrowser(name) || owner.map(AppCacheOwnership.isBrowser) == true {
+                let bytes = caches.map(DirectorySizer.size(of:)).reduce(SizeInfo.zero, +).bytes
+                if bytes > 0 {
+                    browsers.add(AppCacheOwnership.browserName(ofFolder: name, apps: context.env.apps), folders: caches, bytes: bytes)
+                }
+                continue
+            }
+            if let owner {
                 if !isSkipped { openApps[owner, default: []] += caches }
                 continue
             }
@@ -1213,6 +1275,61 @@ nonisolated enum GeneralScanner {
 }
 
 /// Decides whether a folder in `~/Library/Caches` belongs to an app that's open right now.
+/// Each browser's cache folders as the scan finds them, wherever they are, for Browser caches.
+nonisolated struct BrowserCacheSources: Sendable {
+    struct Source: Sendable {
+        let name: String
+        var folders: [URL]
+        var bytes: Int64
+        /// What locks its entry: its own app open, or Safari's own check.
+        var inUseCheck: InUseCheck?
+    }
+
+    private(set) var sources: [Source] = []
+
+    /// Adds folders to the browser of this name, so one browser is one entry.
+    mutating func add(_ name: String, folders: [URL], bytes: Int64, inUseCheck: InUseCheck? = nil) {
+        var source = sources.first { $0.name == name } ?? Source(name: name, folders: [], bytes: 0)
+        for folder in folders where !source.folders.contains(folder) { source.folders.append(folder) }
+        source.bytes += bytes
+        if let inUseCheck { source.inUseCheck = inUseCheck }
+        if let index = sources.firstIndex(where: { $0.name == name }) {
+            sources[index] = source
+        } else {
+            sources.append(source)
+        }
+    }
+}
+
+extension BrowserCacheSources.Source {
+    /// Safari's own check, or the browser's folders' apps.
+    var check: InUseCheck {
+        inUseCheck ?? .openAppCaches(ownerFolders: Set(folders.map(AppCacheOwnership.ownerFolderName(of:))).sorted())
+    }
+}
+
+/// Entries locked on their own: an open browser's caches inside Browser caches.
+nonisolated enum EntryLocks {
+    /// Locks each entry whose own check finds it in use and unlocks the rest. The whole item is
+    /// locked only when every entry is.
+    static func apply(to item: inout CleanupItem, processes: ProcessSnapshot) {
+        guard item.hasEntryLocks else { return }
+        for index in item.entries.indices where item.entries[index].inUseCheck.followsOpenApps {
+            item.entries[index].blockedReason = inUseReason(for: item.entries[index].inUseCheck, processes: processes)
+        }
+        guard !item.needsFullDiskAccess else { return }
+        item.blockedReason = item.entries.allSatisfy(\.isBlocked) ? reason(for: item.lockedEntries) : nil
+    }
+
+    /// "Safari is open. Quit it to clean this.", or for several "Google Chrome and Safari are
+    /// open. Quit them to clean this."
+    static func reason(for locked: [CleanupEntry]) -> String? {
+        guard let first = locked.first else { return nil }
+        guard locked.count > 1 else { return first.blockedReason }
+        return "\(ListFormatter.localizedString(byJoining: locked.map(\.title))) are open. Quit them to clean this."
+    }
+}
+
 nonisolated enum AppCacheOwnership {
     /// The folder that names a cache's app: the cache folder itself in ~/Library/Caches, or
     /// the app's folder for a cache inside Application Support ("Claude/Cache" → "Claude").
@@ -1278,6 +1395,36 @@ nonisolated enum AppCacheOwnership {
         let key = normalized(name)
         return browserNames.contains(key) || browserNameParts.contains { key.contains($0) }
     }
+
+    /// A browser's name for a cache folder of it, the same for all its folders ("BraveSoftware",
+    /// "Brave-Browser", "com.brave.Browser"), so a browser is one entry under Browser caches:
+    /// the installed app's name where it's found, else the browser's usual name.
+    static func browserName(ofFolder folder: String, apps: any AppCataloging) -> String {
+        let key = normalized(folder)
+        let alias = browserAliases[key]
+        let named = AppCacheDiscovery.displayName(ofFolder: alias?.folder ?? folder, apps: apps)
+        if named != (alias?.folder ?? folder) { return named }
+        return alias?.name ?? folder
+    }
+
+    /// Each browser's folder names, normalized, with a folder `knownOwners` knows it by and its name.
+    private static let browserAliases: [String: (folder: String, name: String)] = {
+        let browsers: [(folder: String, name: String, keys: [String])] = [
+            ("Chrome", "Google Chrome", ["google", "chrome", "comgooglechrome"]),
+            ("BraveSoftware", "Brave Browser", ["bravesoftware", "bravebrowser", "combravebrowser"]),
+            ("MicrosoftEdge", "Microsoft Edge", ["microsoftedge", "edgemac", "commicrosoftedgemac"]),
+            ("Firefox", "Firefox", ["mozilla", "firefox", "orgmozillafirefox"]),
+            ("Chromium", "Chromium", ["chromium", "orgchromiumchromium"]),
+            ("Vivaldi", "Vivaldi", ["vivaldi", "comvivaldivivaldi"]),
+            ("OperaSoftware", "Opera", ["operasoftware", "comoperasoftwareopera"]),
+            ("Arc", "Arc", ["arc", "companythebrowserbrowser"])
+        ]
+        var aliases: [String: (folder: String, name: String)] = [:]
+        for browser in browsers {
+            for key in browser.keys { aliases[key] = (browser.folder, browser.name) }
+        }
+        return aliases
+    }()
 
     private static let browserNames: Set<String> = ["arc", "dia", "edge", "opera", "orion", "safari", "zen"]
     private static let browserNameParts = [

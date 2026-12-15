@@ -19,7 +19,8 @@ nonisolated extension CleanupItem {
 
     private func scopedSelections(actionID: String?, including isChosen: (CleanupEntry) -> Bool) -> [CleanupSelection] {
         let action = action(withID: actionID)
-        let chosen = entries.filter { isChosen($0) && $0.operations[action.id] != nil }
+        // A locked entry (its browser is open) is never part of a selection.
+        let chosen = entries.filter { isChosen($0) && !$0.isBlocked && $0.operations[action.id] != nil }
         guard !chosen.isEmpty else { return [] }
         let operations = chosen.compactMap { $0.operations[action.id] }
         if let combined = Self.combine(operations) {

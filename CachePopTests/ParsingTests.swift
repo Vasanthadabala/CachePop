@@ -199,7 +199,10 @@ struct AppCacheOwnershipTests {
         let result = await engine.scan()
         let caches = try #require(result.item("general.appCaches"))
         #expect(caches.defaultAction.operation.paths == [canonical(fixture.url("Library/Caches/com.example.closed"))])
-        #expect(result.groups.first { $0.kind == .general }?.notes.first?.contains("Brave Browser") == true)
+        // Listed with the other browsers, locked while it's open.
+        let browsers = try #require(result.item("general.browserCaches"))
+        #expect(browsers.entries.first?.blockedReason == "Brave Browser is open. Quit it to clean this.")
+        #expect(result.groups.first { $0.kind == .general }?.notes.contains { $0.contains("caches of open apps") } == true)
 
         _ = await engine.clean([.init(item: caches, action: caches.defaultAction)])
         #expect(fixture.exists("Library/Caches/BraveSoftware/Brave-Browser/Default/Cache/data_1"))

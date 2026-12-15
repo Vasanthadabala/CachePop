@@ -93,14 +93,22 @@ nonisolated struct CleanupEngine: CleanupServicing {
     /// Refresh only process-dependent availability; retain the exact scanned paths and sizes.
     @concurrent
     func refreshRunningApps(in result: CleanupScanResult) async -> CleanupScanResult {
-        guard result.allItems.contains(where: { $0.inUseCheck.followsOpenApps && !$0.needsFullDiskAccess }) else { return result }
+        func follows(_ item: CleanupItem) -> Bool {
+            !item.needsFullDiskAccess && (item.inUseCheck.followsOpenApps || item.hasEntryLocks)
+        }
+        guard result.allItems.contains(where: follows) else { return result }
         let processes = await env.processes.snapshot()
         var refreshed = result
         for group in refreshed.groups.indices {
             for index in refreshed.groups[group].items.indices {
                 let item = refreshed.groups[group].items[index]
-                guard !item.needsFullDiskAccess, item.inUseCheck.followsOpenApps else { continue }
-                refreshed.groups[group].items[index].blockedReason = inUseReason(for: item.inUseCheck, processes: processes)
+                guard follows(item) else { continue }
+                if item.hasEntryLocks {
+                    // Browser caches: each browser's entry locks and unlocks on its own.
+                    EntryLocks.apply(to: &refreshed.groups[group].items[index], processes: processes)
+                } else {
+                    refreshed.groups[group].items[index].blockedReason = inUseReason(for: item.inUseCheck, processes: processes)
+                }
             }
         }
         return refreshed
@@ -128,13 +136,22 @@ nonisolated struct CleanupEngine: CleanupServicing {
         let tools = await env.tools.locate()
 
         var entries: [CleanupItemReport] = []
-        for (index, selection) in selections.enumerated() {
+        for (index, chosen) in selections.enumerated() {
             if Task.isCancelled {
-                entries.append(CleanupItemReport(item: selection.item, action: selection.action, outcome: .skipped(reason: "Cancelled.")))
+                entries.append(CleanupItemReport(item: chosen.item, action: chosen.action, outcome: .skipped(reason: "Cancelled.")))
                 continue
             }
 
-            await onProgress(index, selection.item)
+            await onProgress(index, chosen.item)
+
+            // A browser opened since the scan keeps its caches; the other browsers' are cleaned.
+            var selection = chosen
+            if chosen.item.hasEntryLocks {
+                let (rest, skipped) = await withoutEntriesInUse(chosen)
+                entries += skipped
+                guard let rest else { continue }
+                selection = rest
+            }
 
             // A clean may take minutes. Apps, builds and simulators can start after an
             // earlier item finished, so the safety check needs a fresh state for this item.
@@ -196,6 +213,25 @@ nonisolated struct CleanupEngine: CleanupServicing {
     }
 
     // MARK: In use
+
+    /// The selection without the entries whose own check finds them in use now, and a skipped
+    /// report for each of those. Nil when nothing is left to clean.
+    private func withoutEntriesInUse(_ selection: Selection) async -> (Selection?, [CleanupItemReport]) {
+        let processes = await processSnapshot()
+        var skipped: [CleanupItemReport] = []
+        var kept = Set<String>()
+        for entry in selection.item.entries {
+            guard entry.inUseCheck.followsOpenApps, let reason = inUseReason(for: entry.inUseCheck, processes: processes) else {
+                kept.insert(entry.id)
+                continue
+            }
+            let part = selection.item.scopedSelections(entryIDs: [entry.id], actionID: selection.action.id).first
+            skipped.append(CleanupItemReport(item: part?.item ?? selection.item, action: part?.action ?? selection.action,
+                                             outcome: .skipped(reason: reason)))
+        }
+        guard !skipped.isEmpty else { return (selection, []) }
+        return (selection.item.scopedSelections(entryIDs: kept, actionID: selection.action.id).first, skipped)
+    }
 
     /// What's running now, read in its own task: Stop cancels the clean's task, and a cancelled
     /// read stops `ps`, which would make the item in progress look in use.

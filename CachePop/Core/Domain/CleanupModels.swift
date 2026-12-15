@@ -240,6 +240,14 @@ nonisolated struct CleanupEntry: Identifiable, Sendable, Equatable {
     var location: URL? = nil
     /// The parent item's `changeStamps` for this entry's files, by path.
     var changeStamps: [String: FileStamp] = [:]
+    /// What keeps this entry alone in use, apart from its item: its browser, for one browser's
+    /// caches listed with the others under Browser caches. Checked again before it's cleaned.
+    var inUseCheck: InUseCheck = .none
+    /// Set while that is in use: the entry stays unticked and isn't cleaned, while the rest of
+    /// its item can be.
+    var blockedReason: String? = nil
+
+    var isBlocked: Bool { blockedReason != nil }
 }
 
 /// One line in the review list.
@@ -295,6 +303,17 @@ nonisolated struct CleanupItem: Identifiable, Sendable, Equatable {
     var isBlocked: Bool { blockedReason != nil }
     var defaultAction: CleanupAction { actions[0] }
 
+    /// Entries locked on their own while the rest of the item can be cleaned.
+    var lockedEntries: [CleanupEntry] { entries.filter(\.isBlocked) }
+
+    /// What can be cleaned now: the item's size without its locked entries.
+    var availableBytes: Int64 {
+        max(sizeBytes - entries.reduce(Int64(0)) { $0 + ($1.isBlocked ? $1.sizeBytes ?? 0 : 0) }, 0)
+    }
+
+    /// Whether some of its entries follow the open apps on their own (Browser caches).
+    var hasEntryLocks: Bool { entries.contains { $0.inUseCheck.followsOpenApps } }
+
     func action(withID id: String?) -> CleanupAction {
         actions.first { $0.id == id } ?? defaultAction
     }
@@ -315,8 +334,9 @@ nonisolated struct CleanupGroup: Identifiable, Sendable, Equatable {
 
     var id: CleanupGroupKind { kind }
 
+    /// What can be cleaned now: neither locked items nor locked entries count.
     var totalBytes: Int64 {
-        items.filter { !$0.isBlocked }.reduce(0) { $0 + $1.sizeBytes }
+        items.filter { !$0.isBlocked }.reduce(0) { $0 + $1.availableBytes }
     }
 
     /// Adds the findings of a second scanner that reports under the same heading.
