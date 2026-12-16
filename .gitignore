@@ -1,1 +1,5 @@
 /build/
+
+# Videos are too big for Git (the promo videos are about 85 MB each).
+*.mp4
+*.MP4
