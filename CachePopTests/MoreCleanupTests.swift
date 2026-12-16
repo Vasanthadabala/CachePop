@@ -6,21 +6,32 @@ import Testing
 struct MoreCleanupTests {
     // MARK: Safari
 
-    @Test func safariCacheIsOfferedOnItsOwnAndBlockedWhileSafariIsOpen() async throws {
+    @Test func safariCacheIsListedWithBrowsersAndLockedWhileSafariIsOpen() async throws {
         let fixture = try Fixture()
         try fixture.file("Library/Caches/com.apple.Safari/WebKitCache/blob", bytes: 50_000)
+        try fixture.file("Library/Caches/Google/Chrome/Default/Cache/data", bytes: 20_000)
 
         let group = GeneralScanner.scan(await fixture.context(fixture.environment()))
 
-        let safari = try #require(group.item("general.safariCache"))
-        #expect(safari.isRecommended)
-        #expect(!safari.isBlocked)
-        #expect(safari.defaultAction.operation.paths == [canonical(fixture.url("Library/Caches/com.apple.Safari"))])
+        #expect(group.item("general.safariCache") == nil, "No row of its own")
+        let browsers = try #require(group.item("general.browserCaches"))
+        let safari = try #require(browsers.entries.first { $0.title == "Safari" })
+        #expect(browsers.isRecommended && !browsers.isBlocked && !safari.isBlocked)
+        #expect(safari.operations["delete"]?.paths == [canonical(fixture.url("Library/Caches/com.apple.Safari"))])
         #expect(group.item("general.appCaches") == nil, "Safari's cache isn't counted twice")
 
+        // Open, only Safari's part is locked.
         let open = ProcessSnapshot(runningAppBundleIDs: ["com.apple.safari"])
-        let whileOpen = GeneralScanner.scan(await fixture.context(fixture.environment(), processes: open))
-        #expect(whileOpen.item("general.safariCache")?.isBlocked == true)
+        let whileOpen = try #require(GeneralScanner.scan(await fixture.context(fixture.environment(), processes: open)).item("general.browserCaches"))
+        #expect(!whileOpen.isBlocked)
+        #expect(whileOpen.entries.first { $0.title == "Safari" }?.blockedReason == "Safari is open. Quit it to clean this.")
+        #expect(whileOpen.entries.first { $0.title == "Google Chrome" }?.isBlocked == false)
+
+        // Never Clean's old Safari cache row still keeps Safari's cache out.
+        var context = await fixture.context(fixture.environment())
+        context.settings = CleanupSettings(neverClean: NeverCleanList(itemIDs: ["general.safariCache"]))
+        let skipped = GeneralScanner.scan(context)
+        #expect(skipped.item("general.browserCaches")?.entries.map(\.title) == ["Google Chrome"])
     }
 
     @Test func unreadableSafariCacheAsksForFullDiskAccess() async throws {

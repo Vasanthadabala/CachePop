@@ -181,10 +181,14 @@ struct CleanUpReviewFixesTests {
         let braveOpen = ProcessSnapshot(runningAppBundleIDs: ["com.brave.browser"],
                                         runningAppNames: ["com.brave.browser": "Brave Browser"])
         let engine = CleanupEngine(env: fixture.environment(processes: FakeProcessInspector(braveOpen)))
-        #expect(await engine.scan().item("general.openApp.bravebrowser") != nil)
+        let scanned = await engine.scan()
+        #expect(scanned.item("general.browserCaches")?.entries.first?.isBlocked == true)
+        #expect(scanned.item("general.openApp.bravebrowser") == nil)
 
         let settings = CleanupSettings(neverClean: NeverCleanList(itemIDs: ["general.browserCaches"]))
-        #expect(await engine.scan(settings: settings).item("general.openApp.bravebrowser") == nil)
+        let skipped = await engine.scan(settings: settings)
+        #expect(skipped.item("general.browserCaches") == nil)
+        #expect(skipped.item("general.openApp.bravebrowser") == nil)
     }
 
     // MARK: Checkouts in ~/.cache

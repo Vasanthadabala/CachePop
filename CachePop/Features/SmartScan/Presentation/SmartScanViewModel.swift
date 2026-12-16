@@ -169,6 +169,8 @@ final class SmartScanViewModel {
     private func fill(_ tile: inout Tile, from items: [CleanupItem]) {
         let cleanable = items.filter { !$0.isBlocked }
         let locked = items.filter(\.isBlocked)
+        // Open browsers locked inside Browser caches, which can still be cleaned for the rest.
+        let lockedCount = locked.count + cleanable.reduce(0) { $0 + $1.lockedEntries.count }
         guard !items.isEmpty else {
             tile.state = .nothing
             tile.caption = "Nothing found"
@@ -182,7 +184,7 @@ final class SmartScanViewModel {
         }
 
         tile.state = .found
-        tile.bytes = cleanable.reduce(0) { $0 + $1.sizeBytes }
+        tile.bytes = cleanable.reduce(0) { $0 + $1.availableBytes }
         let states = cleanable.map { cleanUp.selectionState(for: $0) }
         tile.selection = states.allSatisfy { $0 == .on } ? .on : states.allSatisfy { $0 == .off } ? .off : .mixed
 
@@ -194,7 +196,7 @@ final class SmartScanViewModel {
         } else {
             parts.append("\(cleanable.count) items")
         }
-        if !locked.isEmpty { parts.append("\(locked.count) locked") }
+        if lockedCount > 0 { parts.append("\(lockedCount) locked") }
         tile.caption = parts.joined(separator: " · ")
     }
 
@@ -231,7 +233,9 @@ final class SmartScanViewModel {
     var scanProgress: Double { cleanUp.scanProgress }
 
     /// Found, but locked: open apps' caches, or ones macOS keeps private.
-    var lockedCount: Int { quickItems.filter(\.isBlocked).count }
+    var lockedCount: Int {
+        quickItems.reduce(0) { $0 + ($1.isBlocked ? 1 : $1.lockedEntries.count) }
+    }
 
     /// What the last clean left alone (in use, changed since the scan, or stopped).
     var skippedCount: Int { cleanUp.report?.skipped.count ?? 0 }

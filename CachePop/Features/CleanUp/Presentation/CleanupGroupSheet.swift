@@ -95,8 +95,10 @@ struct CleanupGroupSheet: View {
     }
 
     private func summary(_ group: CleanupGroup) -> String {
-        let locked = group.items.count - selectable.count
-        if selectable.isEmpty { return "\(locked) found · nothing can be cleaned right now" }
+        let lockedItems = group.items.count - selectable.count
+        if selectable.isEmpty { return "\(lockedItems) found · nothing can be cleaned right now" }
+        // An open browser locked inside Browser caches counts too.
+        let locked = lockedItems + selectable.reduce(0) { $0 + $1.lockedEntries.count }
         let selected = model.selectedCount(in: group)
         var parts = [selected == 0 ? "None of \(selectable.count) selected" : "\(selected) of \(selectable.count) selected"]
         let bytes = model.selectedBytes(in: group)

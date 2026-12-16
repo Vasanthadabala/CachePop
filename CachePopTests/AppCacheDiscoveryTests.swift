@@ -103,9 +103,12 @@ struct AppCacheDiscoveryTests {
         }
         let engine = CleanupEngine(env: fixture.environment())
         let scan = await engine.scan()
+        // A browser's profile caches are listed with the other browsers'; an app's stay with apps'.
+        let browsers = try #require(scan.item("general.browserCaches"))
+        #expect(Set(browsers.defaultAction.operation.paths) == Set(["\(chrome)/Default/Cache", "\(chrome)/Default/GPUPersistentCache", "\(chrome)/Profile 1/Code Cache"].map { canonical(fixture.url($0)) }))
         let item = try #require(scan.item("general.appWebCaches"))
-        #expect(Set(item.defaultAction.operation.paths) == Set(["\(chrome)/Default/Cache", "\(chrome)/Default/GPUPersistentCache", "\(chrome)/Profile 1/Code Cache", "\(codex)/GPUPersistentCache"].map { canonical(fixture.url($0)) }))
-        _ = await engine.clean([.init(item: item, action: item.defaultAction)])
+        #expect(item.defaultAction.operation.paths == [canonical(fixture.url("\(codex)/GPUPersistentCache"))])
+        _ = await engine.clean([.init(item: browsers, action: browsers.defaultAction), .init(item: item, action: item.defaultAction)])
         #expect(!fixture.exists("\(chrome)/Default/Cache/data"))
         #expect(!fixture.exists("\(codex)/GPUPersistentCache/data"))
         for path in ["\(chrome)/Default/IndexedDB/offline.db", "\(chrome)/Default/Service Worker/CacheStorage/offline", "\(chrome)/Default/Network/Cookies", "\(chrome)/Default/History", "\(codex)/sessions/chat.db", "Library/Application Support/Unknown/Default/Cache/keep.db"] {
@@ -123,7 +126,7 @@ struct AppCacheDiscoveryTests {
         let processes = FakeProcessInspector()
         let engine = CleanupEngine(env: fixture.environment(processes: processes))
         let scan = await engine.scan()
-        let item = try #require(scan.item("general.appWebCaches"))
+        let item = try #require(scan.item("general.browserCaches"))
         processes.set(ProcessSnapshot(runningAppBundleIDs: ["com.google.chrome"]))
         _ = await engine.clean([.init(item: item, action: item.defaultAction)])
         #expect(fixture.exists("\(chrome)/Default/Code Cache/keep"))
@@ -137,7 +140,7 @@ struct AppCacheDiscoveryTests {
         try fixture.file("\(chrome)/Default/Cache/keep")
         let engine = CleanupEngine(env: fixture.environment())
         let scan = await engine.scan()
-        let item = try #require(scan.item("general.appWebCaches"))
+        let item = try #require(scan.item("general.browserCaches"))
         try FileManager.default.removeItem(at: preferences)
 
         let report = await engine.clean([.init(item: item, action: item.defaultAction)])

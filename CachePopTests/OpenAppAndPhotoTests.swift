@@ -34,11 +34,12 @@ struct OpenAppAndBrowserDataTests {
         let first = try #require(logs.entries.first)
         model.setSelected(first, in: logs, false)
         let originalChoices = model.selectedEntryIDs
-        #expect(model.result.item("general.safariCache")?.isBlocked == true)
+        // Safari is the only browser here, so Browser caches is locked whole while it's open.
+        #expect(model.result.item("general.browserCaches")?.isBlocked == true)
 
         processes.set(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safariplatformsupport.helper"]))
         await model.refreshRunningApps()
-        let safari = try #require(model.result.item("general.safariCache"))
+        let safari = try #require(model.result.item("general.browserCaches"))
         #expect(!safari.isBlocked)
         #expect(!model.isSelected(safari), "An item that unlocks still needs an explicit choice.")
         #expect(model.selectedEntryIDs == originalChoices)
@@ -59,7 +60,7 @@ struct OpenAppAndBrowserDataTests {
         let file = try fixture.file("Library/Caches/com.apple.Safari/cache")
         let processes = FakeProcessInspector(ProcessSnapshot(runningAppBundleIDs: ["com.apple.safariplatformsupport.helper"]))
         let engine = CleanupEngine(env: fixture.environment(processes: processes))
-        let item = try #require(await engine.scan().item("general.safariCache"))
+        let item = try #require(await engine.scan().item("general.browserCaches"))
         #expect(!item.isBlocked)
         var privateItem = item
         privateItem.needsFullDiskAccess = true
@@ -102,8 +103,9 @@ struct OpenAppAndBrowserDataTests {
 
         let engine = CleanupEngine(env: fixture.environment())
         let result = await engine.scan()
-        #expect(result.item("general.safariCache") != nil)
-        #expect(result.item("general.appWebCaches") != nil)
+        // Chrome's profile cache and Safari's are both listed under Browser caches.
+        #expect(Set(result.item("general.browserCaches")?.entries.map(\.title) ?? []) == ["Google Chrome", "Safari"])
+        #expect(result.item("general.safariCache") == nil && result.item("general.appWebCaches") == nil)
         let everything = result.allItems.filter { !$0.isBlocked }.map { CleanupSelection(item: $0, action: $0.defaultAction) }
         _ = await engine.clean(everything)
         #expect(!fixture.exists("\(chrome)/Default/Cache/data"))

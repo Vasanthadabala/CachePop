@@ -18,6 +18,16 @@ struct CleanupItemRow: View {
     static func titleInset(showsIcon: Bool) -> CGFloat { showsIcon ? 90 : 46 }
 
     private var state: SelectionState { model.selectionState(for: item) }
+
+    /// Which open browsers' caches are left out while the rest of Browser caches can be cleaned.
+    private var lockedNote: String? {
+        let locked = item.lockedEntries
+        guard !item.isBlocked, !locked.isEmpty else { return nil }
+        let names = ListFormatter.localizedString(byJoining: locked.map(\.title))
+        return locked.count == 1
+            ? "\(names) is open: its caches unlock when you quit it."
+            : "\(names) are open: their caches unlock when you quit them."
+    }
     private var visibleNote: String? {
         if item.group == .xcode, case .appBuild = item.inUseCheck { return nil }
         return item.note
@@ -33,10 +43,13 @@ struct CleanupItemRow: View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            if visibleNote != nil || item.warning != nil || item.blockedReason != nil {
+            if visibleNote != nil || item.warning != nil || item.blockedReason != nil || lockedNote != nil {
                 VStack(alignment: .leading, spacing: 5) {
                     if let note = visibleNote, !item.isBlocked {
                         InlineNote(text: note, symbolName: "arrow.down.circle")
+                    }
+                    if let lockedNote {
+                        InlineNote(text: lockedNote, symbolName: "pause.circle")
                     }
                     if let warning = item.warning, !item.isBlocked {
                         InlineNote(text: warning, symbolName: "exclamationmark.triangle", tone: .warning)
@@ -120,7 +133,7 @@ struct CleanupItemRow: View {
                         .help(detail)
                 }
                 if state == .mixed {
-                    Text("\(model.selectedEntryCount(for: item)) of \(item.entries.count) selected")
+                    Text("\(model.selectedEntryCount(for: item)) of \(item.entries.count - item.lockedEntries.count) selected")
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppSection.cleanUp.style.tint)
                 }
@@ -141,7 +154,9 @@ struct CleanupItemRow: View {
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                 } else if item.sizeBytes > 0 || item.entries.allSatisfy({ $0.sizeBytes != nil }) {
-                    SizeText(bytes: item.sizeBytes, isUpperBound: item.sizeIsUpperBound, emphasized: state != .off)
+                    // Without locked entries: what can be cleaned now, as the totals count it.
+                    SizeText(bytes: item.isBlocked ? item.sizeBytes : item.availableBytes,
+                             isUpperBound: item.sizeIsUpperBound, emphasized: state != .off)
                         .frame(minWidth: 78, alignment: .trailing)
                 } else {
                     Text("—")
@@ -196,10 +211,12 @@ struct CleanupEntryRow: View {
     var leadingInset = CleanupItemRow.titleInset(showsIcon: true)
 
     private var isSelected: Bool { model.isSelected(entry, in: item) }
+    /// Its item is locked, or it is: an open browser's caches inside Browser caches.
+    private var isLocked: Bool { item.isBlocked || entry.isBlocked }
 
     var body: some View {
         HStack(spacing: 12) {
-            SelectionBox(state: isSelected ? .on : .off, isDisabled: item.isBlocked, action: toggle)
+            SelectionBox(state: isSelected ? .on : .off, isDisabled: isLocked, action: toggle)
                 .frame(width: 20, height: 22)
                 .accessibilityLabel("Select \(entry.title)")
                 .accessibilityIdentifier("cleanupEntry.\(entry.id)")
@@ -209,8 +226,10 @@ struct CleanupEntryRow: View {
                     .font(AppTheme.Typography.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                // App and browser caches are named after their app, which says more than their folder.
-                if item.id != "general.appCaches", item.id != "general.browserCaches", let location {
+                if let reason = entry.blockedReason, !item.isBlocked {
+                    InlineNote(text: reason, symbolName: "pause.circle")
+                } else if item.id != "general.appCaches", item.id != "general.browserCaches", let location {
+                    // App and browser caches are named after their app, which says more than their folder.
                     Text(location)
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -221,7 +240,7 @@ struct CleanupEntryRow: View {
             .help(entry.detail ?? entry.title)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { if !item.isBlocked { toggle() } }
+            .onTapGesture { if !isLocked { toggle() } }
 
             HStack(spacing: 8) {
                 if let bytes = entry.sizeBytes {
@@ -245,7 +264,7 @@ struct CleanupEntryRow: View {
         .padding(.trailing, 14)
         .padding(.vertical, 7)
         .hoverHighlight()
-        .opacity(item.isBlocked ? 0.6 : 1)
+        .opacity(isLocked ? 0.6 : 1)
     }
 
     /// Where it is, with the home folder as "~". Several places are separated by dots.

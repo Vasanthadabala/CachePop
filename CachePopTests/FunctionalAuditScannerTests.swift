@@ -319,8 +319,8 @@ struct FunctionalAuditScannerTests {
 
         let group = GeneralScanner.scan(await fixture.context(env))
 
-        let safari = try #require(group.item("general.safariCache"))
-        #expect(safari.isRecommended)
+        let safari = try #require(group.item("general.browserCaches"))
+        #expect(safari.isRecommended && safari.entries.map(\.title) == ["Safari"])
         #expect(safari.defaultAction.operation.paths == [
             canonical(fixture.url("Library/Caches/com.apple.Safari")),
             canonical(fixture.url("\(container)/Caches"))
@@ -330,7 +330,7 @@ struct FunctionalAuditScannerTests {
 
         let open = ProcessSnapshot(runningAppBundleIDs: ["com.apple.safari"])
         let whileOpen = GeneralScanner.scan(await fixture.context(env, processes: open))
-        #expect(whileOpen.item("general.safariCache")?.isBlocked == true)
+        #expect(whileOpen.item("general.browserCaches")?.isBlocked == true, "Safari is the only browser here")
 
         // Only inside the container's Caches folder may anything be deleted.
         #expect(PathSafety.violation(for: fixture.url("\(container)/Caches/com.apple.Safari"), mode: .delete, home: fixture.home) == nil)
