@@ -79,7 +79,7 @@ struct CPUOverview: View {
         MonitorSummary(title: model.chipName, value: MonitorFormat.percent(snapshot.cpu.total),
                        detail: "\(model.cores.efficiency) efficiency · \(model.cores.performance) performance cores · \(snapshot.temperatures.chip.map(SystemMonitorViewModel.temperature) ?? "—")", fraction: snapshot.cpu.total, ringSymbol: "cpu")
         MonitorGroup {
-            HStack(spacing: AppTheme.Spacing.xl) {
+            HStack(spacing: 36) {
                 StatRow(label: "Apps", value: MonitorFormat.percent(snapshot.cpu.user), color: Metric.cpu.solid)
                 StatRow(label: "System", value: MonitorFormat.percent(snapshot.cpu.system), color: Metric.cpuSystem.solid)
                 StatRow(label: "Idle", value: MonitorFormat.percent(max(1 - snapshot.cpu.total, 0)), color: Metric.idle.solid)
@@ -87,12 +87,12 @@ struct CPUOverview: View {
         }
         MonitorChart(title: "Usage history", values: model.cpuHistory)
         MonitorGroup(title: "Load per core") {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 9) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 36), count: 2), alignment: .leading, spacing: 9) {
                 ForEach(Array(snapshot.cpu.perCore.enumerated()), id: \.offset) { index, load in
                     let color = Metric.core(model.coreTopology[index]).solid
                     VStack(spacing: 4) {
                         StatRow(label: CPUCoreTopology.label(index, topology: model.coreTopology), value: MonitorFormat.percent(load))
-                        UsageBar(fraction: load, color: color)
+                        UsageBar(fraction: load, color: color, isLive: true)
                     }
                 }
             }
@@ -216,11 +216,15 @@ struct DriveOverview: View {
                 StatRow(label: "BSD name", value: volume.bsdName ?? "—")
                 StatRow(label: "Writable", value: volume.isReadOnly ? "No" : "Yes")
                 StatRow(label: "Encrypted", value: volume.isEncrypted.map { $0 ? "Yes" : "No" } ?? "—")
-                Button("Open Drive in Finder", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: volume.id)) }
-                    .buttonStyle(NeutralButtonStyle())
             }
-            Button("See what's using space", systemImage: "arrow.turn.down.right") { onOpenSection(.diskUsage) }
-                .buttonStyle(NeutralButtonStyle())
+            HStack(spacing: AppTheme.Spacing.s) {
+                if let volume {
+                    Button("Open Drive in Finder", systemImage: "folder") { NSWorkspace.shared.open(URL(fileURLWithPath: volume.id)) }
+                }
+                Button("See what's using space", systemImage: "arrow.turn.down.right") { onOpenSection(.diskUsage) }
+            }
+            .buttonStyle(NeutralButtonStyle())
+            .padding(.top, 2)
         }
         MountedVolumesView(environment: snapshot.environment)
         DriveHardwareDetails(hardware: snapshot.environment.hardware)
@@ -285,7 +289,7 @@ struct SensorsOverview: View {
         MonitorGroup(title: "Fans") {
             if snapshot.fans.isEmpty { Text("Passive cooling · no fans").font(AppTheme.Typography.callout).foregroundStyle(AppTheme.Colors.textSecondary) }
             else {
-                ForEach(snapshot.fans) { fan in StatRow(label: "Fan \(fan.index + 1)", value: "\(Int(fan.rpm)) rpm"); UsageBar(fraction: fan.fraction, color: Metric.fans.solid) }
+                ForEach(snapshot.fans) { fan in StatRow(label: "Fan \(fan.index + 1)", value: "\(Int(fan.rpm)) rpm"); UsageBar(fraction: fan.fraction, color: Metric.fans.solid, isLive: true) }
                 FanControlPanel(control: fanControl, fans: snapshot.fans)
             }
         }

@@ -18,7 +18,9 @@ nonisolated enum LargeFilesScanner {
         .union(["pdf", "doc", "docx"])
 
     static func isDuplicateKind(_ url: URL) -> Bool {
-        duplicateExtensions.contains(url.pathExtension.lowercased()) || FileKind.of(url) == .videos
+        let ext = url.pathExtension.lowercased()
+        // To macOS ".ts" is a video, but on a developer's Mac it's nearly always TypeScript.
+        return duplicateExtensions.contains(ext) || (ext != "ts" && FileKind.of(url) == .videos)
     }
     static let fileLimit = 300_000
 

@@ -216,6 +216,45 @@ struct StripeShape: Shape {
 
 // MARK: - Header
 
+/// The small capitals above a page's figure.
+struct PageCaption: View {
+    let text: String
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(AppTheme.Colors.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+}
+
+/// The one large figure at the top of a page with results, with its unit beside it.
+struct PageFigure: View {
+    let value: String
+    let unit: String
+    /// When it reports a result, such as space freed.
+    var tint: Color?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(value)
+                .font(.system(size: 42, weight: .bold, design: .rounded))
+                .tracking(-1)
+                .foregroundStyle(tint ?? AppTheme.Colors.textPrimary)
+                .monospacedDigit()
+                .steadyFigure()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(unit)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(AppTheme.Colors.textSecondary)
+                .lineLimit(1)
+        }
+    }
+}
+
 /// The top of a page: caption, one large light number with its unit, an optional sentence,
 /// the ruler, and actions — on a single white card.
 struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
@@ -251,25 +290,8 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(caption)
-                        .font(.system(size: 12, weight: .medium))
-                        .tracking(0.3)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(value)
-                            .font(.system(size: 42, weight: .bold, design: .rounded))
-                            .tracking(-1)
-                            .foregroundStyle(valueTint ?? AppTheme.Colors.textPrimary)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                        Text(unit)
-                            .font(.system(size: 17, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
+                    PageCaption(text: caption)
+                    PageFigure(value: value, unit: unit, tint: valueTint)
 
                     if let detail {
                         Text(detail)
@@ -282,7 +304,10 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
                     }
                 }
                 Spacer(minLength: 0)
-                accessory.fixedSize(horizontal: true, vertical: false)
+                // The same capsule on every page; Clean Up's Done sets its own style.
+                accessory
+                    .secondaryAction()
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             if let tape {
@@ -299,7 +324,7 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: 20)
+        .card(radius: AppTheme.Radius.hero)
     }
 }
 
@@ -309,26 +334,5 @@ extension TapeHeader where Actions == EmptyView {
          @ViewBuilder accessory: () -> Accessory, @ViewBuilder visual: () -> Visual) {
         self.init(caption: caption, value: value, unit: unit, detail: detail, tape: tape, valueTint: valueTint,
                   accessory: accessory, visual: visual, actions: { EmptyView() })
-    }
-}
-
-/// The tape header's number on its own: one large light figure with its unit.
-struct TapeFigure: View {
-    let bytes: Int64
-
-    var body: some View {
-        let parts = ByteSize.parts(bytes)
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(parts.number)
-                .font(.system(size: 36, weight: .bold, design: .rounded))
-                .tracking(-1)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Text(parts.unit)
-                .font(.system(size: 16))
-                .foregroundStyle(AppTheme.Colors.textSecondary)
-        }
     }
 }

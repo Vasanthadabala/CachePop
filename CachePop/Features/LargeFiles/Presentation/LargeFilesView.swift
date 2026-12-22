@@ -36,12 +36,12 @@ struct LargeFilesView: View {
         .animation(AppTheme.Motion.quick, value: model.phase)
     }
 
-    private var introTitle: String { model.kind == .duplicates ? "Duplicates" : "Large files" }
+    private var introTitle: String { model.kind == .duplicates ? "Clear out extra copies" : "Review your largest files" }
 
     private var introDetail: String {
         model.kind == .duplicates
-            ? "Find copies of your videos, photos, installers, PDFs and Word documents, identical or saved again. Review them before moving the extra copies to the Trash."
-            : "Find files over \(model.thresholdDescription). Review them before moving them to the Trash."
+            ? "Find copies of your videos, photos, installers, PDFs and Word documents, then choose which go to the Trash."
+            : "Find files over \(model.thresholdDescription), then choose which go to the Trash."
     }
 
     private var introPoints: [FeatureIntroPoint] {
@@ -53,14 +53,14 @@ struct LargeFilesView: View {
         case .largeFiles:
             return [
                 FeatureIntroPoint(symbolName: "arrow.up.doc.fill", title: "Large files", subtitle: "Anything over \(model.thresholdDescription). Change it in Settings."),
-                FeatureIntroPoint(symbolName: "line.3.horizontal.decrease.circle.fill", title: "Kind and age", subtitle: "Show only videos, archives or files you haven't touched in a while.")
+                FeatureIntroPoint(symbolName: "line.3.horizontal.decrease.circle.fill", title: "Kind and age", subtitle: "Narrow the list to one kind, or to older files.")
             ] + shared
         case .duplicates:
             return [
-                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "Videos, photos, installers, PDFs and Word documents, checked byte for byte."),
-                FeatureIntroPoint(symbolName: "sparkle.magnifyingglass", title: "Likely copies", subtitle: "The same photo, video or document saved again, converted, or with new metadata."),
-                FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest copy of each file is kept unless you tick it."),
-                FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects and libraries skipped", subtitle: "Source folders, build output and the Photos and Music libraries are left alone.")
+                FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "The same file more than once, checked byte for byte."),
+                FeatureIntroPoint(symbolName: "sparkle.magnifyingglass", title: "Likely copies", subtitle: "The same photo, video or document, saved again."),
+                FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest is kept unless you tick it."),
+                FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects and libraries skipped", subtitle: "Source folders, Photos and Music are left alone.")
             ]
         }
     }
@@ -83,7 +83,7 @@ private struct ScopePicker: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .neutralMenu()
+        .neutralMenu(isLarge: true)
         .frame(maxWidth: 200, alignment: .leading)
         .accessibilityLabel("Scan location, \(model.scopeName)")
         .help(model.scopeName)
@@ -134,7 +134,7 @@ private struct LargeFilesResultsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, AppTheme.Spacing.xl)
-                .padding(.top, AppTheme.Spacing.m)
+                .padding(.top, AppTheme.Layout.pageTop)
                 .clearsActionBar()
             }
             .focusable()
@@ -363,12 +363,15 @@ private struct LargeFilesResultsView: View {
                 }
             }
             RowDivider(leadingInset: 0)
-            ForEach(Array(set.files.enumerated()), id: \.element.id) { index, file in
-                if index > 0 { RowDivider(leadingInset: 72) }
-                FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id),
-                        tag: index == 0 ? keptTag(set) : nil,
-                        isCurrent: model.currentFileID == file.id, onPreview: { model.preview(file) }) {
-                    model.toggle(file)
+            // Lazy, for a set with hundreds of copies.
+            LazyVStack(spacing: 0) {
+                ForEach(Array(set.files.enumerated()), id: \.element.id) { index, file in
+                    if index > 0 { RowDivider(leadingInset: 72) }
+                    FileRow(file: file, home: model.home, isSelected: model.selectedIDs.contains(file.id),
+                            tag: index == 0 ? keptTag(set) : nil,
+                            isCurrent: model.currentFileID == file.id, onPreview: { model.preview(file) }) {
+                        model.toggle(file)
+                    }
                 }
             }
             if model.allCopiesSelected(set) {

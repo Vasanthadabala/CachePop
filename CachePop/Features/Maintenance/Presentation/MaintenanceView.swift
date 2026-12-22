@@ -25,7 +25,9 @@ struct MaintenanceView: View {
             .card()
             .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
             .revealOnAppear(0)
-            .padding(AppTheme.Spacing.xl)
+            .padding(.horizontal, AppTheme.Layout.pageGutter)
+            .padding(.top, AppTheme.Layout.pageTop)
+            .padding(.bottom, AppTheme.Spacing.xl)
             .frame(maxWidth: .infinity)
         }
         .confirmationDialog(

@@ -473,7 +473,7 @@ nonisolated enum SimulatorScanner {
     }
 
     private static let deviceIDPrefix = "simulators.device."
-    private static let unavailableID = "simulators.unavailable"
+    static let unavailableID = "simulators.unavailable"
 
     /// Where the test clones' and preview simulators' sets keep their simulators. Nil for the
     /// standard set, which simctl always lists.
@@ -853,11 +853,14 @@ nonisolated enum GeneralScanner {
         context.report(0.72)
         if let updates = googleUpdateDownloads(context) { items.append(updates) }
         context.report(0.8)
-        if let mail = mailAttachments(context) { items.append(mail) }
+        // A quick scan lists neither these nor the Trash, so it doesn't measure them either: a
+        // Trash holding a few projects' node_modules took seconds.
+        let isFull = context.settings.scope == .everything
+        if isFull, let mail = mailAttachments(context) { items.append(mail) }
         context.report(0.84)
         if let logs = oldLogs(context) { items.append(logs) }
         context.report(0.93)
-        if let trash = trash(context) { items.append(trash) }
+        if isFull, let trash = trash(context) { items.append(trash) }
         context.report(0.96)
 
         return CleanupGroup(kind: .general, items: recommendedFirst(items), notes: notes)
@@ -1120,6 +1123,8 @@ nonisolated enum GeneralScanner {
             let owner = AppCacheOwnership.runningOwner(ofFolder: name, processes: context.processes)
             // A browser's profile caches are listed with its other caches, under Browser caches.
             if AppCacheOwnership.isBrowser(name) || owner.map(AppCacheOwnership.isBrowser) == true {
+                // They used to be in this row, so skipping it for good still leaves them out.
+                guard !isSkipped else { continue }
                 let bytes = caches.map(DirectorySizer.size(of:)).reduce(SizeInfo.zero, +).bytes
                 if bytes > 0 {
                     browsers.add(AppCacheOwnership.browserName(ofFolder: name, apps: context.env.apps), folders: caches, bytes: bytes)
@@ -1301,7 +1306,7 @@ nonisolated struct BrowserCacheSources: Sendable {
     }
 }
 
-extension BrowserCacheSources.Source {
+nonisolated extension BrowserCacheSources.Source {
     /// Safari's own check, or the browser's folders' apps.
     var check: InUseCheck {
         inUseCheck ?? .openAppCaches(ownerFolders: Set(folders.map(AppCacheOwnership.ownerFolderName(of:))).sorted())

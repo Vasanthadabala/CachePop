@@ -53,7 +53,8 @@ private struct CleanUpStartView: View {
         let free = ByteSize.parts(disk.availableBytes)
         FeatureIntroScreen(
             points: CleanupGroupKind.allCases.map {
-                FeatureIntroPoint(symbolName: $0.tileSymbolName, title: $0.title, subtitle: $0.scanDescription, style: $0.style)
+                FeatureIntroPoint(symbolName: $0.tileSymbolName, title: $0.title, subtitle: $0.scanSummary, style: $0.style,
+                                  help: $0.scanDescription + ".")
             },
             pointsTitle: "What the scan covers"
         ) {
@@ -255,7 +256,7 @@ struct CleanUpResultView: View {
         ScrollView {
             VStack(spacing: AppTheme.Spacing.l) {
                 hero
-                    .padding(.top, AppTheme.Spacing.l)
+                    .padding(.top, AppTheme.Layout.pageTop)
 
                 if model.canPutBack {
                     NoticeBanner(

@@ -49,6 +49,11 @@ def check(root=ROOT):
         # sidebar kept a spinner after a scan finished. Pages animate their phase themselves.
         if re.search(r'\bwithAnimation\b[^{}]*\{[^{}]*\b(?:self\.)?phase\s*=(?!=)', source):
             reject(path, 'view model sets its phase inside withAnimation')
+    for path in sources:
+        # macOS keeps a picture of every size the rolling digits pass through: 40 changes of one
+        # figure took 110 MB and 130 ms of CPU each.
+        if re.search(r'\bnumericText\b', code(path.read_text())):
+            reject(path, 'uses .numericText(), which leaks glyph pictures; use steadyFigure()')
     for feature in (root / 'CachePop/Features').iterdir():
         if not feature.is_dir(): continue
         for path in feature.glob('*.swift'): reject(path, 'feature source must declare a Domain, Data or Presentation responsibility')

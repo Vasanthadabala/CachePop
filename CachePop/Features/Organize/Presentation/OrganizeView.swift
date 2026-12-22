@@ -13,7 +13,7 @@ struct OrganizeView: View {
                         FeatureIntroHeader(
                             section: .organize,
                             title: "Organize a folder",
-                            detail: "Sort a folder's loose files into folders by kind. See where each one goes before anything moves."
+                            detail: "Sort a folder's loose files by kind. You see where each one goes first."
                         ) {
                             FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.s) {
                                 Button(action: model.lookAtFiles) {
@@ -48,11 +48,11 @@ struct OrganizeView: View {
     private var points: [FeatureIntroPoint] {
         [
             FeatureIntroPoint(symbolName: "folder.fill", title: "Six folders",
-                              subtitle: "Images, Videos, Audio, Documents, Installers and Archives, made only when needed."),
+                              subtitle: "Images, Videos, Audio, Documents, Installers, Archives."),
             FeatureIntroPoint(symbolName: "doc.fill", title: "Loose files only",
-                              subtitle: "Subfolders, apps and files of other kinds stay where they are."),
+                              subtitle: "Subfolders, apps and other kinds of file stay put."),
             FeatureIntroPoint(symbolName: "arrow.right.doc.on.clipboard", title: "Nothing is deleted",
-                              subtitle: "Files are only moved. A name already taken gets a number."),
+                              subtitle: "Files are only moved, never replaced."),
             FeatureIntroPoint(symbolName: "arrow.uturn.backward.circle.fill", title: "Undo",
                               subtitle: "Put every file back where it was.")
         ]
@@ -101,7 +101,7 @@ private struct FolderPicker: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .neutralMenu()
+        .neutralMenu(isLarge: true)
         .frame(maxWidth: 200, alignment: .leading)
         .accessibilityLabel("Folder to sort, \(model.folder.lastPathComponent)")
         .help(abbreviate(model.folder.path, home: model.home))
@@ -159,7 +159,7 @@ private struct OrganizePreview: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, AppTheme.Spacing.xl)
-                .padding(.top, AppTheme.Spacing.m)
+                .padding(.top, AppTheme.Layout.pageTop)
                 .clearsActionBar()
             }
 
@@ -230,22 +230,26 @@ private struct CategoryCard: View {
                 }
             }
             RowDivider(leadingInset: 0)
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, move in
-                if index > 0 { RowDivider(leadingInset: 56) }
-                HStack(spacing: AppTheme.Spacing.s) {
-                    FinderIcon(path: move.source.path, size: 28)
-                    Text(move.name)
-                        .font(AppTheme.Typography.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(abbreviate(move.source.path, home: model.home))
-                    Spacer(minLength: AppTheme.Spacing.s)
-                    SizeText(bytes: move.size)
-                    RevealButton(path: move.source.path)
+            // Lazy: Show All can list thousands, and building every row at once froze the window
+            // for seconds.
+            LazyVStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, move in
+                    if index > 0 { RowDivider(leadingInset: 56) }
+                    HStack(spacing: AppTheme.Spacing.s) {
+                        FinderIcon(path: move.source.path, size: 28)
+                        Text(move.name)
+                            .font(AppTheme.Typography.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(abbreviate(move.source.path, home: model.home))
+                        Spacer(minLength: AppTheme.Spacing.s)
+                        SizeText(bytes: move.size)
+                        RevealButton(path: move.source.path)
+                    }
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, 8)
+                    .hoverHighlight()
                 }
-                .padding(.horizontal, AppTheme.Spacing.m)
-                .padding(.vertical, 8)
-                .hoverHighlight()
             }
             if moves.count > OrganizeViewModel.collapsedRowCount {
                 RowDivider(leadingInset: 0)
@@ -330,7 +334,7 @@ private struct OrganizeDone: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, AppTheme.Spacing.xl)
-            .padding(.top, AppTheme.Spacing.m)
+            .padding(.top, AppTheme.Layout.pageTop)
             .padding(.bottom, AppTheme.Spacing.xl)
         }
     }

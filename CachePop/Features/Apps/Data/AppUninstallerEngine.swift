@@ -20,7 +20,8 @@ final class AppUninstallerEngine: ApplicationManaging, Sendable {
 
     func scanApplications(onProgress: @escaping @MainActor @Sendable (Double) -> Void) async -> [ApplicationDetails] {
         onProgress(0)
-        let work = Task.detached(priority: .userInitiated) {
+        // Sizing apps walks their folders: on CachePop's own threads, not the ones readings use.
+        let work = Task.detached(executorPreference: FolderWalkExecutor.shared, priority: .userInitiated) {
             let fileManager = FileManager.default
 
             // De-duplicate by path in case directories overlap.

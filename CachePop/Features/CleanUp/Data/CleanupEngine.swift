@@ -38,12 +38,22 @@ nonisolated struct CleanupEngine: CleanupServicing {
         reporter.report(0.01)
         let processes = await env.processes.snapshot()
         let tools = await env.tools.locate()
-        var context = ScanContext(env: env, processes: processes, tools: tools, settings: settings)
+        let context = ScanContext(env: env, processes: processes, tools: tools, settings: settings,
+                                  progress: settings.scope == .quick ? reporter : nil)
         reporter.report(0.05)
 
+        // The scanners walk folders without pausing, for minutes on a big disk. On Swift's own
+        // threads, one per core, nine of them and a walk per project left none for the menu bar's
+        // readings and the fan heat check, which stopped until a walk ended.
+        return await withTaskExecutorPreference(FolderWalkExecutor.shared) {
+            await scan(context, settings: settings, reporter: reporter, onGroup: onGroup)
+        }
+    }
+
+    private func scan(_ context: ScanContext, settings: CleanupSettings, reporter: ScanProgressReporter,
+                      onGroup: @escaping @Sendable (CleanupGroup) async -> Void) async -> CleanupScanResult {
         // A quick scan runs one scanner and keeps only what comes back by itself.
         if settings.scope == .quick {
-            context.progress = reporter
             var scanned = GeneralScanner.scan(context)
             scanned.items = scanned.items.filter(settings.scope.includes)
             let tuned = RecommendationPolicy.apply(to: scanned, threshold: settings.largeDownloadThreshold)
@@ -225,9 +235,10 @@ nonisolated struct CleanupEngine: CleanupServicing {
                 kept.insert(entry.id)
                 continue
             }
-            let part = selection.item.scopedSelections(entryIDs: [entry.id], actionID: selection.action.id).first
-            skipped.append(CleanupItemReport(item: part?.item ?? selection.item, action: part?.action ?? selection.action,
-                                             outcome: .skipped(reason: reason)))
+            // Its own name and ID: reports that shared the item's showed one of them twice, and
+            // left out what was cleaned.
+            skipped.append(CleanupItemReport(item: selection.item.item(for: entry, action: selection.action),
+                                             action: selection.action, outcome: .skipped(reason: reason)))
         }
         guard !skipped.isEmpty else { return (selection, []) }
         return (selection.item.scopedSelections(entryIDs: kept, actionID: selection.action.id).first, skipped)
@@ -261,6 +272,10 @@ nonisolated struct CleanupEngine: CleanupServicing {
         case .simulator(let udid):
             if simulators.uncheckedSets.contains(.standard) { return unchecked }
             if simulators.booted.contains(udid) { return "This simulator is booted. Shut it down first." }
+            // Offered because its runtime was gone. Installed since, it has its apps and data back.
+            if item.parentID == SimulatorScanner.unavailableID, simulators.usable.contains(udid) {
+                return "Its runtime is installed again, so this simulator was kept."
+            }
             return nil
         case .simulatorSet(let set):
             if simulators.uncheckedSets.contains(set) { return unchecked }
@@ -389,6 +404,11 @@ nonisolated struct CleanupEngine: CleanupServicing {
             var changed = 0
             var kept = 0
             for url in urls {
+                // Offered because what it starts was gone. An app updated or put back since needs it.
+                if item.id == BrokenLoginItemsScanner.itemID, exists(url), !BrokenLoginItemsScanner.isBroken(url) {
+                    changed += 1
+                    continue
+                }
                 // A folder can't be half moved, so anything holding a protected folder stays.
                 if neverClean.covers(url) {
                     kept += 1
@@ -549,6 +569,8 @@ nonisolated struct SimulatorStates: Sendable, Equatable {
     var bootedSets: Set<SimulatorControl.DeviceSet> = []
     /// Sets simctl couldn't list, so whether anything in them is booted is unknown.
     var uncheckedSets: Set<SimulatorControl.DeviceSet> = []
+    /// The Mac's own simulators that can be used: ones whose runtime is installed.
+    var usable: Set<String> = []
 
     /// The state of `sets` only: listing each one means running `simctl`.
     static func load(_ sets: [SimulatorControl.DeviceSet], tools: ToolPaths,
@@ -566,6 +588,7 @@ nonisolated struct SimulatorStates: Sendable, Equatable {
             let booted = devices.filter(\.isBooted)
             if set == .standard {
                 states.booted = Set(booted.map(\.udid))
+                states.usable = Set(devices.filter(\.available).map(\.udid))
             } else if !booted.isEmpty {
                 states.bootedSets.insert(set)
             }

@@ -29,8 +29,7 @@ struct FanMenuContent: View {
                             Spacer()
                             Text("\(Int(fan.rpm.rounded()).formatted(.number.grouping(.never))) rpm")
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .animation(AppTheme.Motion.standard, value: fan.rpm)
+                                .steadyFigure()
                                 .accessibilityIdentifier("fanRPM\(fan.index)")
                         }
                         .font(AppTheme.Typography.body)
@@ -57,6 +56,7 @@ struct FanMenuContent: View {
         }
         .padding(AppTheme.Spacing.m)
         .frame(width: 340)
+        .onExitCommand(perform: close)
         .onAppear { model.fanControl.refreshStatus(); model.monitor.begin("fanMenu") }
         .onDisappear { model.monitor.end("fanMenu") }
     }

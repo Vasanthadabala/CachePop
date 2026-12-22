@@ -33,7 +33,7 @@ struct MonitorDetailsView: View {
                     }
                     .frame(width: 175)
                     .neutralTint()
-                    TextField("Find a sensor", text: $search).textFieldStyle(.roundedBorder)
+                    SearchField(prompt: "Find a sensor", text: $search)
                     Button("Reset Peaks") { model.resetMaximums() }
                         .buttonStyle(ProminentButtonStyle())
                         .accessibilityIdentifier("resetMonitorPeaks")
@@ -55,7 +55,7 @@ struct MonitorDetailsView: View {
                                 }
                                 Spacer()
                                 UsageBar(fraction: min(max(sensor.celsius / 105, 0), 1),
-                                         color: sensor.celsius >= 90 ? AppTheme.Status.warning : sensor.group.hue.solid)
+                                         color: sensor.celsius >= 90 ? AppTheme.Status.warning : sensor.group.hue.solid, isLive: true)
                                     .frame(width: 110)
                                 Text(SystemMonitorViewModel.temperature(sensor.celsius)).frame(width: 55, alignment: .trailing)
                                 Text(SystemMonitorViewModel.temperature(model.sensorMaximums[sensor.id] ?? sensor.celsius))

@@ -70,7 +70,7 @@ struct CardHeader<Trailing: View>: View {
                     Text(subtitle)
                         .font(AppTheme.Typography.callout)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .contentTransition(.numericText())
+                        .steadyFigure()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -79,6 +79,85 @@ struct CardHeader<Trailing: View>: View {
         }
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, 10)
+    }
+}
+
+/// The top of a sheet: its icon white on its colour, a title, a line or two, and Done or nothing.
+struct SheetHeader<Trailing: View>: View {
+    let title: String
+    let detail: String
+    let symbolName: String
+    let style: ModuleStyle
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, detail: String, symbolName: String, style: ModuleStyle,
+         @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.detail = detail
+        self.symbolName = symbolName
+        self.style = style
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
+            IconTile(symbolName: symbolName, size: 38, style: style)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(AppTheme.Typography.title)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(AppTheme.Typography.callout)
+                    .foregroundStyle(AppTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: AppTheme.Spacing.s)
+            trailing.fixedSize()
+        }
+    }
+}
+
+/// A search box in the app's own grey. macOS's draws a blue ring around itself on every page,
+/// whatever the page's colour.
+struct SearchField: View {
+    let prompt: String
+    @Binding var text: String
+    var identifier = "search"
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AppTheme.Colors.textTertiary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(AppTheme.Typography.body)
+                .focused($isFocused)
+                .accessibilityIdentifier(identifier)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AppTheme.Colors.textTertiary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(shape.fill(AppTheme.Colors.neutralButton))
+        // Where typing goes, in the page's colour.
+        .overlay(shape.strokeBorder(TintShapeStyle.tint.opacity(isFocused ? 0.55 : 0), lineWidth: 1.5))
+        .contentShape(shape)
+        .onTapGesture { isFocused = true }
+        .animation(AppTheme.Motion.quick, value: isFocused)
     }
 }
 
@@ -235,7 +314,8 @@ struct RegenerationTag: View {
 /// Icon and caption-sized text, closer together than the default label.
 struct TightLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
+        // On the first line's baseline, for a note that runs to two.
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
             configuration.icon
                 .imageScale(.small)
             configuration.title
@@ -303,6 +383,18 @@ struct SelectionBox: View {
 
 // MARK: - Figures
 
+extension View {
+    /// For a figure that changes while it's on screen: the new one simply replaces the old.
+    ///
+    /// Never `.numericText()`. It blurs and scales each digit on every frame, macOS draws those
+    /// letters on the processor, and it keeps a picture of every size it drew: 40 changes of one
+    /// large figure took 110 MB that wasn't given back, and 130 ms of CPU each. Menu bar
+    /// readings changed like that every second. `check-architecture.py` refuses it.
+    func steadyFigure() -> some View {
+        contentTransition(.identity)
+    }
+}
+
 /// A byte count, right-aligned in lists. "Up to" marks sizes that can overcount shared storage.
 struct SizeText: View {
     let bytes: Int64
@@ -319,7 +411,7 @@ struct SizeText: View {
             Text(ByteSize.string(bytes))
                 .font(AppTheme.Typography.size)
                 .foregroundStyle(emphasized ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
-                .contentTransition(.numericText())
+                .steadyFigure()
         }
         .lineLimit(1)
         .fixedSize()
@@ -337,7 +429,7 @@ struct FigureText: View {
             Text(parts.first ?? "0")
                 .font(font)
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
             if parts.count > 1 {
                 Text(parts[1])
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -446,7 +538,7 @@ struct FloatingActionBar<Actions: View>: View {
                 Text(summary)
                     .font(AppTheme.Typography.headline)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .steadyFigure()
                 if let detail {
                     Text(detail)
                         .font(AppTheme.Typography.caption)
@@ -554,7 +646,9 @@ struct NoticeBanner: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: AppTheme.Spacing.xs)
             if let actionTitle, let action {
+                // Named here too: a sheet doesn't get the window's button style.
                 Button(actionTitle, action: action)
+                    .buttonStyle(NeutralButtonStyle())
                     .controlSize(.small)
             }
             if let onDismiss {
@@ -635,7 +729,7 @@ struct ProgressRing: View {
                 Text("\(Int(fraction * 100))%")
                     .font(.system(size: size * 0.22, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .steadyFigure()
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
                     Circle()

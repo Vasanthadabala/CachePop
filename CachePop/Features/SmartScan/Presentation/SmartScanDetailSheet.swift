@@ -58,22 +58,8 @@ struct SmartScanDetailSheet: View {
     }
 
     private func header(_ category: SmartScanViewModel.Category) -> some View {
-        HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-            IconTile(symbolName: category.symbolName, size: 38, style: QuickScanColors.style(for: category))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(category.title)
-                    .font(AppTheme.Typography.title)
-                    .accessibilityAddTraits(.isHeader)
-                Text(category.explanation)
-                    .font(AppTheme.Typography.callout)
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: AppTheme.Spacing.s)
-
+        SheetHeader(category.title, detail: category.explanation, symbolName: category.symbolName,
+                    style: QuickScanColors.style(for: category)) {
             Button("Done") { scan.openedTileID = nil }
                 .primaryAction()
                 .keyboardShortcut(.cancelAction)

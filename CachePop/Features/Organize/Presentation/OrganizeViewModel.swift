@@ -96,13 +96,12 @@ final class OrganizeViewModel {
         message = nil
         movedCount = 0
         phase = .moving
+        let showProgress = { @MainActor [weak self] (count: Int) in
+            guard let self, self.phase == .moving else { return }
+            self.movedCount = max(self.movedCount, count)
+        }
         task = Task { [weak self, organizer] in
-            let outcome = await organizer.apply(plan) { count in
-                Task { @MainActor [weak self] in
-                    guard let self, self.phase == .moving else { return }
-                    self.movedCount = max(self.movedCount, count)
-                }
-            }
+            let outcome = await organizer.apply(plan) { count in Task { await showProgress(count) } }
             guard let self else { return }
             self.lastSort = outcome.moved.isEmpty ? nil : outcome
             self.plan = nil

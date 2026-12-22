@@ -7,6 +7,8 @@ struct FeatureIntroPoint: Identifiable {
     /// Its own colour, where it has one elsewhere in the app. Without one it takes the next
     /// colour in the run, starting from the page's.
     var style: ModuleStyle?
+    /// The whole story, for a card that only has room for the short one.
+    var help: String?
 
     var id: String { title }
 }
@@ -35,11 +37,11 @@ struct FeatureIntroScreen<Header: View>: View {
                     Grid(alignment: .topLeading, horizontalSpacing: AppTheme.Spacing.m, verticalSpacing: AppTheme.Spacing.m) {
                         ForEach(0..<((points.count + 1) / 2), id: \.self) { row in
                             GridRow {
+                                // An odd one out takes the whole row rather than leave a hole.
                                 FeatureIntroPointView(point: points[row * 2], style: style(at: row * 2))
+                                    .gridCellColumns(row * 2 + 1 < points.count ? 1 : 2)
                                 if row * 2 + 1 < points.count {
                                     FeatureIntroPointView(point: points[row * 2 + 1], style: style(at: row * 2 + 1))
-                                } else {
-                                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                                 }
                             }
                         }
@@ -48,7 +50,9 @@ struct FeatureIntroScreen<Header: View>: View {
                 .revealOnAppear(1)
             }
             // Full width: the header fills the detail area at every window size.
-            .padding(AppTheme.Spacing.xl)
+            .padding(.horizontal, AppTheme.Layout.pageGutter)
+            .padding(.top, AppTheme.Layout.pageTop)
+            .padding(.bottom, AppTheme.Spacing.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -79,6 +83,7 @@ private struct FeatureIntroPointView: View {
         .padding(.vertical, 13)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .card()
+        .help(point.help ?? "")
         .accessibilityElement(children: .combine)
     }
 }
@@ -97,14 +102,7 @@ struct FeatureIntroHeader<Actions: View>: View {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.xl) {
             VStack(alignment: .leading, spacing: 5) {
-                if let caption {
-                    Text(caption.uppercased())
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                if let caption { PageCaption(text: caption) }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
                         .font(.system(size: unit == nil ? 30 : 50, weight: .bold, design: .rounded))
@@ -139,7 +137,7 @@ struct FeatureIntroHeader<Actions: View>: View {
         }
         .padding(.horizontal, 26)
         .padding(.vertical, 24)
-        .card(radius: 22)
+        .card(radius: AppTheme.Radius.hero)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("featureIntroHeader")
     }

@@ -255,7 +255,9 @@ private struct SidebarFooter: View {
             .padding(.vertical, 6)
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .card(radius: Self.radius)
+        // Open: its card gives way to the same highlight as a selected row above.
+        .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            .fill(isSettingsSelected ? AppTheme.Colors.sidebarSelection : AppTheme.Colors.card))
         .accessibilityAddTraits(isSettingsSelected ? .isSelected : [])
     }
 
@@ -350,7 +352,7 @@ struct DiskSummary: View {
                         .font(.system(size: 11))
                         .foregroundStyle(AppTheme.Colors.textSecondary)
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .steadyFigure()
                         .lineLimit(1)
                 }
                 .layoutPriority(1)
@@ -389,6 +391,9 @@ struct DiskSummary: View {
 struct UsageBar: View {
     let fraction: Double
     let color: Color
+    /// For a reading that's new every second, which steps to each value. Gliding there moved
+    /// every bar on every frame, all the time: on the CPU page, 17% of a core.
+    var isLive = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -400,7 +405,7 @@ struct UsageBar: View {
             }
         }
         .frame(height: 6)
-        .animation(.easeOut(duration: 0.6), value: fraction)
+        .animation(isLive ? nil : .easeOut(duration: 0.6), value: fraction)
     }
 }
 

@@ -13,6 +13,11 @@ nonisolated struct NetworkUsageHistory: Codable, Equatable, Sendable {
     private(set) var days: [NetworkUsageDay] = []
     private var previous: NetworkReading?
     private var previousDate: Date?
+    /// Readings come every second, so a longer gap is one nobody was counting in.
+    static let longestGap: TimeInterval = 10
+    /// For a gap that was CachePop's own pause while the displays slept: the counters went on, so
+    /// all of it counts, shared out over the days by time.
+    static let longestPause: TimeInterval = 7 * 86_400
     private enum CodingKeys: CodingKey { case startedAt, days }
 
     init() {}
@@ -26,7 +31,8 @@ nonisolated struct NetworkUsageHistory: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    mutating func record(_ reading: NetworkReading?, at now: Date, calendar: Calendar = .autoupdatingCurrent) -> Bool {
+    mutating func record(_ reading: NetworkReading?, at now: Date, calendar: Calendar = .autoupdatingCurrent,
+                         maximumGap: TimeInterval = longestGap) -> Bool {
         guard now.timeIntervalSince1970.isFinite else { return false }
         let oldStart = startedAt
         let oldDays = days
@@ -35,7 +41,7 @@ nonisolated struct NetworkUsageHistory: Codable, Equatable, Sendable {
         if startedAt == nil { startedAt = now }
         guard let previous, let previousDate else { return startedAt != oldStart }
         let elapsed = now.timeIntervalSince(previousDate)
-        guard elapsed > 0, elapsed <= 10 else { return startedAt != oldStart }
+        guard elapsed > 0, elapsed <= maximumGap else { return startedAt != oldStart }
         var remaining = reading.bytes(since: previous)
         var cursor = previousDate
         var c = Calendar(identifier: .gregorian)

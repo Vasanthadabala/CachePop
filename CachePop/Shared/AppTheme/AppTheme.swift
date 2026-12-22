@@ -22,6 +22,8 @@ enum AppTheme {
         static let medium: CGFloat = 10
         static let large: CGFloat = 16
         static let bar: CGFloat = 18
+        /// The card at the top of a page, on its start page and with its results alike.
+        static let hero: CGFloat = 22
     }
 
     enum Colors {
@@ -51,6 +53,8 @@ enum AppTheme {
         static let neutralButton = Color.dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.075)
         static let neutralButtonPressed = Color.dynamic(light: 0x000000, lightAlpha: 0.15, dark: 0xFFFFFF, darkAlpha: 0.15)
         static let separator = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.08)
+        /// A switch that's off: clear against a white card and a black one.
+        static let switchOff = Color.dynamic(light: 0x000000, lightAlpha: 0.16, dark: 0xFFFFFF, darkAlpha: 0.24)
 
         static let textPrimary = Color(nsColor: .labelColor)
         static let textSecondary = Color(nsColor: .secondaryLabelColor)
@@ -107,6 +111,9 @@ enum AppTheme {
         static let minimumWindowSize = CGSize(width: 940, height: 720)
         /// Space between the window's edges and a page's content, the same on every page.
         static let pageGutter: CGFloat = 20
+        /// Space between the page bar and a page's first card, the same on every page, so the top
+        /// card doesn't move when a start page gives way to its results.
+        static let pageTop: CGFloat = 16
         /// Space left under scrolling content for the floating action bar.
         static let actionBarClearance: CGFloat = 68
         /// Icons and tiles at the start of list rows.
@@ -171,13 +178,14 @@ extension View {
     }
 
     /// A menu drawn like `NeutralButtonStyle`. macOS's own menu button takes the section's colour
-    /// and changes with the window's state, so the grey is drawn behind a borderless one.
-    func neutralMenu() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    /// and changes with the window's state, so the grey is drawn behind a borderless one. `isLarge`
+    /// is a capsule, for a menu beside a page's main button.
+    func neutralMenu(isLarge: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: isLarge ? 15 : 7, style: .continuous)
         return menuStyle(.borderlessButton)
             .neutralTint()
-            .padding(.horizontal, 10)
-            .frame(minHeight: 24)
+            .padding(.horizontal, isLarge ? 14 : 10)
+            .frame(minHeight: isLarge ? 30 : 24)
             .background(shape.fill(AppTheme.Colors.neutralButton))
             .contentShape(shape)
     }
@@ -279,6 +287,37 @@ struct ProminentButtonStyle: ButtonStyle {
             }
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+/// The app's switch: filled in the view's tint while on. Drawn here for the same reason as the
+/// buttons: macOS's own loses its colour whenever the window isn't in front, so one that's on
+/// looked off. VoiceOver and UI tests still find macOS's switch.
+struct TintedSwitchStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(configuration.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(AppTheme.Colors.switchOff))
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.22), radius: 1, y: 0.5)
+                        .padding(2)
+                }
+                .frame(width: 34, height: 20)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
+        .animation(AppTheme.Motion.quick, value: configuration.isOn)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
     }
 }
 

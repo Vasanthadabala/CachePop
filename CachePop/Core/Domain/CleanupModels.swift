@@ -58,6 +58,21 @@ nonisolated enum CleanupGroupKind: String, CaseIterable, Identifiable, Sendable 
         case .downloads:       "Every file and folder in your Downloads folder, largest first. Never ticked for you"
         }
     }
+
+    /// The same on one line, for the start page's cards; `scanDescription` is their tooltip.
+    var scanSummary: String {
+        switch self {
+        case .xcode:           "Derived data, test runners, device support, archives."
+        case .simulators:      "Simulators, test clones, runtimes, Android emulators."
+        case .developerCaches: "npm, Gradle, SwiftPM, Homebrew, Docker, AI models."
+        case .projects:        "node_modules, Xcode, Gradle and Cargo build output."
+        case .assistants:      "Codex and Claude Code chats over a month old."
+        case .devices:         "Device backups and iOS update files."
+        case .leftovers:       "Files left by apps and projects you've deleted."
+        case .general:         "App, browser and macOS caches, old logs, the Trash."
+        case .downloads:       "Everything in your Downloads folder, largest first."
+        }
+    }
 }
 
 // MARK: - What happens to the data afterwards

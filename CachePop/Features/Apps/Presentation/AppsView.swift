@@ -39,16 +39,16 @@ private struct AppsStartView: View {
         FeatureIntroScreen(
             points: [
                 FeatureIntroPoint(symbolName: "square.grid.2x2.fill", title: "Installed apps", subtitle: "Apps in Applications and your home folder."),
-                FeatureIntroPoint(symbolName: "folder.fill", title: "Related files", subtitle: "Settings, caches and support files, measured with each app."),
+                FeatureIntroPoint(symbolName: "folder.fill", title: "Related files", subtitle: "Settings, caches and support files in your Library."),
                 FeatureIntroPoint(symbolName: "clock.fill", title: "Unused apps", subtitle: "Find apps you haven't opened for 60 days or more."),
-                FeatureIntroPoint(symbolName: "checklist", title: "Review before removing", subtitle: "Choose an app and its related files before moving them to the Trash.")
+                FeatureIntroPoint(symbolName: "checklist", title: "Review before removing", subtitle: "You choose what goes, and it goes to the Trash.")
             ],
             pointsTitle: "What the scan covers"
         ) {
             FeatureIntroHeader(
                 section: .apps,
                 title: "Review installed apps",
-                detail: "See how much space each app and its Library files use. Choose what to move to the Trash after the scan."
+                detail: "See how much space each app and its files use, then choose what goes to the Trash."
             ) {
                 Button(action: onScan) {
                     Label("Scan Applications", systemImage: "magnifyingglass")
@@ -89,7 +89,7 @@ private struct AppListPane: View {
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.m)
-            .padding(.top, AppTheme.Spacing.s)
+            .padding(.top, AppTheme.Layout.pageTop)
             .padding(.bottom, AppTheme.Spacing.xs)
 
             List(model.filteredApplications, selection: $model.selectedAppID) { app in
@@ -123,7 +123,7 @@ private struct AppRow: View {
             // App plus its Library files once measured; the bundle alone until then. Apps on
             // the sealed system volume (Safari) measure 0, so they say what they are instead.
             Text(app.isProtected && app.totalSizeBytes == 0 ? "Part of macOS" : app.formattedTotalSize)
-                .contentTransition(.numericText())
+                .steadyFigure()
                 .font(.system(size: 12, weight: .medium, design: .rounded).monospacedDigit())
                 .foregroundStyle(AppTheme.Colors.textSecondary)
         }
@@ -162,7 +162,7 @@ private struct AppDetailPane: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, AppTheme.Spacing.xl)
-                    .padding(.top, AppTheme.Spacing.m)
+                    .padding(.top, AppTheme.Layout.pageTop)
                     .clearsActionBar()
                 }
 
@@ -195,7 +195,7 @@ private struct AppDetailPane: View {
                 if model.lastUninstallResult != nil || model.putBackMessage != nil || model.errorMessage != nil {
                     VStack(spacing: AppTheme.Spacing.m) { notices }
                         .padding(.horizontal, AppTheme.Spacing.xl)
-                        .padding(.top, AppTheme.Spacing.m)
+                        .padding(.top, AppTheme.Layout.pageTop)
                 }
                 EmptyStateView(symbolName: "square.grid.2x2", title: "Select an app", message: "See its size, when you last opened it, and the files it keeps in your Library.")
             }
@@ -256,17 +256,9 @@ private struct AppDetailPane: View {
                 RevealButton(path: app.path)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(parts.number)
-                    .font(.system(size: 40, weight: .semibold))
-                    .tracking(-1)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                Text(libraryBytes(app) == nil ? "\(parts.unit) · measuring its files…" : "\(parts.unit) in total")
-                    .font(.system(size: 16))
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-            }
-            .padding(.top, 12)
+            PageFigure(value: parts.number,
+                       unit: libraryBytes(app) == nil ? "\(parts.unit) · measuring its files…" : "\(parts.unit) in total")
+                .padding(.top, 10)
 
             TapeView(tape: Tape(
                 segments: [
@@ -280,10 +272,9 @@ private struct AppDetailPane: View {
             .id(app.id)
             .padding(.top, 12)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
+        .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .card(radius: AppTheme.Radius.hero)
     }
 
     @ViewBuilder
@@ -327,7 +318,7 @@ private struct AppDetailPane: View {
 
             if model.isLoadingRelatedFiles {
                 HStack(spacing: AppTheme.Spacing.xs) {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: 13, color: AppSection.apps.style.tint)
                     Text("Looking for settings, caches and support files…")
                         .font(AppTheme.Typography.callout)
                         .foregroundStyle(AppTheme.Colors.textSecondary)

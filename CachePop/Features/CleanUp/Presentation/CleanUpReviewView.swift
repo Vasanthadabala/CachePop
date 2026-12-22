@@ -56,7 +56,7 @@ struct CleanUpReviewView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, AppTheme.Spacing.xl)
-                        .padding(.top, AppTheme.Spacing.m)
+                        .padding(.top, AppTheme.Layout.pageTop)
                         .padding(.bottom, 76)
                     }
 
@@ -127,12 +127,12 @@ private struct ReviewSummary: View {
                 .font(AppTheme.Typography.caption)
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(AppTheme.Spacing.l)
-        .card()
+        .padding(AppTheme.Spacing.xl)
+        .card(radius: AppTheme.Radius.hero)
         .animation(AppTheme.Motion.standard, value: model.selectedBytes)
     }
 
@@ -157,7 +157,7 @@ private struct CleanupSelectionBar: View {
                         .font(.system(size: 22, weight: .semibold, design: .rounded))
                         .tracking(-0.5)
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .steadyFigure()
                     if !unknown {
                         Text(parts.unit)
                             .font(.system(size: 13, weight: .medium))
@@ -304,17 +304,8 @@ struct ConfirmCleanSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-                IconTile(symbolName: "trash.fill", size: 38, style: AppSection.cleanUp.style)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Clean \(model.selections.count) \(model.selections.count == 1 ? "item" : "items")?")
-                        .font(AppTheme.Typography.title)
-                    Text(summary)
-                        .font(AppTheme.Typography.callout)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            SheetHeader("Clean \(model.selections.count) \(model.selections.count == 1 ? "item" : "items")?",
+                        detail: summary, symbolName: "trash.fill", style: AppSection.cleanUp.style)
             .padding(AppTheme.Spacing.l)
 
             RowDivider(leadingInset: 0)
