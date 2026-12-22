@@ -21,10 +21,8 @@ final class SmartScanViewModel {
 
     /// The four things a quick scan looks at, in the order shown. Everything it finds belongs
     /// to one of them, so nothing it would clean is out of sight.
-    enum Category: String, CaseIterable, Identifiable {
+    enum Category: String, CaseIterable {
         case apps, web, macOS, logs
-
-        var id: String { rawValue }
 
         var title: String {
             switch self {

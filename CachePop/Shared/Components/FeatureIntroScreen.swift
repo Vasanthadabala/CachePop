@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct FeatureIntroPoint: Identifiable {
+struct FeatureIntroPoint {
     let symbolName: String
     let title: String
     let subtitle: String
@@ -9,8 +9,6 @@ struct FeatureIntroPoint: Identifiable {
     var style: ModuleStyle?
     /// The whole story, for a card that only has room for the short one.
     var help: String?
-
-    var id: String { title }
 }
 
 /// A section before its scan: what it's for and one button at the top, then what the scan

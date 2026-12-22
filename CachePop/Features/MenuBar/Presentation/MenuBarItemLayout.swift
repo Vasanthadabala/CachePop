@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 /// Status buttons reserve their entire width, including the native side insets.
 /// Values can change their font size, but never the position of neighboring buttons.

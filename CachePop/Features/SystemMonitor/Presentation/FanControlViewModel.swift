@@ -9,9 +9,8 @@ import Observation
 @Observable
 @MainActor
 final class FanControlViewModel {
-    enum Mode: String, CaseIterable, Identifiable {
+    enum Mode: String, CaseIterable {
         case automatic, custom, autoBoost
-        var id: String { rawValue }
         var title: String {
             switch self { case .automatic: "Automatic"; case .custom: "Custom"; case .autoBoost: "Auto Boost" }
         }

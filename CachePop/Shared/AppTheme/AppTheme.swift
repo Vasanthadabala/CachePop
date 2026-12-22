@@ -87,8 +87,6 @@ enum AppTheme {
         /// The one big figure on a page: free space, amount found, amount freed.
         static let hero = Font.system(size: 54, weight: .bold, design: .rounded)
         static let heroUnit = Font.system(size: 20, weight: .semibold, design: .rounded)
-        /// Figures inside cards and tiles.
-        static let figure = Font.system(size: 22, weight: .semibold, design: .rounded)
         /// Hero figures: free space, amount found, amount freed.
         static let display = Font.system(size: 30, weight: .semibold, design: .rounded)
         static let largeTitle = Font.system(size: 20, weight: .semibold)
@@ -126,15 +124,13 @@ enum AppTheme {
     }
 }
 
-/// A category colour: `solid` for icon tiles and chart parts, `wash` for a faint tint.
+/// A category colour, for icon tiles and chart parts.
 struct Hue: Equatable {
     let solid: Color
 
     init(_ color: NSColor) {
         self.solid = Color(nsColor: color)
     }
-
-    var wash: Color { solid.opacity(0.12) }
 }
 
 extension Color {

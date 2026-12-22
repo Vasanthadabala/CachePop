@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import Observation
 
 /// One section that finds files in the user's folders to review and move to the Trash. The app
 /// has two: Large Files (`kind` `.largeFiles`) and Duplicates (`.duplicates`). They share

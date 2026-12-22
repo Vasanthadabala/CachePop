@@ -2,15 +2,13 @@ import Foundation
 
 /// The upkeep jobs CachePop can run. Each one is a fixed job: none takes a path or a command,
 /// so nothing a caller passes can change what runs.
-nonisolated enum MaintenanceTaskID: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum MaintenanceTaskID: String, CaseIterable, Sendable {
     case flushDNS
     case refreshAppRegistrations
     case resetQuickLook
     case rebuildFontCache
     case reindexSpotlight
     case releaseFileCache
-
-    var id: String { rawValue }
 }
 
 /// What a job is for, in the few words shown on its line.

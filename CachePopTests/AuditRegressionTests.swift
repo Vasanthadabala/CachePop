@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import CachePop
@@ -56,19 +57,21 @@ struct AuditRegressionTests {
     @Test func aPartialReadCannotBecomeADuplicateDigest() throws {
         enum ReadFailure: Error { case interrupted }
         var reads = 0
-        let failed = LargeFilesScanner.hashContents {
+        let failed = LargeFilesScanner.digest { hasher in
             reads += 1
-            if reads == 1 { return Data("shared prefix".utf8) }
-            throw ReadFailure.interrupted
+            guard reads == 1 else { throw ReadFailure.interrupted }
+            hasher.update(data: Data("shared prefix".utf8))
+            return true
         }
         #expect(failed == nil)
 
         let fixture = try Fixture()
         let file = try fixture.file("Downloads/readable", bytes: 8192)
         var finished = false
-        let complete = LargeFilesScanner.hashContents {
+        let complete = LargeFilesScanner.digest { hasher in
             defer { finished = true }
-            return finished ? nil : Data(repeating: 0xAB, count: 8192)
+            if !finished { hasher.update(data: Data(repeating: 0xAB, count: 8192)) }
+            return !finished
         }
         #expect(complete != nil)
         #expect(complete == LargeFilesScanner.fullHash(file))

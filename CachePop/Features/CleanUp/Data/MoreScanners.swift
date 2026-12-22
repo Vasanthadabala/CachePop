@@ -563,13 +563,9 @@ nonisolated enum LeftoversScanner {
     }
 
     /// Owned when an installed or running app has this identifier, extends it, or comes from
-    /// the same developer ("com.google.keystone" ↔ "com.google.chrome").
-    static func isOwned(_ appID: String, installed: Set<String>) -> Bool {
-        isOwned(appID, installed: installed, vendors: Set(installed.map(vendor(of:))))
-    }
-
-    /// The same, with the installed apps' developers worked out once for a whole scan rather
-    /// than for each of the thousands of preference files and folders it checks.
+    /// the same developer ("com.google.keystone" ↔ "com.google.chrome"). `vendors` are the
+    /// installed apps' developers, worked out once for a whole scan rather than for each of the
+    /// thousands of preference files and folders it checks.
     static func isOwned(_ appID: String, installed: Set<String>, vendors: Set<String>) -> Bool {
         if vendors.contains(vendor(of: appID)) { return true }
         let extended = appID + "."

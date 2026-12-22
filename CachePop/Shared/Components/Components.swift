@@ -452,7 +452,9 @@ struct BreakdownSegment: Identifiable {
 
 /// Keeps tiny categories visible without making the whole bar wider than its container.
 nonisolated enum BreakdownGeometry {
-    static func widths(for bytes: [Int64], availableWidth: CGFloat, gap: CGFloat = 3) -> [CGFloat] {
+    static let gap: CGFloat = 3
+
+    static func widths(for bytes: [Int64], availableWidth: CGFloat) -> [CGFloat] {
         guard !bytes.isEmpty else { return [] }
         let width = max(availableWidth - gap * CGFloat(bytes.count - 1), 0)
         let minimum = min(6, width / CGFloat(bytes.count))
@@ -475,7 +477,7 @@ struct BreakdownBar: View {
         GeometryReader { proxy in
             let visible = segments.filter { $0.total > 0 }
             let widths = BreakdownGeometry.widths(for: visible.map(\.total), availableWidth: proxy.size.width)
-            HStack(spacing: 3) {
+            HStack(spacing: BreakdownGeometry.gap) {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { index, segment in
                     let segmentWidth = widths[index]
                     let selectedFraction = segment.total > 0 ? min(max(Double(segment.selected) / Double(segment.total), 0), 1) : 0

@@ -43,8 +43,6 @@ final class OrganizeViewModel {
     /// The folders offered in the folder menu.
     var quickFolders: [URL] { ["Downloads", "Desktop", "Documents"].map { home.appendingPathComponent($0, isDirectory: true) } }
 
-    var isBusy: Bool { phase == .scanning || phase == .moving || isUndoing }
-
     // MARK: Folder
 
     func use(_ url: URL) {

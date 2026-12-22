@@ -308,19 +308,10 @@ nonisolated enum LargeFilesScanner {
         }
     }
 
-    /// A failed read is not EOF: a partial digest must never identify two files as duplicates.
-    static func hashContents(readChunk: () throws -> Data?) -> String? {
-        digest { hasher in
-            let data = try autoreleasepool { try readChunk() }
-            guard let data, !data.isEmpty else { return false }
-            hasher.update(data: data)
-            return true
-        }
-    }
-
     /// Feeds `hasher` one chunk at a time until `readChunk` returns false at the end. Nil when a
-    /// read fails or the scan is cancelled.
-    private static func digest(_ readChunk: (inout SHA256) throws -> Bool) -> String? {
+    /// read fails or the scan is cancelled: a partial digest must never identify two files as
+    /// duplicates.
+    static func digest(_ readChunk: (inout SHA256) throws -> Bool) -> String? {
         var hasher = SHA256()
         do {
             while true {

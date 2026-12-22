@@ -662,12 +662,8 @@ final class SystemMonitorViewModel {
         snapshot?.temperatures.chip.map(temperature)
     }
 
-    /// The fan speed menu bar item's text: the fastest fan, e.g. "1840 rpm" (no thousands
-    /// separator, to keep the item narrow). nil before the first reading, or without fans.
-    static func menuBarFanSpeed(_ snapshot: SystemSnapshot?) -> String? {
-        snapshot?.fans.map(\.rpm).max().map(menuBarFanSpeed(rpm:))
-    }
-
+    /// The fan speed menu bar item's text, e.g. "1840 rpm": no thousands separator, to keep the
+    /// item narrow.
     static func menuBarFanSpeed(rpm: Double) -> String {
         "\(Int(rpm.rounded()).formatted(.number.grouping(.never))) rpm"
     }
