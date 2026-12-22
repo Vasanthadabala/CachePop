@@ -59,7 +59,6 @@ struct CleanUpResourceReviewTests {
         for (id, owned) in [("com.google.keystone.agent", true), ("foo.bar.app", true), ("org.example.tool", true),
                             ("com.figma.desktop", false), ("org.other.app", false)] {
             #expect(LeftoversScanner.isOwned(id, installed: installed, vendors: vendors) == owned, "\(id)")
-            #expect(LeftoversScanner.isOwned(id, installed: installed) == owned, "\(id)")
         }
     }
 

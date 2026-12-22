@@ -4,23 +4,17 @@ import SwiftUI
 struct HistorySheet: View {
     let history: CleanHistory
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.moduleStyle) private var moduleStyle
     @State private var isConfirmingClear = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-                IconTile(symbolName: "clock.arrow.circlepath", size: 32, tone: .accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("History")
-                        .font(AppTheme.Typography.title)
-                    Text(history.records.isEmpty
-                         ? "Cleans you run appear here."
-                         : "\(ByteSize.string(history.lifetimeFreedBytes)) freed in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans")\(history.isAllMeasured ? ", measured from your disk" : "").")
-                        .font(AppTheme.Typography.callout)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
-                }
-            }
-            .padding(AppTheme.Spacing.l)
+            SheetHeader("History",
+                        detail: history.records.isEmpty
+                            ? "Cleans you run appear here."
+                            : "\(ByteSize.string(history.lifetimeFreedBytes)) freed in \(history.records.count) \(history.records.count == 1 ? "clean" : "cleans")\(history.isAllMeasured ? ", measured from your disk" : "").",
+                        symbolName: "clock.arrow.circlepath", style: moduleStyle)
+                .padding(AppTheme.Spacing.l)
 
             RowDivider(leadingInset: 0)
 
@@ -36,12 +30,12 @@ struct HistorySheet: View {
                 .padding(AppTheme.Spacing.l)
             }
             .frame(minHeight: 160, maxHeight: 380)
-            .background(AppTheme.Colors.canvas)
 
             RowDivider(leadingInset: 0)
 
             HStack {
                 Button("Clear History…") { isConfirmingClear = true }
+                    .secondaryAction()
                     .disabled(history.records.isEmpty)
                 Spacer()
                 Button("Done") { dismiss() }
@@ -51,7 +45,7 @@ struct HistorySheet: View {
             .padding(AppTheme.Spacing.l)
         }
         .frame(width: 480)
-        .background(AppTheme.Colors.raised)
+        .background(AppTheme.Colors.canvas)
         .confirmationDialog("Clear the history?", isPresented: $isConfirmingClear) {
             Button("Clear History", role: .destructive) { history.clear() }
         } message: {

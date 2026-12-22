@@ -10,10 +10,11 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             SettingsTabBar(selection: $settings.selectedTab)
                 .padding(.horizontal, AppTheme.Layout.pageGutter)
-                .padding(.vertical, AppTheme.Spacing.m)
+                .padding(.top, AppTheme.Layout.pageTop)
+                .padding(.bottom, AppTheme.Spacing.l)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
                     switch settings.selectedTab {
                     case .general: GeneralSettings(settings: settings, model: model)
                     case .menuBar: MenuBarSettings(settings: settings, model: model)
@@ -91,13 +92,14 @@ private enum SettingsCardMetrics {
     static let radius: CGFloat = 10
 }
 
-/// A plain section heading above a compact group of preference rows.
+/// A compact group of preference rows, under a plain heading when the tab's name doesn't
+/// already say what they are.
 private struct SettingsCard<Content: View, Trailing: View>: View {
-    let title: String
+    let title: String?
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var content: Content
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() },
+    init(_ title: String? = nil, @ViewBuilder trailing: () -> Trailing = { EmptyView() },
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.trailing = trailing()
@@ -106,14 +108,17 @@ private struct SettingsCard<Content: View, Trailing: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: AppTheme.Spacing.s)
-                trailing
+            if let title {
+                HStack {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: AppTheme.Spacing.s)
+                    trailing
+                }
+                .padding(.leading, 10)
             }
-            .padding(.horizontal, 6)
 
             VStack(spacing: 0) { content }
                 .card(radius: SettingsCardMetrics.radius)
@@ -144,9 +149,9 @@ private struct SettingsSwitch: View {
 
     var body: some View {
         Toggle(title, isOn: $isOn)
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .controlSize(.small)
+            .toggleStyle(TintedSwitchStyle())
+            // Settings' own grey would make on look like off, so on is the app's blue.
+            .tint(AppTheme.Modules.smartScan.control)
     }
 }
 
@@ -170,8 +175,7 @@ private struct GeneralSettings: View {
     @State private var isConfirmingHelperRemoval = false
 
     var body: some View {
-        // Not "General" again under the General tab.
-        SettingsCard("CachePop") {
+        SettingsCard {
             SettingsRow(title: "Appearance") {
                 Picker("Appearance", selection: $settings.appearance) {
                     ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
@@ -191,7 +195,7 @@ private struct GeneralSettings: View {
             Text(error)
                 .font(AppTheme.Typography.caption)
                 .foregroundStyle(AppTheme.Status.warning)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 10)
         }
 
         SettingsCard("Disk space") {
@@ -259,7 +263,7 @@ private struct MenuBarSettings: View {
     let model: AppModel
 
     var body: some View {
-        SettingsCard("Menu Bar") {
+        SettingsCard {
             SettingsRow(title: "Show CachePop in the menu bar") {
                 SettingsSwitch(title: "Show CachePop in the menu bar", isOn: $settings.showMenuBarItem)
             }
@@ -305,7 +309,7 @@ private struct MenuBarSettings: View {
         Text("Hold ⌘ Command and drag a menu bar item to change its position.")
             .font(AppTheme.Typography.caption)
             .foregroundStyle(AppTheme.Colors.textSecondary)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
     }
 }
 
@@ -335,7 +339,7 @@ private struct CleanUpSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
-        SettingsCard("Clean Up") {
+        SettingsCard {
             SettingsRow(title: "Leave downloads unchecked") {
                 Picker("Leave downloads unchecked", selection: $settings.redownloadThreshold) {
                     ForEach(RedownloadThreshold.allCases) { Text($0.title).tag($0) }
@@ -365,7 +369,7 @@ private struct NeverCleanSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
-        SettingsCard("Never Clean") {
+        SettingsCard("Skipped in every scan") {
             Button("Add Folder…", action: addFolders)
         } content: {
             if settings.neverClean.isEmpty {
@@ -400,7 +404,7 @@ private struct LargeFilesSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
-        SettingsCard("Large Files") {
+        SettingsCard {
             SettingsRow(title: "Minimum size") {
                 Picker("Minimum size", selection: $settings.largeFileMinimumMB) {
                     Text("50 MB").tag(50)

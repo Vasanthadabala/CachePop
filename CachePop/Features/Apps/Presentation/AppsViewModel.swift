@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import Observation
 
 enum AppSortOrder: String, CaseIterable, Identifiable {
     case size
@@ -16,12 +17,10 @@ enum AppSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
-enum AppFilter: String, CaseIterable, Identifiable {
+enum AppFilter: String, CaseIterable {
     case all
     case unused
     case large
-
-    var id: String { rawValue }
 
     var title: String {
         switch self {

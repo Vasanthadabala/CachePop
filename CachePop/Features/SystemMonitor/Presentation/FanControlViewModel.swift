@@ -9,9 +9,8 @@ import Observation
 @Observable
 @MainActor
 final class FanControlViewModel {
-    enum Mode: String, CaseIterable, Identifiable {
+    enum Mode: String, CaseIterable {
         case automatic, custom, autoBoost
-        var id: String { rawValue }
         var title: String {
             switch self { case .automatic: "Automatic"; case .custom: "Custom"; case .autoBoost: "Auto Boost" }
         }
@@ -345,9 +344,11 @@ final class FanControlViewModel {
         return heldSpeeds.values.allSatisfy { $0.maximum > 0 && $0.rpm >= $0.maximum - 1 }
     }
 
-    /// What the heat checks go by: the hottest CPU sensor, else the CPU average.
-    private static func heatReading(_ temperatures: TemperatureSample) -> Double {
-        temperatures.chipMax ?? temperatures.chip ?? 0
+    /// What the heat checks go by: the hottest CPU sensor, else the CPU average. On a chip newer
+    /// than CachePop knows, neither is there, so the hottest sensor of any kind stands in: held
+    /// fans must never go without a reading that can release them.
+    static func heatReading(_ temperatures: TemperatureSample) -> Double {
+        temperatures.chipMax ?? temperatures.chip ?? temperatures.sensors.map(\.celsius).max() ?? 0
     }
 
     private func setMode(_ newMode: Mode) {

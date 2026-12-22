@@ -1,13 +1,13 @@
-import SwiftUI
+import Foundation
+import Observation
 
 @Observable
 @MainActor
 final class PhotosViewModel {
     enum Phase { case start, scanning, results }
 
-    enum Tab: String, CaseIterable, Identifiable {
+    enum Tab: String, CaseIterable {
         case similar, blurry, dark, overexposed
-        var id: String { rawValue }
 
         var issue: PhotoIssue? {
             switch self {

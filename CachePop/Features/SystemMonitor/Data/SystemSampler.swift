@@ -32,6 +32,11 @@ actor SystemSampler: SystemSampling {
     private var lastNetworkTime: Date?
     private var lastTime: Date?
     private var lastIOTime: Date?
+    /// The rates last worked out, for a reading that follows too soon to work out its own.
+    private var lastRates: (cpu: CPUSample, disk: Throughput, drives: [String: Throughput], network: Throughput?)?
+    /// Entering a page or opening a popup restarts the reading loop, which reads at once. Over a
+    /// few milliseconds a rate means nothing: at 5 ms, the CPU of a Mac at 19% read up to 81%.
+    static let shortestInterval: TimeInterval = 0.25
     private let runner: any CommandRunning
     private let batteryHealthSource: @Sendable () async -> Double?
     private var processTask: Task<Void, Never>?
@@ -112,7 +117,7 @@ actor SystemSampler: SystemSampling {
                 lastDisk = DiskIOReader.counters()
                 // Each drive's own counters start afresh too: kept from before the pause, they
                 // would turn everything a drive did during it into the next reading's rate.
-                lastDriveCounters = Dictionary(uniqueKeysWithValues: DiskIOReader.devices().map { ($0.id, $0.counters) })
+                lastDriveCounters = Dictionary(DiskIOReader.devices().map { ($0.id, $0.counters) }, uniquingKeysWith: { first, _ in first })
                 lastIOTime = Date()
             }
             if includeDetails || request.network {
@@ -128,9 +133,15 @@ actor SystemSampler: SystemSampling {
         var snapshot = SystemSnapshot()
         snapshot.hasDetailedReadings = includeDetails
 
-        let ticks = CPUReader.ticks()
-        snapshot.cpu = CPUSample.between(lastTicks, ticks)
-        lastTicks = ticks
+        // Too soon after the last reading: show its rates again, and leave the baselines alone.
+        let repeated = lastTime.flatMap { (0..<Self.shortestInterval).contains(now.timeIntervalSince($0)) ? lastRates : nil }
+        if let repeated {
+            snapshot.cpu = repeated.cpu
+        } else {
+            let ticks = CPUReader.ticks()
+            snapshot.cpu = CPUSample.between(lastTicks, ticks)
+            lastTicks = ticks
+        }
         snapshot.loadAverage = CPUReader.loadAverage()
         snapshot.memory = MemoryReader.read()
         if includeDetails || includeProcesses {
@@ -148,19 +159,25 @@ actor SystemSampler: SystemSampling {
 
         if includeDetails {
             let seconds = lastIOTime.map { now.timeIntervalSince($0) } ?? 0
+            // Only if the last reading had them too: otherwise this one starts their baseline.
+            let repeated = lastIOTime == lastTime ? repeated : nil
             let devices = DiskIOReader.devices()
             let disk = devices.reduce(into: ByteCounters()) { total, device in total.read &+= device.counters.read; total.written &+= device.counters.written }
             snapshot.diskTotals = disk
             snapshot.driveActivity = devices.map { device in
                 DriveActivity(id: device.id, counters: device.counters,
-                              throughput: seconds > 0 && seconds <= 10 ? lastDriveCounters[device.id].map { Throughput.between($0, device.counters, seconds: seconds) } ?? Throughput() : Throughput())
+                              throughput: repeated != nil ? repeated?.drives[device.id] ?? Throughput() : seconds > 0 && seconds <= 10 ? lastDriveCounters[device.id].map { Throughput.between($0, device.counters, seconds: seconds) } ?? Throughput() : Throughput())
             }
-            lastDriveCounters = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.counters) })
-            if seconds > 0, seconds <= 10 {
-                if let lastDisk { snapshot.disk = Throughput.between(lastDisk, disk, seconds: seconds) }
+            if let repeated {
+                snapshot.disk = repeated.disk
+            } else {
+                lastDriveCounters = Dictionary(devices.map { ($0.id, $0.counters) }, uniquingKeysWith: { first, _ in first })
+                if seconds > 0, seconds <= 10 {
+                    if let lastDisk { snapshot.disk = Throughput.between(lastDisk, disk, seconds: seconds) }
+                }
+                lastDisk = disk
+                lastIOTime = now
             }
-            lastDisk = disk
-            lastIOTime = now
             refreshBatteryHealthIfNeeded()
             snapshot.battery = BatteryReader.read(maximumCapacity: batteryHealth)
             snapshot.gpus = GPUReader.read()
@@ -171,14 +188,25 @@ actor SystemSampler: SystemSampling {
             let reading = NetworkReader.reading()
             snapshot.networkReading = reading
             let seconds = lastNetworkTime.map { now.timeIntervalSince($0) } ?? 0
-            if let reading, let lastNetwork, seconds > 0, seconds <= 10 {
+            let repeated = lastNetworkTime == lastTime ? repeated : nil
+            if repeated != nil {
+                // Its totals are read either way; only the rate waits.
+                if let rate = repeated?.network { snapshot.network = rate; snapshot.hasNetworkReadings = true }
+            } else if let reading, let lastNetwork, seconds > 0, seconds <= 10 {
                 let delta = reading.bytes(since: lastNetwork)
                 snapshot.network = Throughput(inPerSecond: Double(delta.read) / seconds,
                                               outPerSecond: Double(delta.written) / seconds)
                 snapshot.hasNetworkReadings = true
             }
-            lastNetwork = reading
-            lastNetworkTime = now
+            if repeated == nil {
+                lastNetwork = reading
+                lastNetworkTime = now
+            }
+        }
+        if repeated == nil {
+            lastRates = (snapshot.cpu, snapshot.disk,
+                         Dictionary(snapshot.driveActivity.map { ($0.id, $0.throughput) }, uniquingKeysWith: { first, _ in first }),
+                         snapshot.hasNetworkReadings ? snapshot.network : nil)
         }
         if request.gpuProcesses {
             if gpuProcessReader == nil { gpuProcessReader = GPUProcessReader() }
@@ -200,7 +228,7 @@ actor SystemSampler: SystemSampling {
             snapshot.driveProcesses = driveProcessReader?.read() ?? []
         } else { driveProcessReader = nil }
         snapshot.energyProcesses = energyProcesses
-        lastTime = now
+        if repeated == nil { lastTime = now }
 
         if memoryKeys == nil {
             let keys = smc?.allKeys() ?? []

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// A maintenance job that needs an administrator's password.

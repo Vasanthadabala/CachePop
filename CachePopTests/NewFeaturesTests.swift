@@ -158,8 +158,8 @@ struct LeftoversScannerTests {
         #expect(LeftoversScanner.appIdentifier("group.com.foo.app", kind: .groupContainer) == "com.foo.app")
         #expect(LeftoversScanner.appIdentifier("com.apple.Notes", kind: .folder) == nil)
         #expect(LeftoversScanner.appIdentifier("Google", kind: .folder) == nil)
-        #expect(LeftoversScanner.isOwned("com.google.keystone.agent", installed: ["com.google.chrome"]))
-        #expect(!LeftoversScanner.isOwned("com.figma.desktop", installed: ["com.google.chrome"]))
+        #expect(LeftoversScanner.isOwned("com.google.keystone.agent", installed: ["com.google.chrome"], vendors: ["com.google"]))
+        #expect(!LeftoversScanner.isOwned("com.figma.desktop", installed: ["com.google.chrome"], vendors: ["com.google"]))
         #expect(LeftoversScanner.displayName("com.figma.desktop") == "Figma")
         #expect(LeftoversScanner.displayName("com.github.atom") == "Atom")
     }

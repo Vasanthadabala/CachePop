@@ -269,19 +269,23 @@ nonisolated enum ProjectBuildScanner {
                 break
             }
             budget -= 1
-            let evidence = hasDerivedDataEvidence(folder)
-            for listed in FileManager.default.children(of: folder) where isRealDirectory(listed) {
-                // Built from the folder's own path: a listing can spell the same place another
-                // way ("/private/var" for "/var"), and everything here is compared by path.
-                let name = listed.lastPathComponent
-                let child = folder.appendingPathComponent(name, isDirectory: true)
-                if isAllowedLocation(child), let kind = kind(ofFolder: child, parentHasEvidence: evidence) {
-                    found.append(Found(url: child, kind: kind))
-                    continue
+            // Each folder's listing goes as soon as it's been looked through. Kept to the end of
+            // the search, 4,000 folders' took 50 MB, and there can be 30,000.
+            autoreleasepool {
+                let evidence = hasDerivedDataEvidence(folder)
+                for listed in FileManager.default.children(of: folder) where isRealDirectory(listed) {
+                    // Built from the folder's own path: a listing can spell the same place another
+                    // way ("/private/var" for "/var"), and everything here is compared by path.
+                    let name = listed.lastPathComponent
+                    let child = folder.appendingPathComponent(name, isDirectory: true)
+                    if isAllowedLocation(child), let kind = kind(ofFolder: child, parentHasEvidence: evidence) {
+                        found.append(Found(url: child, kind: kind))
+                        continue
+                    }
+                    guard depth < maximumDepth, !name.hasPrefix("."), !skippedFolders.contains(name),
+                          !packageExtensions.contains(child.pathExtension.lowercased()) else { continue }
+                    pending.append((child, depth + 1))
                 }
-                guard depth < maximumDepth, !name.hasPrefix("."), !skippedFolders.contains(name),
-                      !packageExtensions.contains(child.pathExtension.lowercased()) else { continue }
-                pending.append((child, depth + 1))
             }
         }
         return found

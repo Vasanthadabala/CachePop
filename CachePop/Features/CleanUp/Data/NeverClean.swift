@@ -207,6 +207,9 @@ nonisolated extension NeverCleanList {
                                        sizeBytes: entry.sizeBytes.map { max($0 - bytes(excluded), 0) },
                                        operations: operations, location: entry.location)
             updated.changeStamps = entry.changeStamps
+            // An open browser stays locked with part of its caches left out.
+            updated.inUseCheck = entry.inUseCheck
+            updated.blockedReason = entry.blockedReason
             return updated
         }
 

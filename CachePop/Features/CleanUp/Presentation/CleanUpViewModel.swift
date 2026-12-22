@@ -213,6 +213,15 @@ final class CleanUpViewModel {
     /// A browser that quits unlocks its entry in Browser caches. Like a row that unlocks, it
     /// stays unticked until it's ticked: an item ticked whole keeps the entries it had.
     private func keepUnlockedEntriesUnticked(from before: CleanupScanResult, to updated: CleanupScanResult) {
+        // One that locks loses its tick, so it can't come back ticked when it unlocks.
+        for item in updated.allItems where item.hasEntryLocks {
+            guard let ids = selectedEntryIDs[item.id] else { continue }
+            let kept = ids.subtracting(item.lockedEntries.map(\.id))
+            guard kept.count != ids.count else { continue }
+            selectedEntryIDs[item.id] = kept
+            // Nothing in it is left to clean.
+            if kept.isEmpty { selectedIDs.remove(item.id) }
+        }
         for item in updated.allItems where item.hasEntryLocks && isSelected(item) && selectedEntryIDs[item.id] == nil {
             guard let old = before.allItems.first(where: { $0.id == item.id }) else { continue }
             let wasLocked = Set(old.lockedEntries.map(\.id))

@@ -43,8 +43,6 @@ final class OrganizeViewModel {
     /// The folders offered in the folder menu.
     var quickFolders: [URL] { ["Downloads", "Desktop", "Documents"].map { home.appendingPathComponent($0, isDirectory: true) } }
 
-    var isBusy: Bool { phase == .scanning || phase == .moving || isUndoing }
-
     // MARK: Folder
 
     func use(_ url: URL) {
@@ -96,13 +94,12 @@ final class OrganizeViewModel {
         message = nil
         movedCount = 0
         phase = .moving
+        let showProgress = { @MainActor [weak self] (count: Int) in
+            guard let self, self.phase == .moving else { return }
+            self.movedCount = max(self.movedCount, count)
+        }
         task = Task { [weak self, organizer] in
-            let outcome = await organizer.apply(plan) { count in
-                Task { @MainActor [weak self] in
-                    guard let self, self.phase == .moving else { return }
-                    self.movedCount = max(self.movedCount, count)
-                }
-            }
+            let outcome = await organizer.apply(plan) { count in Task { await showProgress(count) } }
             guard let self else { return }
             self.lastSort = outcome.moved.isEmpty ? nil : outcome
             self.plan = nil

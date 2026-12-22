@@ -38,20 +38,28 @@ struct MenuBarLayoutTests {
         }
     }
 
-    @Test func fanTextShrinksWithoutMovingItsRotorOrChangingItsSlot() {
+    @Test func fanTextShrinksWithoutReachingItsRotorOrChangingItsSlot() throws {
         let view = FanStatusContent(frame: NSRect(x: 0, y: 0, width: MenuBarItemLayout.width, height: 22))
-        var rotorFrame: NSRect?
+        view.layoutSubtreeIfNeeded()
+        // The image sits centered in the button, whose own insets it leaves out.
+        let inset = (MenuBarItemLayout.nativeLength(for: MenuBarItemLayout.width) - MenuBarItemLayout.contentWidth(for: MenuBarItemLayout.width)) / 2
         for value in ["—", "900", "1,400 RPM", "12,000 RPM"] {
-            view.reading.stringValue = value
-            view.needsLayout = true
-            view.layoutSubtreeIfNeeded()
-            let font = view.reading.font!
-            let width = (value as NSString).size(withAttributes: [.font: font]).width
-            #expect(width <= view.reading.frame.width + 0.1)
-            #expect(view.frame.width == MenuBarItemLayout.width)
-            if let rotorFrame { #expect(view.rotor.frame == rotorFrame) }
-            rotorFrame = view.rotor.frame
+            let image = FanStatusContent.image(value)
+            #expect(image.size == NSSize(width: MenuBarItemLayout.contentWidth(for: MenuBarItemLayout.width), height: 22))
+            let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let drawn = (0..<bitmap.pixelsWide).filter { x in
+                (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }
+            }
+            let first = CGFloat(try #require(drawn.first)) / MenuBarCanvas.scale
+            #expect(first + inset >= view.rotor.frame.maxX, "\(value) starts right of the fan")
+            #expect(CGFloat(try #require(drawn.last)) / MenuBarCanvas.scale <= image.size.width)
         }
+    }
+
+    /// A text field inside a status button made macOS redraw the item without end.
+    @Test func theFanItemHoldsNothingThatDrawsText() {
+        func fields(in view: NSView) -> [NSView] { (view is NSControl ? [view] : []) + view.subviews.flatMap(fields) }
+        #expect(fields(in: FanStatusContent(frame: NSRect(x: 0, y: 0, width: 70, height: 22))).isEmpty)
     }
 
     @Test func nativeBatteryHasPercentageAndAChargingBolt() throws {

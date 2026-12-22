@@ -53,7 +53,7 @@ struct NetworkMenuReadings: View {
             Text(value.map(SystemMonitorViewModel.rate) ?? "—")
                 .font(.system(size: 20, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText())
+                .steadyFigure()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)

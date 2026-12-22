@@ -291,7 +291,7 @@ struct UsageMenuContent: View {
     private func reading(_ value: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
             Text(detail).font(AppTheme.Typography.caption).foregroundStyle(AppTheme.Colors.textSecondary)
                 .lineLimit(1).truncationMode(.tail)
         }

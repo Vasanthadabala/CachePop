@@ -39,6 +39,11 @@ nonisolated extension CleanupItem {
         }
     }
 
+    /// `entry` alone, under its own name and ID, for reporting on it apart from the rest.
+    func item(for entry: CleanupEntry, action: CleanupAction) -> CleanupItem {
+        scopedItem(id: id + "::" + entry.id, title: title + " — " + entry.title, action: action, entries: [entry], parentID: id)
+    }
+
     private func scopedItem(id: String, title: String, action: CleanupAction,
                             entries: [CleanupEntry], parentID: String?) -> CleanupItem {
         var item = CleanupItem(id: id, group: group, title: title, explanation: explanation,

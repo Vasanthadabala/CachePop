@@ -146,7 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Explicit Quit (including the Dock's Quit), logout and shutdown all exit completely.
     /// Custom fan speeds return to macOS before terminating. A clean stops after the item in
-    /// progress, so its report, history and Put Back are kept; an uninstall gets to finish.
+    /// progress, so its report, history and Put Back are kept; an uninstall, a sort and a move to
+    /// the Trash get to finish.
     /// ⌘Q enters menu-bar-only mode directly, without asking the application to terminate.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = Self.model else { return .terminateNow }
@@ -154,6 +155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let isBusy = { @MainActor in
             model.cleanUp.phase == .cleaning || model.cleanUp.isPuttingBack
                 || model.apps.isUninstalling || model.apps.isPuttingBack
+                // Half a folder sorted, or some files in the Trash, and no Undo or Put Back left.
+                || model.organize.phase == .moving || model.organize.isUndoing
+                || model.largeFiles.isMoving || model.duplicates.isMoving || model.photos.isRemoving
         }
         let wasBusy = isBusy()
         guard releasesFans || wasBusy else { return .terminateNow }

@@ -91,11 +91,8 @@ struct CleanupItemRow: View {
                         FinderIcon(path: appPath, size: 36, fallback: .applicationBundle)
                             .frame(width: 32, height: 32)
                     } else {
-                        Image(systemName: symbolName)
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(AppTheme.Colors.tile))
+                        // The app's neutral tile, the shape of every other icon.
+                        IconTile(symbolName: symbolName, size: 32)
                     }
                 }
                 .accessibilityHidden(true)

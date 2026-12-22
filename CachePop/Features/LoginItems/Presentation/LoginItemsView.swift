@@ -47,7 +47,8 @@ struct LoginItemsView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, AppTheme.Spacing.xl)
-            .padding(.vertical, AppTheme.Spacing.m)
+            .padding(.top, AppTheme.Layout.pageTop)
+            .padding(.bottom, AppTheme.Spacing.m)
         }
         .onChange(of: model.scrollToApps) { _, scroll in
             guard scroll else { return }
@@ -115,7 +116,7 @@ private struct LoginItemsStartView: View {
             points: [
                 FeatureIntroPoint(symbolName: "macwindow", title: "Login apps", subtitle: "Apps that open automatically when you log in."),
                 FeatureIntroPoint(symbolName: "gearshape.2.fill", title: "Launch agents", subtitle: "Optional helpers and updaters that start with your Mac."),
-                FeatureIntroPoint(symbolName: "switch.2", title: "Choose what starts", subtitle: "Turn items on or off after reviewing the list. The scan changes nothing."),
+                FeatureIntroPoint(symbolName: "switch.2", title: "Choose what starts", subtitle: "Turn items on or off. The scan changes nothing."),
                 FeatureIntroPoint(symbolName: "shield.fill", title: "Essential helpers stay hidden", subtitle: "On-demand helpers and required app services are left out.")
             ],
             pointsTitle: "What the scan covers"
@@ -149,7 +150,7 @@ private extension LoginItemsView {
             caption: "Starts with your Mac",
             value: "\(model.onCount)",
             unit: model.onCount == 1 ? "starts on its own" : "start on their own",
-            detail: "Switch off the helpers and apps you don't need at startup. Login gets quicker and memory is freed. It doesn't free disk space.",
+            detail: "Switch off what you don't need. Login gets quicker and memory is freed, not disk space.",
             tape: model.items.isEmpty ? nil : Tape(
                 // Three shades of the page's yellow: strong for agents, light for apps and very
                 // light for what's off.
@@ -168,8 +169,6 @@ private extension LoginItemsView {
                 } label: {
                     Label("Login Items Settings", systemImage: "gearshape")
                 }
-                .buttonStyle(NeutralButtonStyle())
-                .controlSize(.regular)
             }, visual: { EmptyView() }
         )
     }
@@ -198,14 +197,11 @@ private struct StartupSection<Footer: View>: View {
         VStack(spacing: 0) {
             // The page's colour, like the bar above that counts these.
             CardHeader(title, symbolName: symbol, style: AppSection.loginItems.style) {
-                Text("\(items.filter(\.isOn).count) of \(items.count) on")
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(AppTheme.Colors.tile))
-                    .fixedSize()
+                // Nothing to count in an empty list: it says so below.
+                if !items.isEmpty {
+                    Pill(text: "\(items.filter(\.isOn).count) of \(items.count) on")
+                        .monospacedDigit()
+                }
             }
             RowDivider(leadingInset: 0)
 
@@ -290,7 +286,7 @@ private struct StartupRow: View {
     private var control: some View {
         HStack(spacing: 6) {
             if isBusy {
-                ProgressView().controlSize(.mini)
+                Spinner(size: 11, color: AppSection.loginItems.style.tint)
             } else if item.needsAdmin {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 9))
@@ -302,9 +298,7 @@ private struct StartupRow: View {
                 .foregroundStyle(item.isOn ? AppTheme.Colors.textPrimary : AppTheme.Colors.textTertiary)
                 .frame(width: 24, alignment: .trailing)
             Toggle("Start \(item.title) automatically", isOn: Binding(get: { item.isOn }, set: onSet))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
+                .toggleStyle(TintedSwitchStyle())
                 .disabled(isBusy || isLocked)
                 .help(lockReason ?? (item.isOn ? "Turn off" : "Turn on"))
                 .accessibilityHint(lockReason ?? (item.isBlocked ? LoginItem.blockedNote : ""))

@@ -157,20 +157,15 @@ struct MonitorFormattingTests {
     @Test func menuBarReadingsShowWhatsAvailable() {
         var snapshot = SystemSnapshot()
         snapshot.temperatures = TemperatureSample(chip: 41, chipMax: 45)
-        snapshot.fans = [FanSample(index: 0, rpm: 1_520, minimum: 1_200, maximum: 5_800),
-                         FanSample(index: 1, rpm: 1_911.6, minimum: 1_200, maximum: 6_200)]
 
         #expect(SystemMonitorViewModel.menuBarTemperature(snapshot) == SystemMonitorViewModel.temperature(41))
-        // The fastest fan, rounded, without a thousands separator (it sits in the menu bar).
-        #expect(SystemMonitorViewModel.menuBarFanSpeed(snapshot) == "1912 rpm")
+        // Rounded, without a thousands separator (it sits in the menu bar).
+        #expect(SystemMonitorViewModel.menuBarFanSpeed(rpm: 1_911.6) == "1912 rpm")
 
-        // Before the first reading, or on a Mac without fans or sensors, there's nothing to show.
+        // Before the first reading, or on a Mac without sensors, there's nothing to show.
         #expect(SystemMonitorViewModel.menuBarTemperature(nil) == nil)
-        #expect(SystemMonitorViewModel.menuBarFanSpeed(nil) == nil)
         var bare = snapshot
-        bare.fans = []
         bare.temperatures = TemperatureSample()
-        #expect(SystemMonitorViewModel.menuBarFanSpeed(bare) == nil)
         #expect(SystemMonitorViewModel.menuBarTemperature(bare) == nil)
     }
 }

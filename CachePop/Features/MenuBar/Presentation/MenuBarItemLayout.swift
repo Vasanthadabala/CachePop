@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 /// Status buttons reserve their entire width, including the native side insets.
 /// Values can change their font size, but never the position of neighboring buttons.
@@ -13,14 +13,6 @@ enum MenuBarItemLayout {
     nonisolated static func contentWidth(for width: CGFloat) -> CGFloat { width - 8 }
     /// AppKit adds a one-point outer inset on either side of the status item's length.
     nonisolated static func nativeLength(for width: CGFloat) -> CGFloat { width - 2 }
-
-    /// The fan uses AppKit text alongside its animated rotor.
-    static func fittedFontSize(_ value: String, preferred: CGFloat, width: CGFloat) -> CGFloat {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: preferred, weight: .regular)
-        let natural = (value as NSString).size(withAttributes: [.font: font]).width
-        guard natural > width, natural > 0 else { return preferred }
-        return max(1, preferred * width / natural)
-    }
 }
 
 enum StatusMenuKind: Hashable {

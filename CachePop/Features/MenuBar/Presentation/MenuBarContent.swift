@@ -58,7 +58,7 @@ struct MenuBarContent: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
             HStack(spacing: AppTheme.Spacing.xs) {
                 BrandMark(height: 20)
-                    .frame(width: 16)
+                    .frame(width: 18)
                 Text("CachePop")
                     .font(.system(size: 14, weight: .bold))
                 Spacer()
@@ -179,7 +179,7 @@ private struct MiniStat: View {
             Text(value)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
             Label {
                 Text(label)
                     .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -218,5 +218,7 @@ struct MenuRow: View {
         .buttonStyle(.plain)
         .hoverHighlight()
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        // The wash reaches past the panel's margin, so the symbols line up with what's above.
+        .padding(.horizontal, -AppTheme.Spacing.xs)
     }
 }

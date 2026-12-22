@@ -9,7 +9,7 @@ struct PhotosView: View {
             case .start:
                 FeatureIntroScreen(
                     points: [
-                        FeatureIntroPoint(symbolName: "square.fill.on.square.fill", title: "Similar shots", subtitle: "Retakes and bursts of the same moment. The best one is kept."),
+                        FeatureIntroPoint(symbolName: "square.fill.on.square.fill", title: "Similar shots", subtitle: "Retakes and bursts. The best one is kept."),
                         FeatureIntroPoint(symbolName: PhotoIssue.blurry.symbolName, title: "Blurry", subtitle: "Shake or missed focus, with nothing sharp in the frame."),
                         FeatureIntroPoint(symbolName: "moon.fill", title: "Too dark", subtitle: "Shots where almost nothing can be seen."),
                         FeatureIntroPoint(symbolName: "sun.max.fill", title: "Overexposed", subtitle: "Washed out, with most of the picture white."),
@@ -65,7 +65,7 @@ private struct ScopeMenu: View {
             } label: {
                 label
             }
-            .neutralMenu()
+            .neutralMenu(isLarge: true)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("Photo source, \(model.scope.title)")
         } else {
@@ -134,7 +134,7 @@ private struct PhotosResultsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, AppTheme.Spacing.xl)
-                .padding(.top, AppTheme.Spacing.m)
+                .padding(.top, AppTheme.Layout.pageTop)
                 .clearsActionBar()
             }
 

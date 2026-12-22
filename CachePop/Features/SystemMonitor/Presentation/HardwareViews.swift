@@ -1,8 +1,7 @@
 import SwiftUI
 
-enum MonitorPage: String, CaseIterable, Identifiable {
+enum MonitorPage: String, CaseIterable {
     case cpu = "CPU", gpu = "GPU", memory = "Memory", drive = "Drive", battery = "Battery", sensors = "Sensors"
-    var id: String { rawValue }
     /// Pages that list the busiest processes.
     var showsProcesses: Bool { self == .cpu || self == .memory }
 }
@@ -65,7 +64,7 @@ struct SensorReadingsView: View {
     @State private var search = ""
     var body: some View {
         MonitorInfoPanel(title: "Sensor readings", symbol: "thermometer.medium") {
-            TextField("Find a sensor", text: $search).textFieldStyle(.roundedBorder)
+            SearchField(prompt: "Find a sensor", text: $search)
             ForEach(SensorGroup.allCases) { group in
                 let readings = sensors.filter { $0.group == group && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                 if !readings.isEmpty {

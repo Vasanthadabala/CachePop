@@ -26,9 +26,7 @@ struct CleanupGroupSheet: View {
                 .padding(AppTheme.Spacing.l)
 
             if isLong {
-                TextField("Search", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("cleanupSearch")
+                SearchField(prompt: "Search", text: $search, identifier: "cleanupSearch")
                     .padding(.horizontal, AppTheme.Spacing.l)
                     .padding(.bottom, AppTheme.Spacing.m)
             }
@@ -81,7 +79,7 @@ struct CleanupGroupSheet: View {
                 Text(summary(group))
                     .font(AppTheme.Typography.caption)
                     .foregroundStyle(AppTheme.Colors.textSecondary)
-                    .contentTransition(.numericText())
+                    .steadyFigure()
                     .accessibilityIdentifier("cleanupGroupSummary")
             }
 

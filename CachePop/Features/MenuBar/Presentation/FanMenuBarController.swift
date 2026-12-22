@@ -17,6 +17,7 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
     /// Set on the popover only when it changes: the readings below run this again every second.
     private var appliedAppearance: AppearanceMode?
     private var accessibilityObserver: NSObjectProtocol?
+    private var outsideClickMonitor: Any?
 
     init(model: AppModel) {
         self.model = model
@@ -34,6 +35,7 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
 
     isolated deinit {
         if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         visibility = nil
         popover.delegate = nil
         popover.close()
@@ -73,12 +75,14 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
         if let button = item.button {
             button.title = ""
             button.image = nil
+            button.imagePosition = .imageOnly
             button.target = self
             button.action = #selector(togglePanel)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.addSubview(content)
             content.frame = button.bounds
             content.autoresizingMask = [.width, .height]
+            content.rotor.setTint(.white)
             button.setAccessibilityIdentifier("fanMenuBarItem")
             button.setAccessibilityChildren([])
         }
@@ -114,10 +118,7 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
         let value = fastest.map(SystemMonitorViewModel.menuBarFanSpeed(rpm:)) ?? "—"
         guard shownReading != value else { return }
         shownReading = value
-        content.reading.stringValue = value
-        content.needsLayout = true
-        content.reading.textColor = .white
-        content.rotor.setTint(.white)
+        button.image = FanStatusContent.image(value)
         button.setAccessibilityLabel("Fan speed, \(value)")
         button.setAccessibilityValue(rpm > 0 ? "Spinning" : "Stopped")
         button.toolTip = "Fan speed: \(value). Click for fan controls."
@@ -133,32 +134,51 @@ final class FanMenuBarController: NSObject, NSPopoverDelegate {
                 FanMenuContent(model: model, close: { [weak self] in self?.popover.performClose(nil) })
             )
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+            // A transient popover alone doesn't reliably close when another app is clicked while
+            // CachePop is only in the menu bar, as with the other items' popups. Left open, it
+            // kept every sensor being read each second.
+            if outsideClickMonitor == nil {
+                outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+                    matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.closeUnlessOnItem() }
+                }
+            }
             button.highlight(true)
             updateReading()
         }
     }
 
+    /// A click on the item itself is left to `togglePanel`, which would otherwise open it again.
+    private func closeUnlessOnItem() {
+        if let button = item?.button, let window = button.window,
+           window.convertToScreen(button.convert(button.bounds, to: nil)).contains(NSEvent.mouseLocation) { return }
+        popover.performClose(nil)
+    }
+
     func popoverDidClose(_ notification: Notification) {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
         popover.contentViewController = nil
         item?.button?.highlight(false)
         updateReading()
     }
 }
 
+/// The turning fan, over the button's own image, which shows the speed.
+///
+/// The speed must not be a text field in here. One inside a status button made macOS redraw the
+/// item as fast as the display refreshes, for as long as the item was shown: 20% to 85% of a core
+/// with two displays, even with the fans stopped. The turning layer alone costs nothing.
 @MainActor
 final class FanStatusContent: NSView {
     let rotor = FanRotorImageView(frame: .zero)
-    let reading = NSTextField(labelWithString: "—")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        reading.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        reading.textColor = .labelColor
-        reading.usesSingleLineMode = true
-        reading.setAccessibilityElement(false)
         rotor.setAccessibilityElement(false)
         addSubview(rotor)
-        addSubview(reading)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -167,12 +187,18 @@ final class FanStatusContent: NSView {
     override func layout() {
         super.layout()
         rotor.frame = NSRect(x: 6, y: (bounds.height - 16) / 2, width: 16, height: 16)
-        let width = max(bounds.width - 30, 1)
-        let size = MenuBarItemLayout.fittedFontSize(reading.stringValue, preferred: 13, width: max(width - 4, 1))
-        if reading.font?.pointSize != size { reading.font = .monospacedDigitSystemFont(ofSize: size, weight: .regular) }
-        let height = reading.intrinsicContentSize.height
-        reading.frame = NSRect(x: 26, y: (bounds.height - height) / 2,
-                               width: max(bounds.width - 30, 0), height: height)
+    }
+
+    /// `speed`, beside where the fan turns. Every speed gives an image of the same size.
+    static func image(_ speed: String) -> NSImage {
+        MenuBarCanvas.image(width: MenuBarItemLayout.width) { canvas in
+            canvas.text(speed, size: 13, weight: .regular, in: textFrame(in: canvas.size), alignment: .leading)
+        }
+    }
+
+    /// Where the speed goes in an image `size` large: right of the fan, up to the item's edge.
+    static func textFrame(in size: CGSize) -> CGRect {
+        CGRect(x: 25, y: 0, width: size.width - 27, height: size.height)
     }
 }
 

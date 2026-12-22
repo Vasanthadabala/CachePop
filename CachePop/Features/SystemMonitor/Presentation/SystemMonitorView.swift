@@ -30,16 +30,7 @@ struct SystemMonitorView: View {
                     Button(model.isRecording ? "Stop Recording" : "Record", systemImage: model.isRecording ? "stop.circle" : "record.circle") {
                         if model.isRecording { model.stopRecording() } else { model.startRecording() }
                     }.accessibilityIdentifier("monitorRecording")
-                    Menu {
-                        Button("Export CSV", systemImage: "square.and.arrow.up", action: exportLog).disabled(model.recordingLog.isEmpty)
-                        Button("Menu Bar Settings", systemImage: "menubar.rectangle", action: onOpenMenuBarSettings)
-                        if !model.recordingLog.isEmpty {
-                            Text("\(model.recordingLog.count) readings · keeps the last \(SystemMonitorViewModel.logLimit / 60) minutes")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 13, weight: .medium))
-                    }
+                    MonitorOptionsMenu(model: model, onExport: exportLog, onOpenMenuBarSettings: onOpenMenuBarSettings)
                     // macOS menus don't take the filled style, so the fill is drawn behind it.
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -67,7 +58,7 @@ struct SystemMonitorView: View {
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .accessibilityIdentifier("monitorPageContent")
             }
-            .padding(.horizontal, AppTheme.Layout.pageGutter).padding(.top, 12)
+            .padding(.horizontal, AppTheme.Layout.pageGutter).padding(.top, AppTheme.Layout.pageTop)
             .onChange(of: page) { _, new in
                 setReadsProcesses(new.showsProcesses)
                 if new == .cpu { model.processSort = .cpu }
@@ -105,6 +96,27 @@ struct SystemMonitorView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try MonitorLogRecord.csv(model.logRecords).write(to: url, atomically: true, encoding: .utf8); exportError = nil }
         catch { exportError = "The recording couldn't be saved: \(error.localizedDescription)" }
+    }
+}
+
+/// Its own view, as it counts the recording's readings: in the page's toolbar, each new one
+/// redrew the whole toolbar every second while recording.
+private struct MonitorOptionsMenu: View {
+    let model: SystemMonitorViewModel
+    let onExport: () -> Void
+    let onOpenMenuBarSettings: () -> Void
+
+    var body: some View {
+        Menu {
+            Button("Export CSV", systemImage: "square.and.arrow.up", action: onExport).disabled(model.recordingLog.isEmpty)
+            Button("Menu Bar Settings", systemImage: "menubar.rectangle", action: onOpenMenuBarSettings)
+            if !model.recordingLog.isEmpty {
+                Text("\(model.recordingLog.count) readings · keeps the last \(SystemMonitorViewModel.logLimit / 60) minutes")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13, weight: .medium))
+        }
     }
 }
 

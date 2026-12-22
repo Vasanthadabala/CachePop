@@ -127,6 +127,9 @@ final class SystemMonitorViewModel {
     @ObservationIgnored private let networkUsageStore: (any NetworkUsageStoring)?
     @ObservationIgnored private var lastNetworkUsageSave: Date?
     @ObservationIgnored private var networkUsageNeedsSave = false
+    /// Traffic readings stopped because the displays slept or another user's session came to the
+    /// front, not because nobody asked for them. The next one counts everything since the last.
+    @ObservationIgnored private var trafficPausedHere = false
     @ObservationIgnored private var lastBatteryHistorySave: Date?
     @ObservationIgnored private var batteryHistoryNeedsSave = false
     @ObservationIgnored private var batteryHistoryTask: Task<Void, Never>?
@@ -231,6 +234,10 @@ final class SystemMonitorViewModel {
             task?.cancel()
             return
         }
+        // The loop reads everything the single first reading would. Left running, that reading
+        // took the process list the loop had just asked for, and threw it away.
+        firstReading?.cancel()
+        firstReading = nil
         if let task, !task.isCancelled, isSamplingDetails == details, isSamplingProcesses == demand.processes { return }
 
         // Take a reading immediately when starting or changing the requested detail level.
@@ -334,6 +341,7 @@ final class SystemMonitorViewModel {
     /// Menu bar readings can't be seen while the displays sleep or another user's session is in
     /// front, so only the fan heat check and a recording keep reading then.
     private func presentationChanged(_ name: Notification.Name) {
+        let countedTraffic = readingDemand.network
         switch name {
         case NSWorkspace.screensDidSleepNotification: screensAsleep = true
         case NSWorkspace.screensDidWakeNotification: screensAsleep = false
@@ -341,6 +349,8 @@ final class SystemMonitorViewModel {
         case NSWorkspace.sessionDidBecomeActiveNotification: sessionInactive = false
         default: return
         }
+        // Paused by CachePop itself: what the Mac sends and receives meanwhile still counts.
+        if countedTraffic, !readingDemand.network { trafficPausedHere = true }
         updateSampling()
         flushHistoriesNoLongerRead()
     }
@@ -386,9 +396,14 @@ final class SystemMonitorViewModel {
         self.snapshot = snapshot
         let now = historyNow()
         restartChartsAfterGap(for: snapshot, at: now)
-        var usage = networkUsage
-        if usage.record(snapshot.networkReading, at: now, calendar: historyCalendar) { networkUsageNeedsSave = true }
-        networkUsage = usage
+        // While paused, a fan heat check has no traffic to report, which isn't a gap in it.
+        if !trafficPausedHere || snapshot.networkReading != nil {
+            var usage = networkUsage
+            let gap = trafficPausedHere ? NetworkUsageHistory.longestPause : NetworkUsageHistory.longestGap
+            if usage.record(snapshot.networkReading, at: now, calendar: historyCalendar, maximumGap: gap) { networkUsageNeedsSave = true }
+            networkUsage = usage
+            trafficPausedHere = false
+        }
         if networkUsageNeedsSave, Self.isSaveDue(after: lastNetworkUsageSave, at: now) { flushNetworkUsage() }
         if snapshot.cpu.total > peakCPU { peakCPU = snapshot.cpu.total }
         if snapshot.memory.usedFraction > peakMemory { peakMemory = snapshot.memory.usedFraction }
@@ -647,12 +662,8 @@ final class SystemMonitorViewModel {
         snapshot?.temperatures.chip.map(temperature)
     }
 
-    /// The fan speed menu bar item's text: the fastest fan, e.g. "1840 rpm" (no thousands
-    /// separator, to keep the item narrow). nil before the first reading, or without fans.
-    static func menuBarFanSpeed(_ snapshot: SystemSnapshot?) -> String? {
-        snapshot?.fans.map(\.rpm).max().map(menuBarFanSpeed(rpm:))
-    }
-
+    /// The fan speed menu bar item's text, e.g. "1840 rpm": no thousands separator, to keep the
+    /// item narrow.
     static func menuBarFanSpeed(rpm: Double) -> String {
         "\(Int(rpm.rounded()).formatted(.number.grouping(.never))) rpm"
     }

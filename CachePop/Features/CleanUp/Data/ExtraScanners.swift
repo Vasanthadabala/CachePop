@@ -238,6 +238,14 @@ extension XcodeScanner {
 
 /// Launch agents in your Library that start something which isn't on this Mac any more.
 nonisolated enum BrokenLoginItemsScanner {
+    static let itemID = "leftovers.brokenLoginItems"
+
+    /// Whether the launch agent at `plist` still starts something that isn't there.
+    static func isBroken(_ plist: URL) -> Bool {
+        guard let info = MetadataReader.propertyList(from: plist), let program = program(in: info) else { return false }
+        return isMissing(program)
+    }
+
     static func scan(_ context: ScanContext) -> CleanupItem? {
         let folder = context.env.path("Library/LaunchAgents")
         var broken: [(url: URL, name: String)] = []
@@ -253,7 +261,7 @@ nonisolated enum BrokenLoginItemsScanner {
         let names = broken.map(\.name).sorted()
         let listed = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
         return CleanupItem(
-            id: "leftovers.brokenLoginItems",
+            id: itemID,
             group: .leftovers,
             title: "Broken login items",
             explanation: "Set to start when you log in, but the app or program they start isn't on this Mac any more. They can't run, so nothing is lost.",

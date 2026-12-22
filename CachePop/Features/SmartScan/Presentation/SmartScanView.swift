@@ -43,10 +43,12 @@ struct SmartScanView: View {
                     SmartScanDetailSheet(scan: scan, model: cleanUp)
                 }
 
-                InlineNote(text: "A quick scan stays shallow. Xcode data, project builds, downloads, large files and unused apps have their own sections in the sidebar.")
+                InlineNote(text: "Xcode data, project builds, downloads, large files and unused apps have their own sections.")
                     .padding(.horizontal, AppTheme.Spacing.xxs)
             }
-            .padding(AppTheme.Spacing.xl)
+            .padding(.horizontal, AppTheme.Layout.pageGutter)
+            .padding(.top, AppTheme.Layout.pageTop)
+            .padding(.bottom, AppTheme.Spacing.xl)
             .frame(maxWidth: .infinity)
         }
         .animation(AppTheme.Motion.standard, value: scan.phase)
@@ -113,7 +115,7 @@ private struct SmartScanHero: View {
         .padding(.horizontal, 26)
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, minHeight: 216, alignment: .leading)
-        .card(radius: 22)
+        .card(radius: AppTheme.Radius.hero)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("smartScanHero")
     }
@@ -145,7 +147,7 @@ private struct SmartScanHero: View {
                     Text(disk.totalBytes > 0 ? "\(Int((disk.usedFraction * 100).rounded()))%" : "—")
                         .font(.system(size: 36, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .steadyFigure()
                     Text("used")
                         .font(AppTheme.Typography.callout)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -321,11 +323,7 @@ private struct HeroCaption: View {
     let text: String
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.8)
-            .foregroundStyle(AppTheme.Colors.textSecondary)
-            .lineLimit(1)
+        PageCaption(text: text)
             .padding(.bottom, 2)
     }
 }
@@ -342,7 +340,7 @@ private struct HeroFigure: View {
                 .font(AppTheme.Typography.hero)
                 .tracking(-1.5)
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
                 .foregroundStyle(tint ?? AppTheme.Colors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -416,12 +414,14 @@ private struct QuickScanTile: View {
                             Text(ByteSize.string(tile.bytes))
                                 .font(.system(size: 15, weight: .bold, design: .rounded))
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
+                                .steadyFigure()
                                 .foregroundStyle(tile.selection == .off ? AppTheme.Colors.textSecondary : moduleStyle.tint)
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         }
                     }
+                    // As tall with a size as without one, so the tiles in a row match.
+                    .frame(height: 20)
                     Text(tile.caption)
                         .font(AppTheme.Typography.caption)
                         .foregroundStyle(AppTheme.Colors.textSecondary)

@@ -84,10 +84,11 @@ struct TemperatureRow: View {
         // Worked out once: formatting a temperature takes 40 to 90 µs, and the label used to
         // work it out again for the accessibility label, on every reading.
         let value = row.celsius.map(SystemMonitorViewModel.temperature) ?? "—"
-        HStack(spacing: AppTheme.Spacing.s) {
+        // The symbols' width and gap in the menu under it, so both columns line up.
+        HStack(spacing: AppTheme.Spacing.xs) {
             Image(systemName: row.symbol)
                 .symbolRenderingMode(.monochrome)
-                .frame(width: 16)
+                .frame(width: 18)
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .accessibilityHidden(true)
             Text(row.title)
@@ -95,7 +96,7 @@ struct TemperatureRow: View {
             Spacer(minLength: AppTheme.Spacing.s)
             Text(value)
                 .monospacedDigit()
-                .contentTransition(.numericText())
+                .steadyFigure()
                 .foregroundStyle(AppTheme.Colors.textPrimary)
         }
         .font(AppTheme.Typography.callout)

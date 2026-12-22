@@ -21,10 +21,8 @@ nonisolated struct PhotoMetrics: Sendable, Equatable, Hashable {
 
 
 /// Why a photo is worth a look.
-nonisolated enum PhotoIssue: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum PhotoIssue: String, CaseIterable, Sendable {
     case blurry, dark, overexposed
-
-    var id: String { rawValue }
 
     var title: String {
         switch self {

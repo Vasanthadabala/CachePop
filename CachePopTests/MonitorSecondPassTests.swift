@@ -67,8 +67,6 @@ struct MonitorSecondPassTests {
         #expect(FanSpeedText.changes(from: 1_840, to: nil))
         #expect(!FanSpeedText.changes(from: nil, to: nil))
         #expect(SystemMonitorViewModel.menuBarFanSpeed(rpm: 1_839.6) == "1840 rpm")
-        let snapshot = SystemSnapshot(fans: [FanSample(index: 0, rpm: 1_839.6, minimum: 1_200, maximum: 5_800)])
-        #expect(SystemMonitorViewModel.menuBarFanSpeed(snapshot) == "1840 rpm")
     }
 
     @Test func theDriveItemAsksForItsFullFigureOnlyAfterARealChange() async throws {

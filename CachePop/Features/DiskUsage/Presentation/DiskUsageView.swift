@@ -73,20 +73,14 @@ private struct DiskUsageBrowser: View {
 
                 // Lazy: a folder can hold thousands of items, and each row loads a Finder icon.
                 LazyVStack(spacing: 0) {
-                    HStack(spacing: AppTheme.Spacing.s) {
-                        Image(systemName: "list.bullet.indent")
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                        Text(model.path.isEmpty ? "Largest folders" : "Inside \(model.path.last?.lastPathComponent ?? "")")
-                            .font(AppTheme.Typography.title2)
-                        Spacer(minLength: AppTheme.Spacing.s)
+                    CardHeader(model.path.isEmpty ? "Largest folders" : "Inside \(model.path.last?.lastPathComponent ?? "")",
+                               symbolName: "folder.fill", style: AppSection.diskUsage.style) {
                         if !model.isMeasuringCurrent {
-                            Text("\(entries.count) items · largest first")
+                            Text("\(entries.count) \(entries.count == 1 ? "item" : "items") · largest first")
                                 .font(AppTheme.Typography.caption)
                                 .foregroundStyle(AppTheme.Colors.textSecondary)
                         }
                     }
-                    .padding(.horizontal, AppTheme.Spacing.m)
-                    .padding(.vertical, AppTheme.Spacing.s)
                     RowDivider(leadingInset: 0)
 
                     // Not while it's still being listed.
@@ -103,7 +97,7 @@ private struct DiskUsageBrowser: View {
                         UsageRow(
                             entry: entry,
                             share: largestBytes > 0 ? Double(entry.bytes ?? 0) / Double(largestBytes) : 0,
-                            caption: model.path.isEmpty ? abbreviate(entry.url.path, home: model.home) : nil,
+                            caption: model.path.isEmpty ? place(of: entry, among: rows) : nil,
                             hint: hint(for: entry.url),
                             onOpen: { model.open(entry) },
                             onOpenSection: onOpenSection
@@ -128,8 +122,17 @@ private struct DiskUsageBrowser: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, AppTheme.Spacing.xl)
-            .padding(.vertical, AppTheme.Spacing.m)
+            .padding(.top, AppTheme.Layout.pageTop)
+            .padding(.bottom, AppTheme.Spacing.m)
         }
+    }
+
+    /// Where a folder is, when its name doesn't already say: not "~/Movies" beside "Movies",
+    /// but both places when two folders share a name.
+    private func place(of entry: UsageEntry, among rows: [UsageEntry]) -> String? {
+        let path = abbreviate(entry.url.path, home: model.home)
+        let isAlone = !rows.contains { $0.id != entry.id && $0.name == entry.name }
+        return isAlone && path == "~/\(entry.name)" ? nil : path
     }
 
     /// Which section can do something about this folder.
@@ -174,7 +177,7 @@ private struct DiskOverviewCard: View {
             detail: "of \(ByteSize.string(disk.totalBytes)) · \(ByteSize.string(disk.availableBytes)) free"
         ) {
             if model.isMeasuringCurrent {
-                ProgressView().controlSize(.small)
+                Spinner(size: 16, lineWidth: 2, color: AppSection.diskUsage.style.tint)
             } else {
                 Button {
                     model.rescan()
@@ -184,35 +187,15 @@ private struct DiskOverviewCard: View {
             }
         } visual: {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                GeometryReader { proxy in
-                    let visible = parts.filter { $0.bytes > 0 }
-                    let widths = BreakdownGeometry.widths(for: visible.map(\.bytes), availableWidth: proxy.size.width)
-                    HStack(spacing: 3) {
-                        ForEach(Array(visible.enumerated()), id: \.element.title) { index, part in
-                            Capsule()
-                                .fill(part.color)
-                                .frame(width: widths[index])
-                        }
-                    }
+                // The bar and legend of every other page, all of it solid: nothing here is ticked.
+                let segments = parts.map {
+                    BreakdownSegment(id: $0.title, title: $0.title, color: $0.color, total: $0.bytes, selected: $0.bytes)
                 }
-                .frame(height: 8)
-                .animation(AppTheme.Motion.standard, value: model.homeBytes)
-
+                BreakdownBar(segments: segments)
+                    .animation(AppTheme.Motion.standard, value: model.homeBytes)
                 FlowLayout(spacing: AppTheme.Spacing.m, lineSpacing: AppTheme.Spacing.xs) {
-                    ForEach(parts, id: \.title) { part in
-                        HStack(spacing: 6) {
-                            Circle().fill(part.color).frame(width: 8, height: 8)
-                            Text(part.title)
-                                .font(AppTheme.Typography.callout)
-                                .foregroundStyle(AppTheme.Colors.textSecondary)
-                            Text(ByteSize.string(part.bytes))
-                                .font(AppTheme.Typography.callout.weight(.semibold))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                        }
-                    }
+                    ForEach(segments) { LegendItem(segment: $0) }
                 }
-
             }
         }
     }
@@ -243,7 +226,8 @@ private struct FolderHeaderCard: View {
 
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    TapeFigure(bytes: totalBytes)
+                    let total = ByteSize.parts(totalBytes)
+                    PageFigure(value: total.number, unit: total.unit)
                     Text(abbreviate(model.path.last?.path ?? "", home: model.home))
                         .font(AppTheme.Typography.callout)
                         .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -252,7 +236,7 @@ private struct FolderHeaderCard: View {
                 }
                 Spacer()
                 if model.isMeasuringCurrent {
-                    ProgressView().controlSize(.small)
+                    Spinner(size: 16, lineWidth: 2, color: AppSection.diskUsage.style.tint)
                 } else {
                     Button {
                         model.remeasureCurrent()
@@ -274,10 +258,10 @@ private struct FolderHeaderCard: View {
                     }
                 }
             }
+            .secondaryAction()
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .card()
+        .padding(AppTheme.Spacing.xl)
+        .card(radius: AppTheme.Radius.hero)
     }
 
     private func crumb(_ title: String, action: @escaping () -> Void) -> some View {
@@ -355,7 +339,7 @@ private struct UsageRow: View {
             if let bytes = entry.bytes {
                 SizeText(bytes: bytes, emphasized: true)
             } else {
-                ProgressView().controlSize(.small)
+                Spinner(size: 13, color: AppSection.diskUsage.style.tint)
             }
 
             RevealButton(path: entry.url.path)
