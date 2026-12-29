@@ -154,9 +154,9 @@ private struct SidebarRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 5) {
                 // Each section wears its own colour, the same one its page uses.
-                IconTile(symbolName: section.tileSymbolName, size: 24, style: section.style)
+                PromoIcon(section.artwork, size: 28)
 
                 Text(section.title)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
@@ -193,7 +193,7 @@ private struct SidebarRow: View {
                 }
             }
             .padding(.horizontal, 7)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .background { background }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -243,8 +243,8 @@ private struct SidebarFooter: View {
     /// Opens Settings in the detail area.
     private var settingsCard: some View {
         FooterButton(help: "Open Settings", action: onOpenSettings) { _ in
-            HStack(spacing: 9) {
-                IconTile(symbolName: "gearshape.fill", size: 24, style: AppTheme.Modules.settings)
+            HStack(spacing: 5) {
+                PromoIcon(.settings, size: 28)
                 Text("Settings")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(AppTheme.Colors.textPrimary)
@@ -252,7 +252,7 @@ private struct SidebarFooter: View {
                 KeyCap(text: "⌘ ,")
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         // Open: its card gives way to the same highlight as a selected row above.

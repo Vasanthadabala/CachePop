@@ -9,6 +9,7 @@ struct FeatureIntroPoint {
     var style: ModuleStyle?
     /// The whole story, for a card that only has room for the short one.
     var help: String?
+    var artwork: PromoArtwork?
 }
 
 /// A section before its scan: what it's for and one button at the top, then what the scan
@@ -66,9 +67,12 @@ private struct FeatureIntroPointView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 11) {
-            // White on its own colour, like a sidebar icon.
-            IconTile(symbolName: point.symbolName, size: 32, style: style)
-                .accessibilityHidden(true)
+            if let artwork = point.artwork {
+                PromoIcon(artwork, size: 36)
+            } else {
+                IconTile(symbolName: point.symbolName, size: 32, style: style)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(point.title).font(AppTheme.Typography.headline)
                 Text(point.subtitle)
@@ -130,7 +134,8 @@ struct FeatureIntroHeader<Actions: View>: View {
             if let disk, disk.totalBytes > 0 {
                 StorageDial(disk: disk)
             } else {
-                SectionEmblem(section: section)
+                PromoIcon(section.artwork, size: 128)
+                    .padding(.horizontal, 10)
             }
         }
         .padding(.horizontal, 26)
@@ -138,32 +143,6 @@ struct FeatureIntroHeader<Actions: View>: View {
         .card(radius: AppTheme.Radius.hero)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("featureIntroHeader")
-    }
-}
-
-/// The section's icon, large, on its gradient, with a tilted plate behind it for depth.
-private struct SectionEmblem: View {
-    let section: AppSection
-
-    var body: some View {
-        let style = section.style
-        let plate = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        ZStack {
-            plate.fill(style.tint.opacity(0.16))
-                .rotationEffect(.degrees(-13))
-                .offset(x: -10, y: 4)
-            plate.fill(style.gradient)
-                .shadow(color: style.start.opacity(0.35), radius: 16, y: 8)
-            plate.strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.02)], startPoint: .top, endPoint: .bottom),
-                lineWidth: 1)
-            Image(systemName: section.tileSymbolName)
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: 104, height: 104)
-        .padding(.horizontal, 22)
-        .accessibilityHidden(true)
     }
 }
 

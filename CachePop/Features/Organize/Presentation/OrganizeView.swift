@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Organize: pick a folder, see where each loose file would go, sort, and undo.
@@ -27,6 +28,7 @@ struct OrganizeView: View {
                             }
                         }
                         OrganizeBanners(model: model)
+                        CategoryFolderStrip()
                     }
                 }
             case .scanning:
@@ -47,8 +49,6 @@ struct OrganizeView: View {
 
     private var points: [FeatureIntroPoint] {
         [
-            FeatureIntroPoint(symbolName: "folder.fill", title: "Six folders",
-                              subtitle: "Images, Videos, Audio, Documents, Installers, Archives."),
             FeatureIntroPoint(symbolName: "doc.fill", title: "Loose files only",
                               subtitle: "Subfolders, apps and other kinds of file stay put."),
             FeatureIntroPoint(symbolName: "arrow.right.doc.on.clipboard", title: "Nothing is deleted",
@@ -60,27 +60,54 @@ struct OrganizeView: View {
 }
 
 extension FileCategory {
-    var symbolName: String {
+    var artwork: PromoArtwork {
         switch self {
-        // Filled, for a white glyph on the category's colour.
-        case .images:     "photo.fill"
-        case .videos:     "film.fill"
-        case .audio:      "music.note"
-        case .documents:  "doc.text.fill"
-        case .installers: "shippingbox.fill"
-        case .archives:   "archivebox.fill"
+        case .images: .folderImages
+        case .videos: .folderVideos
+        case .audio: .folderAudio
+        case .documents: .folderDocuments
+        case .installers: .folderInstallers
+        case .archives: .folderArchives
         }
     }
 
+    /// The folder palette from the promo, also used in the preview's breakdown.
     var hue: Hue {
-        switch self {
-        case .images:     AppTheme.Palette.turquoise
-        case .videos:     AppTheme.Palette.violet
-        case .audio:      AppTheme.Palette.orange
-        case .documents:  AppTheme.Palette.blue
-        case .installers: AppTheme.Palette.graphite
-        case .archives:   AppTheme.Palette.green
+        let hex: UInt = switch self {
+        case .images: 0x0AABA1
+        case .videos: 0x173EF3
+        case .audio: 0xFF571C
+        case .documents: 0x2676DC
+        case .installers: 0x6F55BB
+        case .archives: 0x188557
         }
+        return Hue(NSColor(hex: hex, alpha: 1))
+    }
+}
+
+/// The six destinations shown in the promo, also used in the preview and completion lists.
+private struct CategoryFolderStrip: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            Text("Six folders")
+                .font(AppTheme.Typography.title2)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: AppTheme.Spacing.s) {
+                ForEach(FileCategory.allCases) { category in
+                    VStack(spacing: 2) {
+                        PromoIcon(category.artwork, size: 96)
+                        Text(category.folderName)
+                            .font(AppTheme.Typography.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(AppTheme.Spacing.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 }
 
@@ -223,7 +250,7 @@ private struct CategoryCard: View {
         let isExpanded = model.expanded.contains(category)
         let shown = isExpanded ? moves : Array(moves.prefix(OrganizeViewModel.collapsedRowCount))
         VStack(spacing: 0) {
-            CardHeader(category.folderName, symbolName: category.symbolName, hue: category.hue) {
+            CardHeader(category.folderName, artwork: category.artwork) {
                 HStack(spacing: AppTheme.Spacing.s) {
                     Pill(text: files(moves.count))
                     SizeText(bytes: moves.reduce(0) { $0 + $1.size }, emphasized: true)
@@ -315,10 +342,10 @@ private struct OrganizeDone: View {
                 if let last = model.lastSort {
                     VStack(spacing: 0) {
                         ForEach(Array(last.categories.enumerated()), id: \.element) { index, category in
-                            if index > 0 { RowDivider(leadingInset: 56) }
+                            if index > 0 { RowDivider(leadingInset: 60) }
                             let folder = last.folder.appendingPathComponent(category.folderName, isDirectory: true)
                             HStack(spacing: AppTheme.Spacing.s) {
-                                IconTile(symbolName: category.symbolName, hue: category.hue)
+                                PromoIcon(category.artwork, size: 40)
                                 Text(category.folderName)
                                     .font(AppTheme.Typography.headline)
                                 Spacer(minLength: AppTheme.Spacing.s)

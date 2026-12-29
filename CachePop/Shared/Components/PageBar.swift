@@ -10,8 +10,7 @@ struct PageBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(symbolName: section.tileSymbolName, size: 26, style: section.style)
-                .accessibilityHidden(true)
+            PromoIcon(section.artwork, size: 30)
             Text(section.title)
                 .accessibilityIdentifier("pageTitle")
                 .font(.system(size: 16, weight: .semibold))

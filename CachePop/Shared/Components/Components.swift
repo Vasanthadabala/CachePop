@@ -46,21 +46,26 @@ struct CardHeader<Trailing: View>: View {
     /// For a card that stands for a part of the page: its icon white on this colour. Without
     /// `hue` or `style` the icon is neutral, for cards repeated once per thing found.
     var style: ModuleStyle?
+    var artwork: PromoArtwork?
     @ViewBuilder var trailing: Trailing
 
     init(_ title: String, subtitle: String? = nil, symbolName: String? = nil, hue: Hue? = nil, style: ModuleStyle? = nil,
+         artwork: PromoArtwork? = nil,
          @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
         self.title = title
         self.subtitle = subtitle
         self.symbolName = symbolName
         self.hue = hue
         self.style = style
+        self.artwork = artwork
         self.trailing = trailing()
     }
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            if let symbolName {
+            if let artwork {
+                PromoIcon(artwork, size: 40)
+            } else if let symbolName {
                 IconTile(symbolName: symbolName, hue: hue, style: style)
             }
             VStack(alignment: .leading, spacing: 1) {
@@ -214,16 +219,30 @@ struct IconTile: View {
 }
 
 extension IconTile {
-    /// White on a colour, with a lit top edge so the tile reads as a little raised.
+    /// The lit upper bevel and darker lower edge echo the promo's sculpted enamel icons.
     fileprivate func colouredTile(_ shape: RoundedRectangle, fill: AnyShapeStyle) -> some View {
         Image(systemName: symbolName)
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(shape.fill(fill))
+            .background {
+                shape.fill(fill)
+                    .overlay {
+                        shape.fill(LinearGradient(
+                            stops: [.init(color: .white.opacity(0.18), location: 0),
+                                    .init(color: .clear, location: 0.25),
+                                    .init(color: .clear, location: 0.7),
+                                    .init(color: .black.opacity(0.22), location: 1)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+            }
             .overlay(shape.strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.8))
+                LinearGradient(colors: [.white.opacity(0.52), .black.opacity(0.26)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1))
+            .overlay {
+                shape.inset(by: size * 0.07)
+                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.7)
+            }
     }
 }
 

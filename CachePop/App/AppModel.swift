@@ -68,24 +68,6 @@ enum AppSection: String, Identifiable {
         }
     }
 
-    /// The same symbol, filled where it has a filled form: for white glyphs on a colour tile.
-    var tileSymbolName: String {
-        switch self {
-        case .smartScan:  "sparkles"
-        case .cleanUp:    "trash.fill"
-        case .largeFiles: "arrow.up.doc.fill"
-        case .duplicates: "doc.on.doc.fill"
-        case .organize:   "folder.fill.badge.gearshape"
-        case .photos:     "photo.fill.on.rectangle.fill"
-        case .systemMonitor: "gauge.with.dots.needle.50percent"
-        case .diskUsage:  "chart.pie.fill"
-        case .apps:       "square.grid.2x2.fill"
-        case .loginItems: "power"
-        case .maintenance: "wrench.and.screwdriver.fill"
-        case .settings:   "gearshape.fill"
-        }
-    }
-
     /// ⌘0 for Smart Scan, ⌘1 … ⌘9 for the numbered sections, ⌘, for Settings. Organize came
     /// after the digits ran out, so it has none.
     var shortcut: KeyEquivalent? {
