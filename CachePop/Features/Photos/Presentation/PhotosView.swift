@@ -13,7 +13,8 @@ struct PhotosView: View {
                         FeatureIntroPoint(symbolName: PhotoIssue.blurry.symbolName, title: "Blurry", subtitle: "Shake or missed focus, with nothing sharp in the frame."),
                         FeatureIntroPoint(symbolName: "moon.fill", title: "Too dark", subtitle: "Shots where almost nothing can be seen."),
                         FeatureIntroPoint(symbolName: "sun.max.fill", title: "Overexposed", subtitle: "Washed out, with most of the picture white."),
-                        FeatureIntroPoint(symbolName: "heart.fill", title: "Favourites are safe", subtitle: "Photos you've marked as favourites are never suggested.")
+                        FeatureIntroPoint(symbolName: "heart.fill", title: "Favourites are safe", subtitle: "Photos you've marked as favourites are never suggested.",
+                                          artwork: .protectedFolder)
                     ],
                     pointsTitle: "What it looks for"
                 ) {

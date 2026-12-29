@@ -47,7 +47,8 @@ struct LargeFilesView: View {
     private var introPoints: [FeatureIntroPoint] {
         let shared = [
             FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects are skipped", subtitle: "Source folders and build output are left alone."),
-            FeatureIntroPoint(symbolName: "photo.fill.on.rectangle.fill", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.")
+            FeatureIntroPoint(symbolName: "photo.fill.on.rectangle.fill", title: "Libraries stay closed", subtitle: "Photos and Music libraries aren't opened.",
+                              artwork: .protectedFolder)
         ]
         switch model.kind {
         case .largeFiles:
@@ -60,7 +61,8 @@ struct LargeFilesView: View {
                 FeatureIntroPoint(symbolName: "doc.on.doc.fill", title: "Identical copies", subtitle: "The same file more than once, checked byte for byte."),
                 FeatureIntroPoint(symbolName: "sparkle.magnifyingglass", title: "Likely copies", subtitle: "The same photo, video or document, saved again."),
                 FeatureIntroPoint(symbolName: "checkmark.circle.fill", title: "One copy stays", subtitle: "The newest is kept unless you tick it."),
-                FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects and libraries skipped", subtitle: "Source folders, Photos and Music are left alone.")
+                FeatureIntroPoint(symbolName: "chevron.left.forwardslash.chevron.right", title: "Projects and libraries skipped", subtitle: "Source folders, Photos and Music are left alone.",
+                                  artwork: .protectedFolder)
             ]
         }
     }

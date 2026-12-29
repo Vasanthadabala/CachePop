@@ -11,7 +11,7 @@ struct PermissionPromptView: View {
 
     var body: some View {
         HStack(alignment: showsDetails ? .top : .center, spacing: AppTheme.Spacing.s) {
-            IconTile(symbolName: "lock", size: AppTheme.Layout.rowIcon)
+            PromoIcon(.protectedFolder, size: 36)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Full Disk Access needed for some items")

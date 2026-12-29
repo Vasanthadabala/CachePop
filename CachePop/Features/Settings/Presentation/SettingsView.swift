@@ -369,9 +369,24 @@ private struct NeverCleanSettings: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
+        SettingsCard {
+            HStack(spacing: AppTheme.Spacing.m) {
+                PromoIcon(.protectedFolder, size: 124)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Protect your folders")
+                        .font(AppTheme.Typography.title)
+                    Text("Choose folders CachePop should skip during scans.")
+                        .font(AppTheme.Typography.callout)
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: AppTheme.Spacing.s)
+                Button("Add Folder…", action: addFolders)
+            }
+            .padding(AppTheme.Spacing.m)
+        }
+
         SettingsCard("Skipped in every scan") {
-            Button("Add Folder…", action: addFolders)
-        } content: {
             if settings.neverClean.isEmpty {
                 SettingsRow(title: "No folders or items") { EmptyView() }
                     .foregroundStyle(AppTheme.Colors.textSecondary)
