@@ -56,7 +56,9 @@ nonisolated enum LargeFilesScanner {
         skipping: [URL] = [],
         isOnInternalDrive: (URL) -> Bool = { InternalDrive.contains($0) },
         finding: Set<FileSearch> = [.largeFiles, .duplicates],
-        progress: @Sendable (String) -> Void = { _ in }
+        progress: @Sendable (String) -> Void = { _ in },
+        discoveryProgress: @Sendable (FileScanProgress) -> Void = { _ in },
+        comparisonProgress: @Sendable (FileScanProgress) -> Void = { _ in }
     ) -> LargeFilesResult {
         let findsLarge = finding.contains(.largeFiles)
         let findsCopies = finding.contains(.duplicates)
@@ -70,7 +72,12 @@ nonisolated enum LargeFilesScanner {
             .contentModificationDateKey, .mayShareFileContentKey
         ]
 
-        for root in distinctRoots(roots) {
+        let folders = distinctRoots(roots)
+        for (index, root) in folders.enumerated() {
+            if Task.isCancelled { return result }
+            // The number of files in a folder is unknown until it has been walked.
+            let discovered = Double(index) / Double(folders.count)
+            discoveryProgress(FileScanProgress(detail: root.path, fraction: discovered))
             // Only the internal drive is scanned. Said in the results, like the Never Clean list.
             guard isOnInternalDrive(root) else {
                 result.externalRoots.append(root)
@@ -118,7 +125,11 @@ nonisolated enum LargeFilesScanner {
                     guard values.isRegularFile == true else { return }
 
                     result.scannedFileCount += 1
-                    if result.scannedFileCount.isMultiple(of: 2_000) { progress(url.deletingLastPathComponent().path) }
+                    if result.scannedFileCount.isMultiple(of: 2_000) {
+                        let path = url.deletingLastPathComponent().path
+                        progress(path)
+                        discoveryProgress(FileScanProgress(detail: path, fraction: discovered))
+                    }
 
                     let size = Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
                     let isLarge = findsLarge && size >= largeThreshold
@@ -151,8 +162,12 @@ nonisolated enum LargeFilesScanner {
         result.largeFiles.sort { $0.size > $1.size }
         if findsCopies {
             progress("Comparing files with the same size…")
-            result.duplicates = duplicateSets(bySize.values.filter { $0.count > 1 })
+            comparisonProgress(FileScanProgress(detail: "Comparing files with the same size…", fraction: 0))
+            result.duplicates = duplicateSets(bySize.values.filter { $0.count > 1 }, progress: comparisonProgress)
             result.copyCandidates = bySize.values.flatMap { $0 }
+            if !Task.isCancelled {
+                comparisonProgress(FileScanProgress(detail: "Comparing files with the same size…", fraction: 1))
+            }
         }
         return result
     }
@@ -198,10 +213,14 @@ nonisolated enum LargeFilesScanner {
 
     /// Same size → same first and last 64 KB → same SHA-256. Each step only reads files that
     /// still have a match, so most files are never read at all.
-    static func duplicateSets(_ sameSizeGroups: [[FoundFile]]) -> [DuplicateSet] {
+    static func duplicateSets(_ sameSizeGroups: [[FoundFile]], progress: @Sendable (FileScanProgress) -> Void = { _ in }) -> [DuplicateSet] {
         var sets: [DuplicateSet] = []
-        for group in sameSizeGroups {
+        let total = sameSizeGroups.count
+        for (index, group) in sameSizeGroups.enumerated() {
             if Task.isCancelled { break }
+            if index.isMultiple(of: max(total / 100, 1)) {
+                progress(.counted("Comparing files with the same size…", completed: index, total: total))
+            }
             // Hard links are names for the same storage, not extra duplicate copies.
             var seenStorage = Set<FileReviewIdentity.Storage>()
             let distinct = group.filter { file in

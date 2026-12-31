@@ -21,6 +21,7 @@ final class LargeFilesViewModel {
         didSet { updateTotals() }
     }
     private(set) var currentPath = ""
+    private(set) var scanProgress: Double?
     var selectedIDs: Set<String> = [] {
         didSet { updateSelection() }
     }
@@ -192,6 +193,7 @@ final class LargeFilesViewModel {
         selectedIDs = []
         message = nil
         currentPath = ""
+        scanProgress = kind == .duplicates ? 0 : nil
         lastMove = nil
         // A confirmation left open (⌘R while it shows) must not reappear over the new results.
         isConfirming = false
@@ -209,15 +211,25 @@ final class LargeFilesViewModel {
         phase = .scanning
 
         task = Task { [weak self, scanner] in
-            var result = await scanner.scan(roots: roots, threshold: threshold, skipping: skipped, finding: finding) { [weak self] path in
+            var result = await scanner.scanReportingProgress(roots: roots, threshold: threshold, skipping: skipped, finding: finding, report: { [weak self] update in
                 Task { @MainActor [weak self] in
-                    guard let self, self.scanRevision == revision else { return }
-                    self.currentPath = path
+                    guard let self, self.scanRevision == revision, self.phase == .scanning else { return }
+                    if self.kind == .duplicates {
+                        if let fraction = update.fraction, fraction.isFinite {
+                            let value = min(max(fraction, 0), 1)
+                            guard value >= (self.scanProgress ?? 0) else { return }
+                            self.scanProgress = value
+                        }
+                    } else {
+                        self.scanProgress = update.fraction
+                    }
+                    self.currentPath = update.detail
                 }
-            }
+            })
             guard let self, !Task.isCancelled, self.scanRevision == revision else { return }
             if !namedRoots { result.skippedRoots = [] }
             self.result = result
+            self.scanProgress = 1
             self.phase = .results
             // The walk's file lists and hash buffers are freed by now, but the allocator keeps
             // their pages resident until asked.
@@ -230,6 +242,7 @@ final class LargeFilesViewModel {
         task?.cancel()
         task = nil
         currentPath = ""
+        scanProgress = nil
         phase = .start
     }
 
@@ -243,6 +256,7 @@ final class LargeFilesViewModel {
         previewURL = nil
         currentFileID = nil
         currentPath = ""
+        scanProgress = nil
         selectedIDs = []
         message = nil
         isConfirming = false

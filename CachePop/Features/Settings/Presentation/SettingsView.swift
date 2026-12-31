@@ -8,7 +8,8 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsTabBar(selection: $settings.selectedTab)
+            SectionTabBar(selection: $settings.selectedTab,
+                          options: SettingsTab.allCases.map { ($0, $0.title, $0.symbolName) })
                 .padding(.horizontal, AppTheme.Layout.pageGutter)
                 .padding(.top, AppTheme.Layout.pageTop)
                 .padding(.bottom, AppTheme.Spacing.l)
@@ -36,6 +37,16 @@ struct SettingsView: View {
 // MARK: - Building blocks
 
 extension SettingsTab {
+    var symbolName: String {
+        switch self {
+        case .general: "gearshape"
+        case .menuBar: "menubar.rectangle"
+        case .cleanUp: "trash"
+        case .neverClean: "lock.shield"
+        case .largeFiles: "arrow.up.doc"
+        }
+    }
+
     var title: String {
         switch self {
         case .general: "General"
@@ -47,49 +58,9 @@ extension SettingsTab {
     }
 }
 
-/// The tabs across the top of Settings. The selected tab's plate slides to the tab you pick.
-private struct SettingsTabBar: View {
-    @Binding var selection: SettingsTab
-    @Namespace private var plate
-    @State private var hovered: SettingsTab?
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(SettingsTab.allCases) { tab in
-                Button {
-                    withAnimation(AppTheme.Motion.quick) { selection = tab }
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 12, weight: selection == tab ? .semibold : .regular))
-                        .foregroundStyle(selection == tab || hovered == tab ? AppTheme.Colors.textPrimary : AppTheme.Colors.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .lineLimit(1)
-                        .padding(.vertical, 6)
-                        .background {
-                            if selection == tab {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(AppTheme.Colors.raised)
-                                    .shadow(color: AppTheme.Colors.raisedShadow, radius: 2, y: 1)
-                                    .matchedGeometryEffect(id: "plate", in: plate)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    withAnimation(AppTheme.Motion.quick) { hovered = hovering ? tab : (hovered == tab ? nil : hovered) }
-                }
-                .accessibilityAddTraits(selection == tab ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AppTheme.Colors.tile))
-    }
-}
-
 /// Settings rows are short, so their cards take a tighter corner than a page's cards.
 private enum SettingsCardMetrics {
-    static let radius: CGFloat = 10
+    static let radius: CGFloat = 13
 }
 
 /// A compact group of preference rows, under a plain heading when the tab's name doesn't
@@ -111,8 +82,7 @@ private struct SettingsCard<Content: View, Trailing: View>: View {
             if let title {
                 HStack {
                     Text(title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .font(AppTheme.Typography.title2)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: AppTheme.Spacing.s)
                     trailing
@@ -133,12 +103,12 @@ private struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.m) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
             Spacer(minLength: AppTheme.Spacing.m)
             control
         }
-        .frame(minHeight: 34)
-        .padding(.horizontal, 10)
+        .frame(minHeight: 40)
+        .padding(.horizontal, 14)
         .padding(.vertical, 3)
     }
 }

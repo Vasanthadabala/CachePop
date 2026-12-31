@@ -290,7 +290,8 @@ struct ResourceAuditApplicationsTests {
         manager.held = ["A"]
         let model = AppsViewModel(engine: manager, catalog: FakeAppCatalog())
         model.scan()
-        try await waitUntil { model.isLoadingRelatedFiles }
+        try await waitUntil { model.isMeasuringLibraries }
+        #expect(model.isScanning && !model.hasScanned && model.applications.isEmpty)
         #expect(!model.canRequestUninstall)
         model.requestUninstall()
         model.confirmUninstall()
@@ -332,18 +333,25 @@ struct ResourceAuditApplicationsTests {
         #expect(!model.isConfirming && model.pendingUninstall == nil)
     }
 
-    @Test func anAppWhoseSearchWasCancelledStillGetsASize() async throws {
-        let manager = Manager(["A": [file("a", 60_000)], "B": [file("b", 5)], "C": [file("c", 5)]])
-        manager.held = ["A"]
+    @Test func allSizesAreReadyBeforeTheListAppears() async throws {
+        let manager = Manager(["A": [file("a", 5)], "B": [file("b", 60_000)], "C": [file("c", 5)]])
+        manager.held = ["B"]
         let model = AppsViewModel(engine: manager, catalog: FakeAppCatalog())
         model.scan()
-        // The largest app is selected, and the background pass leaves it to that search.
-        try await waitUntil { model.selectedAppID == "A" && model.isLoadingRelatedFiles }
-        model.selectedAppID = "B"
+        try await waitUntil { model.isMeasuringLibraries && model.scanProgress > 0.5 }
+        #expect(model.isScanning && !model.hasScanned && model.applications.isEmpty)
+        #expect(model.scanProgress < 1)
         manager.held = []
-        try await waitUntil { !model.isMeasuringLibraries && !model.isLoadingRelatedFiles }
-        #expect(model.applications.first { $0.id == "A" }?.librarySizeBytes == 60_000)
+        try await waitUntil { model.hasScanned && !model.isScanning }
+        #expect(model.scanProgress == 1)
+        #expect(model.selectedAppID == "B")
+        #expect(model.filteredApplications.map(\.id) == ["B", "A", "C"])
+        #expect(model.relatedFiles == [file("b", 60_000)])
+        #expect(model.applications.first { $0.id == "B" }?.librarySizeBytes == 60_000)
         #expect(model.applications.allSatisfy { $0.librarySizeBytes != nil })
+        model.selectedAppID = "A"
+        #expect(!model.isLoadingRelatedFiles && model.relatedFiles == [file("a", 5)])
+        #expect(model.filteredApplications.map(\.id) == ["B", "A", "C"])
     }
 }
 

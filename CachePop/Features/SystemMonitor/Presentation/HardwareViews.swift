@@ -2,6 +2,16 @@ import SwiftUI
 
 enum MonitorPage: String, CaseIterable {
     case cpu = "CPU", gpu = "GPU", memory = "Memory", drive = "Drive", battery = "Battery", sensors = "Sensors"
+    var symbolName: String {
+        switch self {
+        case .cpu: "cpu"
+        case .gpu: "display"
+        case .memory: "memorychip"
+        case .drive: "internaldrive"
+        case .battery: "battery.100percent"
+        case .sensors: "thermometer.medium"
+        }
+    }
     /// Pages that list the busiest processes.
     var showsProcesses: Bool { self == .cpu || self == .memory }
 }

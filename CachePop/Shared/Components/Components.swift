@@ -170,7 +170,7 @@ struct SearchField: View {
 
 /// A symbol in a soft rounded square. Neutral by default; accent only for the active thing.
 struct IconTile: View {
-    enum Tone { case neutral, accent, success, warning }
+    enum Tone { case neutral, monochrome, accent, success, warning }
 
     let symbolName: String
     var size: CGFloat = 28
@@ -187,6 +187,7 @@ struct IconTile: View {
     private var foreground: Color {
         switch tone {
         case .neutral: AppTheme.Colors.textSecondary
+        case .monochrome: AppTheme.Colors.brand
         case .accent:  moduleStyle.tint
         case .success: AppTheme.Status.success
         case .warning: AppTheme.Status.warning
@@ -196,6 +197,7 @@ struct IconTile: View {
     private var fill: Color {
         switch tone {
         case .neutral: AppTheme.Colors.tile
+        case .monochrome: AppTheme.Colors.buttonFill
         case .accent:  moduleStyle.wash
         case .success: AppTheme.Status.successSoft
         case .warning: AppTheme.Status.warningSoft
@@ -205,9 +207,9 @@ struct IconTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         if let style {
-            colouredTile(shape, fill: AnyShapeStyle(style.gradient))
+            colouredTile(shape, fill: style.control)
         } else if let hue {
-            colouredTile(shape, fill: AnyShapeStyle(hue.solid))
+            colouredTile(shape, fill: hue.solid)
         } else {
             Image(systemName: symbolName)
                 .font(.system(size: size * 0.44, weight: .medium))
@@ -219,30 +221,13 @@ struct IconTile: View {
 }
 
 extension IconTile {
-    /// The lit upper bevel and darker lower edge echo the promo's sculpted enamel icons.
-    fileprivate func colouredTile(_ shape: RoundedRectangle, fill: AnyShapeStyle) -> some View {
+    /// A white symbol on a solid section or category colour.
+    fileprivate func colouredTile(_ shape: RoundedRectangle, fill: Color) -> some View {
         Image(systemName: symbolName)
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background {
-                shape.fill(fill)
-                    .overlay {
-                        shape.fill(LinearGradient(
-                            stops: [.init(color: .white.opacity(0.18), location: 0),
-                                    .init(color: .clear, location: 0.25),
-                                    .init(color: .clear, location: 0.7),
-                                    .init(color: .black.opacity(0.22), location: 1)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
-            }
-            .overlay(shape.strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.52), .black.opacity(0.26)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1))
-            .overlay {
-                shape.inset(by: size * 0.07)
-                    .strokeBorder(.white.opacity(0.14), lineWidth: 0.7)
-            }
+            .background(shape.fill(fill))
     }
 }
 

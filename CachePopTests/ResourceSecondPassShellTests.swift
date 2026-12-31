@@ -238,7 +238,9 @@ struct ResourceSecondPassShellTests {
             if shown.last != model.scanProgress { shown.append(model.scanProgress) }
         }
         #expect(shown.count <= 101)
-        #expect(model.scanProgress == 1)
+        #expect(model.scanProgress == 0.5)
         engine.finish()
+        for _ in 0..<200 where !model.hasScanned { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.hasScanned && model.scanProgress == 1)
     }
 }

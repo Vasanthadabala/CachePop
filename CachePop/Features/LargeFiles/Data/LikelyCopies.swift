@@ -63,11 +63,17 @@ nonisolated enum LikelyCopies {
     /// Sets of likely copies among `candidates`. Extra copies in `identical` sets are listed
     /// already, so only the copy each keeps takes part.
     static func find(in candidates: [FoundFile], identical: [DuplicateSet],
-                     progress: @Sendable (String) -> Void = { _ in }) async -> [DuplicateSet] {
+                     progress: @escaping @Sendable (FileScanProgress) -> Void = { _ in }) async -> [DuplicateSet] {
         let extras = Set(identical.flatMap { $0.files.dropFirst().map(\.id) })
         var seenStorage = Set<FileReviewIdentity.Storage>()
         var photos: [FoundFile] = [], videos: [FoundFile] = [], pdfs: [FoundFile] = [], words: [FoundFile] = []
-        for file in candidates where !extras.contains(file.id) {
+        for (index, file) in candidates.enumerated() {
+            if Task.isCancelled { return [] }
+            if index.isMultiple(of: max(candidates.count / 100, 1)) {
+                progress(FileScanProgress.counted("Preparing similar-copy checks…", completed: index, total: candidates.count)
+                    .scaled(to: 0...0.05))
+            }
+            guard !extras.contains(file.id) else { continue }
             // Hard links are one file. Online-only files would be downloaded just to look at them.
             if let storage = file.identity?.storage, !seenStorage.insert(storage).inserted { continue }
             if isOnlineOnly(file.url) { continue }
@@ -83,35 +89,48 @@ nonisolated enum LikelyCopies {
             }
         }
 
+        // Only types with at least two candidates will be compared. Each gets a share of the
+        // remaining progress based on how many files are in that type.
+        let total = max([photos, videos, pdfs, words].filter { $0.count > 1 }.reduce(0) { $0 + $1.count }, 1)
+        func categoryProgress(start: Int, count: Int) -> @Sendable (FileScanProgress) -> Void {
+            let lower = 0.05 + 0.95 * (Double(start) / Double(total))
+            let upper = 0.05 + 0.95 * (Double(start + count) / Double(total))
+            return { progress($0.scaled(to: lower...upper)) }
+        }
+
+        var completed = 0
         var sets: [DuplicateSet] = []
         if photos.count > 1 {
-            progress("Comparing photos…")
-            sets += photoSets(photos, progress: progress)
+            sets += photoSets(photos, progress: categoryProgress(start: completed, count: photos.count))
+            completed += photos.count
         }
         if videos.count > 1, !Task.isCancelled {
-            progress("Comparing videos…")
-            sets += await videoSets(videos, progress: progress)
+            sets += await videoSets(videos, progress: categoryProgress(start: completed, count: videos.count))
+            completed += videos.count
         }
         if pdfs.count > 1, !Task.isCancelled {
-            progress("Comparing PDFs…")
-            sets += pdfSets(pdfs)
+            sets += pdfSets(pdfs, progress: categoryProgress(start: completed, count: pdfs.count))
+            completed += pdfs.count
         }
         if words.count > 1, !Task.isCancelled {
-            progress("Comparing Word documents…")
-            sets += wordSets(words)
+            sets += wordSets(words, progress: categoryProgress(start: completed, count: words.count))
         }
         guard !Task.isCancelled else { return [] }
+        progress(FileScanProgress(detail: "Finished checking similar copies", fraction: 1))
         return sets.sorted { $0.extraBytes > $1.extraBytes }
     }
 
     // MARK: Photos
 
-    static func photoSets(_ files: [FoundFile], progress: @Sendable (String) -> Void = { _ in }) -> [DuplicateSet] {
+    static func photoSets(_ files: [FoundFile], progress: @Sendable (FileScanProgress) -> Void = { _ in }) -> [DuplicateSet] {
         // What the files say about themselves takes under a millisecond each. Making a glance
         // takes up to 300, so only a photo that something could be a copy of gets one.
         var facts: [PhotoFacts] = []
-        for file in files {
+        for (index, file) in files.enumerated() {
             if Task.isCancelled { return [] }
+            if index.isMultiple(of: 25) {
+                progress(FileScanProgress.counted("Reading photo details…", completed: index, total: files.count).scaled(to: 0...0.2))
+            }
             autoreleasepool {
                 if let fact = photoFacts(file) { facts.append(fact) }
             }
@@ -121,13 +140,16 @@ nonisolated enum LikelyCopies {
         var looks: [(facts: PhotoFacts, glance: Glance)] = []
         for (index, fact) in facts.enumerated() {
             if Task.isCancelled { return [] }
-            if index.isMultiple(of: 25) { progress("Comparing photos… \(index.formatted()) of \(facts.count.formatted())") }
+            if index.isMultiple(of: 5) {
+                progress(FileScanProgress.counted("Comparing photos…", completed: index, total: facts.count).scaled(to: 0.2...0.75))
+            }
             autoreleasepool {
                 if let image = thumbnail(of: fact.file.url, side: 256), let glance = glance(of: image) { looks.append((fact, glance)) }
             }
         }
         let closeups = Closeups()
-        return groups(looks, by: \.glance.aspect, reach: { $0 * 1.02 }, mayMatch: { $0.facts.mayBeCopy(of: $1.facts) }) { first, second in
+        return groups(looks, by: \.glance.aspect, reach: { $0 * 1.02 }, mayMatch: { $0.facts.mayBeCopy(of: $1.facts) },
+                      progress: { progress(FileScanProgress.counted("Checking matching photos…", completed: $0, total: $1).scaled(to: 0.75...1)) }) { first, second in
             first.glance.looksLike(second.glance) && closeups.match(first.facts, second.facts)
         }
         .map { makeSet($0.map(\.facts.file), match: .samePhoto) }
@@ -250,11 +272,14 @@ nonisolated enum LikelyCopies {
         }
     }
 
-    static func videoSets(_ files: [FoundFile], progress: @Sendable (String) -> Void = { _ in }) async -> [DuplicateSet] {
+    static func videoSets(_ files: [FoundFile], progress: @Sendable (FileScanProgress) -> Void = { _ in }) async -> [DuplicateSet] {
         // As for photos: lengths first, and frames only of videos as long as another one.
         var facts: [VideoFacts] = []
-        for file in files {
+        for (index, file) in files.enumerated() {
             if Task.isCancelled { return [] }
+            if index.isMultiple(of: 10) {
+                progress(FileScanProgress.counted("Reading video details…", completed: index, total: files.count).scaled(to: 0...0.2))
+            }
             if let fact = await videoFacts(file) { facts.append(fact) }
         }
         facts = withPossiblePartner(facts, by: \.duration, reach: { max($0 + 0.1, $0 * 1.003) }) { $0.mayBeCopy(of: $1) }
@@ -262,11 +287,14 @@ nonisolated enum LikelyCopies {
         var looks: [(facts: VideoFacts, glances: [Glance])] = []
         for (index, fact) in facts.enumerated() {
             if Task.isCancelled { return [] }
-            if index.isMultiple(of: 10) { progress("Comparing videos… \(index.formatted()) of \(facts.count.formatted())") }
+            if index.isMultiple(of: 5) {
+                progress(FileScanProgress.counted("Comparing videos…", completed: index, total: facts.count).scaled(to: 0.2...0.75))
+            }
             // Two black or blank frames say nothing about what's in the video.
             if let glances = await videoGlances(fact), glances.contains(where: { hasContrast($0.values) }) { looks.append((fact, glances)) }
         }
-        return groups(looks, by: { $0.glances[0].aspect }, reach: { $0 * 1.02 }, mayMatch: { $0.facts.mayBeCopy(of: $1.facts) }) { first, second in
+        return groups(looks, by: { $0.glances[0].aspect }, reach: { $0 * 1.02 }, mayMatch: { $0.facts.mayBeCopy(of: $1.facts) },
+                      progress: { progress(FileScanProgress.counted("Checking matching videos…", completed: $0, total: $1).scaled(to: 0.75...1)) }) { first, second in
             zip(first.glances, second.glances).allSatisfy { $0.looksLike($1) }
         }
         .map { makeSet($0.map(\.facts.file), match: .sameVideo) }
@@ -306,10 +334,13 @@ nonisolated enum LikelyCopies {
     /// notes filled in. The first, middle and last page find which could match, so only those
     /// are read in full. Scans with no text are only ever matched byte for byte: forms filled in
     /// by hand look alike from a distance.
-    static func pdfSets(_ files: [FoundFile]) -> [DuplicateSet] {
+    static func pdfSets(_ files: [FoundFile], progress: @Sendable (FileScanProgress) -> Void = { _ in }) -> [DuplicateSet] {
         var byText: [String: [FoundFile]] = [:]
-        for file in files {
+        for (index, file) in files.enumerated() {
             if Task.isCancelled { return [] }
+            if index.isMultiple(of: 10) {
+                progress(FileScanProgress.counted("Comparing PDFs…", completed: index, total: files.count).scaled(to: 0...0.4))
+            }
             autoreleasepool {
                 // Asked here first: PDFKit never lets go of a file it can't read as a PDF, one
                 // that stopped downloading for example.
@@ -326,11 +357,18 @@ nonisolated enum LikelyCopies {
             }
         }
         var matched: [[FoundFile]] = []
-        for candidates in byText.values where candidates.count > 1 {
+        let candidateGroups = byText.values.filter { $0.count > 1 }
+        let total = candidateGroups.reduce(0) { $0 + $1.count }
+        var completed = 0
+        for candidates in candidateGroups {
             var byContents: [String: [FoundFile]] = [:]
             for file in candidates {
                 if Task.isCancelled { return [] }
+                if completed.isMultiple(of: 10) {
+                    progress(FileScanProgress.counted("Checking matching PDFs…", completed: completed, total: total).scaled(to: 0.4...1))
+                }
                 if let contents = pdfContents(file.url) { byContents[contents, default: []].append(file) }
+                completed += 1
             }
             matched += byContents.values.filter { $0.count > 1 }
         }
@@ -363,10 +401,12 @@ nonisolated enum LikelyCopies {
     }
 
     /// Word documents with the same text, whatever their author, dates or format (.doc or .docx).
-    static func wordSets(_ files: [FoundFile]) -> [DuplicateSet] {
+    static func wordSets(_ files: [FoundFile], progress: @Sendable (FileScanProgress) -> Void = { _ in }) -> [DuplicateSet] {
         var byText: [String: [FoundFile]] = [:]
-        for file in files where file.size <= maximumWordSize {
+        let eligible = files.filter { $0.size <= maximumWordSize }
+        for (index, file) in eligible.enumerated() {
             if Task.isCancelled { return [] }
+            if index.isMultiple(of: 10) { progress(.counted("Comparing Word documents…", completed: index, total: eligible.count)) }
             autoreleasepool {
                 let type: NSAttributedString.DocumentType = file.url.pathExtension.lowercased() == "doc" ? .docFormat : .officeOpenXML
                 guard let text = try? NSAttributedString(url: file.url, options: [.documentType: type], documentAttributes: nil).string
@@ -404,13 +444,15 @@ nonisolated enum LikelyCopies {
     /// shots that both look like it. Only items within `reach` of each other's value are
     /// compared, and `mayMatch`, which costs next to nothing, is asked first.
     static func groups<Item>(_ items: [Item], by value: (Item) -> Double, reach: (Double) -> Double,
-                             mayMatch: (Item, Item) -> Bool, same: (Item, Item) -> Bool) -> [[Item]] {
+                             mayMatch: (Item, Item) -> Bool, progress: (Int, Int) -> Void = { _, _ in },
+                             same: (Item, Item) -> Bool) -> [[Item]] {
         guard items.count > 1 else { return [] }
         let order = items.indices.sorted { value(items[$0]) < value(items[$1]) }
         var group = Array(items.indices)
         var members = items.indices.map { [$0] }
         for (position, first) in order.enumerated() {
             if Task.isCancelled { return [] }
+            if position.isMultiple(of: max(order.count / 100, 1)) { progress(position, order.count) }
             let limit = reach(value(items[first]))
             // What a comparison leaves behind goes with each row, not at the end of them all.
             autoreleasepool {

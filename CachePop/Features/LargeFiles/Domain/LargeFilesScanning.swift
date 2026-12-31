@@ -17,6 +17,24 @@ nonisolated enum FileSearch: Sendable, Hashable {
     case duplicates
 }
 
+/// A description of the current scan pass, with measured progress when its total is known.
+nonisolated struct FileScanProgress: Sendable {
+    let detail: String
+    var fraction: Double? = nil
+
+    static func counted(_ title: String, completed: Int, total: Int) -> FileScanProgress {
+        FileScanProgress(detail: "\(title) \(completed.formatted()) of \(total.formatted())",
+                         fraction: total > 0 ? Double(completed) / Double(total) : nil)
+    }
+
+    /// Maps a completed portion of one pass into its share of the full scan.
+    func scaled(to range: ClosedRange<Double>) -> FileScanProgress {
+        let completed = min(max(fraction ?? 0, 0), 1)
+        let value = range.lowerBound + completed * (range.upperBound - range.lowerBound)
+        return FileScanProgress(detail: detail, fraction: min(value, range.upperBound))
+    }
+}
+
 nonisolated protocol LargeFilesScanning: Sendable {
     func defaultRoots(home: URL) -> [URL]
     func scan(roots: [URL], threshold: Int64, progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult
@@ -27,6 +45,8 @@ nonisolated protocol LargeFilesScanning: Sendable {
     /// listing large ones.
     func scan(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
               progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult
+    func scanReportingProgress(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
+                               report: @escaping @Sendable (FileScanProgress) -> Void) async -> LargeFilesResult
 }
 
 nonisolated extension LargeFilesScanning {
@@ -40,6 +60,13 @@ nonisolated extension LargeFilesScanning {
     func scan(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
               progress: @escaping @Sendable (String) -> Void) async -> LargeFilesResult {
         await scan(roots: roots, threshold: threshold, skipping: skipping, progress: progress)
+    }
+
+    func scanReportingProgress(roots: [URL], threshold: Int64, skipping: [URL], finding: FileSearch,
+                               report: @escaping @Sendable (FileScanProgress) -> Void) async -> LargeFilesResult {
+        await scan(roots: roots, threshold: threshold, skipping: skipping, finding: finding, progress: {
+            report(FileScanProgress(detail: $0))
+        })
     }
 }
 

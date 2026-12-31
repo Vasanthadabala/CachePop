@@ -8,6 +8,7 @@ import SwiftUI
 /// add `-CachePopTourReadOnly` to scan and capture without cleaning (safe on the real Mac).
 /// It renders the app's own windows, so it needs no Screen Recording permission.
 ///
+/// Pass `-CachePopTourCompact` to check the smallest supported window size.
 /// Add `-CachePopTourQuiet` to run it behind whatever else is in use: it then never comes to
 /// the front. Started from a script while another app is in use, macOS opens CachePop in the
 /// background with no window, so the tour opens the window itself (`openWindowIfNeeded`).
@@ -39,7 +40,16 @@ enum DemoTour {
     private static func run(model: AppModel, folder: URL, readOnly: Bool) async {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         if !isQuiet { NSApp.activate() }
-        mainWindow?.setContentSize(AppTheme.Layout.defaultWindowSize)
+        // A covered demo window still needs fresh readings for its screenshots.
+        if DemoMode.isRequested && isQuiet {
+            model.monitor.windowVisibility = { (true, true) }
+        }
+        let compact = ProcessInfo.processInfo.arguments.contains("-CachePopTourCompact")
+        // A background launch can attach the view before the window becomes visible.
+        // Apply the requested size after AppKit restores the previous frame.
+        await waitUntil(timeout: 5) { mainWindow != nil }
+        let size = compact ? AppTheme.Layout.minimumWindowSize : AppTheme.Layout.defaultWindowSize
+        mainWindow?.setContentSize(size)
         await pause(0.2)
         snap("00-launch-dark", folder)
         NSApp.appearance = NSAppearance(named: .aqua)
@@ -48,6 +58,7 @@ enum DemoTour {
         await pause(0.55)
         snap("00-launch-spin", folder)
         await waitUntil(timeout: 10) { !model.isLaunching }
+        mainWindow?.setContentSize(size)
         await pause(1.5)
         snap("00a-smart-scan", folder)
         NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -285,6 +296,15 @@ enum DemoTour {
         await pause(2.5)
         snap("20-system-monitor-dark", folder)
         NSApp.appearance = NSAppearance(named: .aqua)
+
+        if DemoMode.isRequested {
+            for page in MonitorPage.allCases {
+                model.monitor.activePage = page
+                await pause(1)
+                snap("20b-monitor-\(page.rawValue)", folder)
+            }
+            model.monitor.activePage = .cpu
+        }
 
         // Fan control, with demo mode's two pretend fans. Never on a real Mac: it would
         // install the root helper.

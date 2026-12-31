@@ -162,8 +162,8 @@ private func scanned(_ model: AppsViewModel) async throws {
 @Suite("Applications: uninstall follow-up")
 @MainActor
 struct ApplicationsUninstallTests {
-    /// Three apps; the second one's Library search waits until released.
-    private func heldModel() async throws -> (AppsViewModel, ScriptedAppManager, [ApplicationDetails]) {
+    /// Three fully measured apps, ready for uninstall and navigation tests.
+    private func measuredModel() async throws -> (AppsViewModel, ScriptedAppManager, [ApplicationDetails]) {
         let apps = [
             app("/fixture/A.app", id: "com.fixture.follow.a", name: "A", size: 900),
             app("/fixture/B.app", id: "com.fixture.follow.b", name: "B", size: 100),
@@ -171,15 +171,14 @@ struct ApplicationsUninstallTests {
         ]
         let manager = ScriptedAppManager(apps: apps)
         for item in apps { manager.files[item.id] = [libraryFile("\(item.path)-cache")] }
-        manager.held = [apps[1].id]
         let model = AppsViewModel(engine: manager, catalog: FakeAppCatalog(), restorer: RecordingRestorer())
         model.scan()
         try await waitFor { model.hasScanned && model.selectedAppID == apps[0].id && model.canRequestUninstall }
         return (model, manager, apps)
     }
 
-    @Test func comingBackDuringAnUninstallKeepsThePageAndMeasuresTheRest() async throws {
-        let (model, manager, apps) = try await heldModel()
+    @Test func comingBackDuringAnUninstallKeepsTheMeasuredPage() async throws {
+        let (model, manager, apps) = try await measuredModel()
         manager.holdUninstall = true
         model.requestUninstall()
         model.confirmUninstall()
@@ -188,7 +187,6 @@ struct ApplicationsUninstallTests {
         // Away to another section and straight back while the app is still being removed.
         model.resetForNavigation()
         model.cancelPendingReset()
-        manager.held = []
         manager.holdUninstall = false
         try await waitFor { !model.isUninstalling && !model.isMeasuringLibraries && !model.isLoadingRelatedFiles }
 
@@ -196,19 +194,18 @@ struct ApplicationsUninstallTests {
         #expect(model.applications.map(\.id) == [apps[1].id, apps[2].id])
         #expect(model.lastUninstallResult?.app.id == apps[0].id)
         #expect(model.selectedAppID == apps[1].id)
-        // C was never selected: only the measuring that leaving stopped could size it.
+        // C was measured before the list appeared even though it was never selected.
         #expect(model.applications.first { $0.id == apps[2].id }?.librarySizeBytes == 10)
     }
 
     @Test func leavingDuringAnUninstallClearsThePageOnceItEnds() async throws {
-        let (model, manager, _) = try await heldModel()
+        let (model, manager, _) = try await measuredModel()
         manager.holdUninstall = true
         model.requestUninstall()
         model.confirmUninstall()
 
         model.resetForNavigation()
         #expect(model.hasScanned, "kept until the uninstall ends")
-        manager.held = []
         manager.holdUninstall = false
         try await waitFor { !model.isUninstalling }
 

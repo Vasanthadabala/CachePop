@@ -6,7 +6,9 @@ struct AppsView: View {
     var body: some View {
         ZStack {
             if model.isScanning {
-                ProgressPanel(title: "Measuring your apps…", detail: "/Applications and ~/Applications", progress: model.scanProgress)
+                ProgressPanel(title: model.isMeasuringLibraries ? "Measuring app data…" : "Measuring your apps…",
+                              detail: model.isMeasuringLibraries ? "Settings, caches and support files" : "/Applications and ~/Applications",
+                              progress: model.scanProgress)
             } else if !model.hasScanned {
                 AppsStartView(onScan: model.scan)
             } else if model.applications.isEmpty {
@@ -17,6 +19,7 @@ struct AppsView: View {
                 HStack(spacing: 0) {
                     AppListPane(model: model)
                         .frame(width: 280)
+                        .background(AppTheme.Colors.card.opacity(0.55))
                         // The app being removed stays the one picked, and the one named.
                         .disabled(model.isUninstalling || model.isPuttingBack)
                     Rectangle()
@@ -120,7 +123,7 @@ private struct AppRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: AppTheme.Spacing.xs)
-            // App plus its Library files once measured; the bundle alone until then. Apps on
+            // App plus its Library files, measured before the list appears. Apps on
             // the sealed system volume (Safari) measure 0, so they say what they are instead.
             Text(app.isProtected && app.totalSizeBytes == 0 ? "Part of macOS" : app.formattedTotalSize)
                 .steadyFigure()
@@ -222,7 +225,7 @@ private struct AppDetailPane: View {
         }
     }
 
-    /// The selected app's Library size: from its loaded file list, else the background measurement.
+    /// The selected app's Library size: from its loaded file list, else the scan measurement.
     private func libraryBytes(_ app: ApplicationDetails) -> Int64? {
         if !model.isLoadingRelatedFiles, model.selectedAppID == app.id, !model.relatedFiles.isEmpty {
             return model.relatedBytes
@@ -274,7 +277,7 @@ private struct AppDetailPane: View {
         }
         .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: AppTheme.Radius.hero)
+        .background(SummarySurface())
     }
 
     @ViewBuilder

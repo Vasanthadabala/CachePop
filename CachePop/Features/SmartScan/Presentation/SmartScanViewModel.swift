@@ -45,10 +45,10 @@ final class SmartScanViewModel {
         /// Under the title before a scan.
         var caption: String {
             switch self {
-            case .apps:  "Files apps keep to load faster"
-            case .web:   "Pages saved by browsers and web apps"
-            case .macOS: "Map tiles, Help pages and the like"
-            case .logs:  "Crash reports and old logs"
+            case .apps:  "Temporary files that speed up apps"
+            case .web:   "Pages and images saved by browsers"
+            case .macOS: "Map tiles, Help pages and system caches"
+            case .logs:  "Older crash reports and app logs"
             }
         }
 

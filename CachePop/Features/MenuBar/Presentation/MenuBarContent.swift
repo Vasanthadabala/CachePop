@@ -61,6 +61,7 @@ struct MenuBarContent: View {
                     .frame(width: 18)
                 Text("CachePop")
                     .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppTheme.Colors.brand)
                 Spacer()
                 Button {
                     close { model.show(.settings) }

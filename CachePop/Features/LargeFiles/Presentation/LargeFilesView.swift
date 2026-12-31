@@ -26,6 +26,7 @@ struct LargeFilesView: View {
                 ProgressPanel(
                     title: model.kind == .duplicates ? "Looking for duplicate files…" : "Looking for large files…",
                     detail: model.currentPath.isEmpty ? nil : abbreviate(model.currentPath, home: model.home),
+                    progress: model.scanProgress,
                     onCancel: model.cancelScan
                 )
             case .results:
@@ -204,6 +205,7 @@ private struct LargeFilesResultsView: View {
             } label: {
                 Label("Start Over", systemImage: "arrow.counterclockwise")
             }
+            .primaryAction()
         } visual: {
             if total > 0 {
                 let segments = segments

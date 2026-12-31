@@ -261,7 +261,7 @@ private struct FolderHeaderCard: View {
             .secondaryAction()
         }
         .padding(AppTheme.Spacing.xl)
-        .card(radius: AppTheme.Radius.hero)
+        .background(SummarySurface())
     }
 
     private func crumb(_ title: String, action: @escaping () -> Void) -> some View {
@@ -313,12 +313,13 @@ private struct UsageRow: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(AppTheme.Colors.track)
                         Capsule()
-                            .fill(AppTheme.Palette.blue.solid)
-                            .frame(width: entry.bytes == nil ? 0 : max(proxy.size.width * share, 3))
+                            .fill(AppTheme.Modules.diskUsage.control)
+                            .frame(width: share > 0 ? max(proxy.size.width * share, 3) : 0)
                     }
                 }
-                .frame(height: 4)
-                .frame(maxWidth: 260)
+                .frame(height: 5)
+                .frame(maxWidth: 320)
+                .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: openOnFirstClick)

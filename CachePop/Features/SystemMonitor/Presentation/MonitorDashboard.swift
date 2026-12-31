@@ -35,12 +35,15 @@ struct MonitorSummary: View {
                 else { Text(MonitorFormat.percent(fraction)).font(.system(size: 12, weight: .semibold)).monospacedDigit() }
             }.frame(width: 52, height: 52).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(AppTheme.Typography.headline)
-                Text(detail).font(AppTheme.Typography.caption).foregroundStyle(AppTheme.Colors.textSecondary)
+                Text(title).font(AppTheme.Typography.title)
+                Text(detail).font(AppTheme.Typography.callout).foregroundStyle(AppTheme.Colors.textSecondary)
             }
             Spacer(minLength: 8)
-            Text(value).font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
-        }.padding(14).card()
+            Text(value).font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .card()
     }
 }
 
@@ -64,6 +67,11 @@ struct MonitorChart: View {
                 ZStack {
                     VStack { ForEach(0..<4) { _ in Rectangle().fill(AppTheme.Colors.separator).frame(height: 0.5); Spacer(minLength: 0) } }
                     Sparkline(values: values, maximum: maximum, color: color)
+                    if values.count < 2 {
+                        Text("Waiting for readings…")
+                            .font(AppTheme.Typography.callout)
+                            .foregroundStyle(AppTheme.Colors.textSecondary)
+                    }
                 }
             }.frame(height: height)
             HStack { Text("2 min ago"); Spacer(); Text("Now") }

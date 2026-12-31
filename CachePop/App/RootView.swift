@@ -30,7 +30,6 @@ struct RootView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(ModuleBackdrop(style: section.style))
                     // Everything in the section takes its colour from here.
                     .environment(\.moduleStyle, section.style)
                     .tint(section.style.control)
@@ -39,6 +38,7 @@ struct RootView: View {
                 }
                 .ignoresSafeArea(.container, edges: .top)
                 .background(WindowBackground())
+                .foregroundStyle(AppTheme.Colors.textPrimary)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar(removing: .title)
 
@@ -98,7 +98,7 @@ struct RootView: View {
     private var detail: some View {
         switch model.section ?? .home {
         case .smartScan:
-            SmartScanView(scan: model.smartScan, cleanUp: model.cleanUp, disk: model.disk, history: model.history)
+            SmartScanView(scan: model.smartScan, cleanUp: model.cleanUp, disk: model.disk)
         case .maintenance:
             MaintenanceView(model: model.maintenance)
         case .cleanUp:
@@ -140,6 +140,29 @@ private struct SectionPageBar: View {
     let section: AppSection
 
     var body: some View {
-        PageBar(section: section, subtitle: model.pageSubtitle(for: section))
+        PageBar(section: section, subtitle: model.pageSubtitle(for: section)) {
+            if section == .smartScan {
+                SmartScanHistoryButton(history: model.history)
+            }
+        }
+    }
+}
+
+private struct SmartScanHistoryButton: View {
+    let history: CleanHistory
+    @State private var isShowingHistory = false
+
+    var body: some View {
+        Button {
+            isShowingHistory = true
+        } label: {
+            Label("Cleaning history", systemImage: "clock.arrow.circlepath")
+        }
+        .secondaryAction()
+        .help("Show cleaning history")
+        .accessibilityIdentifier("smartScanHistory")
+        .sheet(isPresented: $isShowingHistory) {
+            HistorySheet(history: history)
+        }
     }
 }

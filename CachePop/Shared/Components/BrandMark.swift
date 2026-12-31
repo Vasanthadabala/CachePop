@@ -7,8 +7,6 @@ struct BrandMark: View {
     /// Height of the symbol; the width follows its proportions.
     var height: CGFloat = 30
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         Image("BrandGlyph")
             .renderingMode(.template)
@@ -16,7 +14,7 @@ struct BrandMark: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(height: height)
-            .foregroundStyle(colorScheme == .dark ? Color.white : Color.black)
+            .foregroundStyle(AppTheme.Colors.brand)
             .accessibilityHidden(true)
     }
 }

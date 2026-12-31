@@ -26,10 +26,9 @@ struct FeatureIntroScreen<Header: View>: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 header
                     .revealOnAppear(0)
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     Text(pointsTitle)
-                        .font(AppTheme.Typography.title2)
-                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .font(AppTheme.Typography.title)
                         .padding(.leading, 2)
                         .accessibilityAddTraits(.isHeader)
                     // Rows of two, so the cards in a row are the same height.
@@ -37,10 +36,10 @@ struct FeatureIntroScreen<Header: View>: View {
                         ForEach(0..<((points.count + 1) / 2), id: \.self) { row in
                             GridRow {
                                 // An odd one out takes the whole row rather than leave a hole.
-                                FeatureIntroPointView(point: points[row * 2], style: style(at: row * 2))
+                                FeatureIntroPointView(point: points[row * 2], style: style(at: row * 2), compact: points.count > 6)
                                     .gridCellColumns(row * 2 + 1 < points.count ? 1 : 2)
                                 if row * 2 + 1 < points.count {
-                                    FeatureIntroPointView(point: points[row * 2 + 1], style: style(at: row * 2 + 1))
+                                    FeatureIntroPointView(point: points[row * 2 + 1], style: style(at: row * 2 + 1), compact: points.count > 6)
                                 }
                             }
                         }
@@ -64,26 +63,27 @@ struct FeatureIntroScreen<Header: View>: View {
 private struct FeatureIntroPointView: View {
     let point: FeatureIntroPoint
     let style: ModuleStyle
+    let compact: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .center, spacing: 12) {
             if let artwork = point.artwork {
-                PromoIcon(artwork, size: 36)
+                PromoIcon(artwork, size: compact ? 36 : 50)
             } else {
-                IconTile(symbolName: point.symbolName, size: 32, style: style)
+                IconTile(symbolName: point.symbolName, size: compact ? 32 : 40, style: style)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(point.title).font(AppTheme.Typography.headline)
+                Text(point.title).font(compact ? AppTheme.Typography.headline : AppTheme.Typography.title2)
                 Text(point.subtitle)
                     .font(AppTheme.Typography.callout)
                     .foregroundStyle(AppTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, compact ? 14 : 18)
+        .padding(.vertical, compact ? 13 : 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .card()
         .help(point.help ?? "")
         .accessibilityElement(children: .combine)
@@ -134,13 +134,19 @@ struct FeatureIntroHeader<Actions: View>: View {
             if let disk, disk.totalBytes > 0 {
                 StorageDial(disk: disk)
             } else {
-                PromoIcon(section.artwork, size: 128)
-                    .padding(.horizontal, 10)
+                PromoIcon(section.artwork, size: 132)
+                    .rotationEffect(.degrees(9))
+                    .shadow(color: section.style.control.opacity(0.22), radius: 12, y: 10)
+                    .padding(.horizontal, 26)
             }
         }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 24)
-        .card(radius: AppTheme.Radius.hero)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 26)
+        .frame(minHeight: disk == nil ? 234 : 206)
+        .background(ScanArtwork(style: section.style))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.hero, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.Radius.hero, style: .continuous)
+            .strokeBorder(AppTheme.Colors.cardEdge))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("featureIntroHeader")
     }
@@ -161,7 +167,7 @@ private struct StorageDial: View {
                     .foregroundStyle(AppTheme.Colors.textSecondary)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 26)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(percent) percent of disk space used")
     }

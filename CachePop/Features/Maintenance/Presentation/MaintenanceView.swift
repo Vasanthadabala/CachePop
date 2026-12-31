@@ -1,17 +1,15 @@
 import SwiftUI
 
-/// A short list of specific fixes: a name, one line saying when to use it, and a Run button.
-/// What each one does, and what follows, is in its tooltip, so the page itself stays quiet.
+/// Each task explains when to use it, with its effects available before running it.
 struct MaintenanceView: View {
     @Bindable var model: MaintenanceViewModel
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())], spacing: 16) {
                 ForEach(Array(model.tasks.enumerated()), id: \.element.id) { index, task in
-                    if index > 0 { RowDivider(leadingInset: MaintenanceRow.textInset) }
                     let isWaiting = model.isWaitingForPrompt(task)
-                    MaintenanceRow(
+                    MaintenanceCard(
                         task: task,
                         iconStyle: AppTheme.Modules.iconStyle(at: index, on: AppTheme.Modules.maintenance),
                         state: model.state(for: task),
@@ -22,8 +20,6 @@ struct MaintenanceView: View {
                     )
                 }
             }
-            .card()
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.large, style: .continuous))
             .revealOnAppear(0)
             .padding(.horizontal, AppTheme.Layout.pageGutter)
             .padding(.top, AppTheme.Layout.pageTop)
@@ -43,8 +39,7 @@ struct MaintenanceView: View {
     }
 }
 
-/// One fix on a line: its icon and name, when to use it, and its button.
-private struct MaintenanceRow: View {
+private struct MaintenanceCard: View {
     let task: MaintenanceTask
     /// Each fix has its own colour, so one is quick to find again.
     let iconStyle: ModuleStyle
@@ -55,53 +50,62 @@ private struct MaintenanceRow: View {
     var waitingNote: String?
     let onRun: () -> Void
 
-    private static let margin: CGFloat = 14
-    private static let icon: CGFloat = 32
-    private static let spacing: CGFloat = 12
-    /// Where the name starts, so the dividers start there too.
-    static let textInset = margin + icon + spacing
-
+    @State private var showsDetails = false
     @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
-        HStack(spacing: Self.spacing) {
-            IconTile(symbolName: task.symbolName, size: Self.icon, style: iconStyle)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(task.title)
-                    .font(AppTheme.Typography.headline)
-                Text(line)
-                    .font(AppTheme.Typography.callout)
-                    .foregroundStyle(isFailure ? AppTheme.Status.warning : AppTheme.Colors.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: AppTheme.Spacing.s)
-
-            mark
-                .frame(width: 16)
-
-            ZStack {
-                if state == .running {
-                    Spinner(size: 14, color: moduleStyle.tint)
-                } else {
-                    Button("Run", action: onRun)
-                        .buttonStyle(NeutralButtonStyle())
-                        .controlSize(.regular)
-                        .disabled(isLocked)
-                        .accessibilityLabel("Run \(task.title)")
-                        .accessibilityHint(task.detail)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                IconTile(symbolName: task.symbolName, size: 40, style: iconStyle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title).font(.system(size: 15, weight: .semibold))
+                    if let lastRun {
+                        Text("Last run \(lastRun.formatted(.relative(presentation: .named)))")
+                            .font(AppTheme.Typography.caption)
+                            .foregroundStyle(AppTheme.Colors.textSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Button {
+                    showsDetails.toggle()
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(AppTheme.Colors.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("About \(task.title)")
+                .popover(isPresented: $showsDetails) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(task.title).font(AppTheme.Typography.title2)
+                        Text(tooltip).font(AppTheme.Typography.body).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(width: 260, alignment: .leading)
+                    .padding(16)
                 }
             }
-            // The spinner takes the button's place without moving the row.
-            .frame(minWidth: 52)
+
+            Text(line)
+                .font(AppTheme.Typography.body)
+                .foregroundStyle(isFailure ? AppTheme.Status.warning : AppTheme.Colors.textSecondary)
+                .lineLimit(2, reservesSpace: true)
+                .help(line)
+
+            HStack(spacing: 6) {
+                status
+                Spacer(minLength: 6)
+                Button("Run", action: onRun)
+                    .secondaryAction()
+                    .disabled(isLocked)
+                    .accessibilityLabel("Run \(task.title)")
+                    .accessibilityHint(task.detail)
+            }
+            .font(AppTheme.Typography.callout)
         }
-        .padding(.horizontal, Self.margin)
-        .padding(.vertical, 11)
-        .contentShape(Rectangle())
-        .hoverHighlight()
+        .card(padding: 18)
         .help(tooltip)
         .animation(AppTheme.Motion.quick, value: state)
         .accessibilityElement(children: .contain)
@@ -120,20 +124,17 @@ private struct MaintenanceRow: View {
         return task.hint
     }
 
-    /// Beside the button: done, or a lock for a fix that asks for a password.
     @ViewBuilder
-    private var mark: some View {
-        if state == .done {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 14))
+    private var status: some View {
+        if state == .running {
+            Spinner(size: 14, color: moduleStyle.tint)
+            Text("Running…").foregroundStyle(moduleStyle.tint)
+        } else if state == .done {
+            Label("Done", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(AppTheme.Status.success)
-                .transition(.scale.combined(with: .opacity))
-                .accessibilityLabel("Done")
-        } else if task.needsAdministrator, state != .running {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(AppTheme.Colors.textTertiary)
-                .accessibilityLabel("Asks for your password")
+        } else if task.needsAdministrator {
+            Label("Admin password required", systemImage: "lock.fill")
+                .foregroundStyle(AppTheme.Colors.textSecondary)
         }
     }
 

@@ -36,7 +36,7 @@ struct AppScanProgressTests {
         }
         #expect(engine.progress != nil)
         engine.progress?(0.44)
-        #expect(model.isScanning && model.scanProgress == 0.44)
+        #expect(model.isScanning && model.scanProgress == 0.22)
         model.resetForNavigation()
         engine.progress?(0.9)
         #expect(!model.isScanning && model.scanProgress == 0)

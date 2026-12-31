@@ -15,13 +15,13 @@ A native macOS app that finds the gigabytes developers and everyday apps leave b
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/smart-scan.png" width="48%" alt="Smart Scan: a quick scan of app caches and logs, with what's safe to clean on four tiles" />
-  <img src="docs/screenshots/large-files.png" width="48%" alt="Large Files: big files and exact duplicates, with the newest copy kept" />
+  <img src="docs/screenshots/smart-scan.png" width="48%" alt="Smart Scan showing free storage and the four categories it checks" />
+  <img src="docs/screenshots/large-files.png" width="48%" alt="Large Files with the scan threshold and folder choice" />
 </p>
 
 <p align="center">
   <img src="docs/screenshots/system-monitor.png" width="48%" alt="System Monitor: CPU, GPU, memory, drive, battery and sensors, with live histories" />
-  <img src="docs/screenshots/maintenance.png" width="48%" alt="Maintenance: six fixes, each with when to use it and Run" />
+  <img src="docs/screenshots/maintenance.png" width="48%" alt="Maintenance cards with task details and password requirements" />
 </p>
 
 ---
@@ -64,7 +64,7 @@ Most cleaners show one big number and a "Clean" button. CachePop shows you **wha
 | 🥧 **Disk Usage** | Shows what's taking up space, folder by folder. |
 | 🧩 **Applications** | Uninstalls apps together with the settings and caches they leave in your Library. |
 | ⏻ **Login Items** | Lists everything that starts on its own and lets you switch it off. |
-| 🛠️ **Maintenance** | Six specific fixes (DNS, Open With, Quick Look, fonts, Spotlight, cached memory) in one short list: a name, when to use it, and **Run**. |
+| 🛠️ **Maintenance** | Six specific fixes (DNS, Open With, Quick Look, fonts, Spotlight, cached memory) with a description and a **Run** button on each card. |
 | ⚙️ **Settings** | Appearance, startup, alerts, the menu bar, what starts ticked, and your Never Clean list. |
 
 ### What Clean Up finds
@@ -127,7 +127,7 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Smart Scan:** a quick scan and nothing deep. It looks only at what apps and macOS make or download again by themselves, and shows it as four tiles: **App caches**, **Web caches** (Browser caches, with Safari and every other browser, web caches inside apps such as Slack, and Google's update downloads), **macOS caches** and **Old logs**. Everything the scan would clean is on one of the four, and a tile opens to list each part with its own tick. An open browser's caches are a locked line inside Browser caches; another open app's go under Web caches when it's built on web technology, and under App caches otherwise. Mail attachments, the Trash and Time Machine snapshots aren't part of it, and no tool such as `simctl` or `brew` is run. Xcode data, project builds, AI tool history, downloads, large files and unused apps stay in their own sections.
 - **What it counts:** "safe to clean" is exactly what's ticked: it starts as everything the quick scan found that comes back by itself, apart from large re-downloads. **Clean** opens the same confirmation as Clean Up.
 - **Details in place:** each thing the quick scan looks at has a tile. After a scan, a tile shows its size and whether it's ticked, and opens what it found on the same page, with a tick for each app or file. So do the summary of a clean, with **Put Back**, and the history. Nothing on this page jumps to another section. The ring shows how far the scan has got as a percentage. Leaving Smart Scan clears its results, as leaving Clean Up does, so Clean Up never opens on them and its sidebar row and the menu bar don't change when you run a Smart Scan.
-- **Maintenance:** each line is one fix, with a single sentence saying when it's worth running. What it does and what you'll notice afterwards are in its tooltip. A lock marks the three that ask for an administrator's password (Flush DNS cache, Reindex Spotlight, Release cached memory); the others run as you. Rebuild font cache and Reindex Spotlight ask first, because one needs you to log out and the other leaves search incomplete for a while. Each fix runs one fixed macOS tool and nothing else, one at a time. None of them deletes your files, and none needs running on a schedule.
+- **Maintenance:** each card explains when a fix is useful. Click the info button for its effects. Flush DNS cache, Reindex Spotlight and Release cached memory show an administrator password label. The other three tasks run as you. Rebuild font cache and Reindex Spotlight ask first, because one needs you to log out and the other leaves search incomplete for a while. Each fix runs one fixed macOS tool and nothing else, one at a time. None of them deletes your files, and none needs running on a schedule.
 
 ### Applications, Login Items and Disk Usage
 
@@ -177,12 +177,14 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 
 ### Interface
 
-- **Section colors:** each section has its own color: a gradient on its sidebar icon and the icon in the page bar, one flat shade on its main button, checkboxes and progress rings, and a faint wash of the same color across the top of its page. Blue is the main color: Smart Scan, the disk bar in the sidebar and the menu bar panels use it.
+[See the interface review and design references](docs/interface-design.md).
+
+- **Section colors** help connect the sidebar icon, scan screen and results. Smart Scan uses a blue backdrop and a white main button. Other sections use their own accent for controls and a lighter version in the header.
 - **Icons on a page:** the icon of each category, card or fix is drawn like a sidebar icon, white on a colored tile, and each one in a list has its own color. This covers Smart Scan's tiles and their details, Clean Up's categories, the cards on each section's start page, Maintenance's fixes, Organize's file kinds, Photos' issues and Login Items' two lists. Cards repeated once per thing found (a set of duplicates, a group of similar shots) keep a neutral icon. Figures, ticks and buttons stay in the section's color. A Smart Scan tile with nothing found goes gray.
 - **Bars:** a bar with parts uses shades of its page's color: a strong one, a light one, and a very light one for what's left. Large Files and Duplicates show what's ticked and what isn't this way; Login Items shows agents, apps and what's off. Clean Up's bar and scanning ring are the exception: each part takes its category's icon color.
-- **Stop:** the button that stops a scan or a clean is a neutral capsule with a stop mark, so it stands out on an otherwise empty page in light and dark. Chrome stays neutral: the sidebar and the pages share one background (macOS's sidebar material in light mode, a dark grey in dark mode), selected sidebar rows use a background highlight, and cards have no edge: white in light mode, black in dark mode. Sheets, raised plates and selected tabs follow the cards: white in light mode, black in dark mode. Reduce Transparency removes the wash and draws the material and floating bars solid.
-- **One primary action:** each page has one button in its section's color, with white text, drawn the same whether the window is in front or not (macOS's own prominent button turns grey when it isn't). Disabled, it's the neutral grey, dimmed. Every other button and menu (**Scan Again**, **Open Settings**, **Start Over**, filters) is neutral: grey with the text color, white in dark mode, drawn the same whether the window is active or not. System Monitor's header buttons are filled in its slate with white text. Tab switches show the chosen tab on a white plate in light mode and a black one in dark mode. Floating selection bars use Liquid Glass; content never does.
-- **Top of a page:** every page starts the same distance below its bar with one card of the same shape: a small caption, one large figure or title, a line about it, and its button at the right as a capsule. It doesn't move when a start page gives way to its results. Cards on a start page say what they cover in one line, with the rest in a tooltip; an odd last card takes the whole row.
+- **Window and controls** use one background for the sidebar and main pane, with a thin divider between them. Light mode pairs `#F9F9F9` with white cards. Dark mode pairs neutral gray (`#1C1C1C`) with black cards. A raised surface marks the selected sidebar row and active tab. Floating selection bars use Liquid Glass or a solid fill with Reduce Transparency.
+- **Smart Scan** keeps the four categories in the same order throughout the scan. Review opens the underlying choices, while View details explains a locked category. Cleaning history is available below the categories, including before the first clean.
+- **Feature screens** start with the primary action, an illustration or storage gauge, and a short explanation. Result screens keep the same width and use a quieter tint behind their totals. The stop button remains available during cancellable work.
 - **Switches and search:** a switch that's on is filled in its section's color (blue in Settings) whether the window is in front or not. Search fields are the app's grey, with a ring in the page's color while you type.
 - **Sidebar:** Smart Scan, then **Free up space** (Clean Up, Large Files, Duplicates, Organize, Photos, Disk Usage), **Apps & startup** (Applications, Login Items) and **System** (Maintenance, System Monitor). Shortcut numbers didn't move when the sidebar was rearranged. **Settings**, at the bottom, is highlighted like any other row while it's open.
 - **Clean Up list:** the summary card at the top shows the total found, a bar showing how much of it is ticked, and **Scan Again**. Below it, each category has one row with a checkbox, icon, name, item count, size and arrow. The checkbox selects everything in the category that isn't locked, including items that don't come back, which the confirmation lists separately; a dash means only some of it is selected. Click anywhere else on the row to open its dialog. The count includes every item, while the size covers only what can be cleaned now. If everything is locked, the row shows "In use" or "No access" instead of a size. Categories with nothing in them aren't listed, and any notes about them appear below the list.
@@ -191,7 +193,7 @@ The cache rules follow [Apple's cache-directory guidance](https://developer.appl
 - **Clean Up details:** locked rows update when apps open or quit, or when you return to CachePop. Safari's background services don't count as Safari being open, but its helper processes do. The bar at the bottom shows how much is selected. The confirmation lists each selected item's name and size, but not the files inside it or any commands, and gets shorter when there's less to list. Model files stay together, and cleanup done by Homebrew or Docker runs as a single step. Sizes of individual Time Machine snapshots are shown as unavailable rather than guessed.
 - **Clean Up colors:** each category keeps the same icon and color on the start page, while scanning and in the review. The scanning ring fills one arc per category in that color. The bar at the top of the review shows each category's share in its color, solid where ticked and faint where not, with the rows below as its legend. Ticks, sizes and the Clean button are Clean Up's green. Disk Usage's capacity summary keeps its four colors.
 - **Monitor colors:** efficiency cores use turquoise and performance cores use violet-blue. GPU charts use violet-blue; memory and fans use turquoise; temperature and power charts use orange. Status colors identify normal readings, warnings and low battery charge inside popups.
-- **Disk Usage:** the capacity summary distinguishes Applications, Home folder, macOS & other, and Free. Size bars beneath individual folders stay blue. A folder's path is shown only when its name doesn't already say where it is, such as two folders both called Applications.
+- **Disk Usage:** the capacity summary distinguishes Applications, Home folder, macOS & other, and Free. Violet bars beneath the folders compare each size to the largest entry in the list. A folder's path is shown only when its name doesn't already say where it is, such as two folders both called Applications.
 - **Progress and labels:** Smart Scan, Photos, Applications and Login Items share circular loading indicators. Smart Scan, Applications and Login Items show a percentage in the middle: Smart Scan as its quick scan measures each folder, Applications of the app candidates measured (including ones it cannot read), and Login Items through its steps. The photo source label remains fully visible beside or below **Check Photos**.
 - **Window layout:** the sidebar stays visible when resizing or reopening. Double-click the strip across the top of the window to fill the screen, and again to shrink it back to the default size (1100 × 760) where it was. If the Mac is set to minimize or do nothing on a title-bar double-click, CachePop does that instead. Intro cards fill the available detail width. Applications use the section's color for the app and gray for Library files, with a neutral Library folder icon. Login Items has compact section headings and one-line rows, with Login Items Settings at the top-right of its summary card. Why macOS isn't loading an item is in the row's tooltip, and Show in Finder is in its right-click menu. The redundant Applications footer is removed. Large Files rows omit location/date subtext, with the full path available on hover and through Show in Finder. Duplicate headers show a copies-count chip beside the reclaimable size, without secondary subtitle lines.
 
@@ -438,7 +440,7 @@ Add `-CachePopDemo` under **Product › Scheme › Edit Scheme › Run › Argum
 
 ### Update the README screenshots
 
-The pictures in `docs/screenshots` come from demo mode, so they show fixture files and a made-up 500 GB disk rather than your own. The demo tour opens every screen in light and dark, saves a PNG of each and quits, in about three minutes, without taking focus. Run it on a Debug build from a scratch folder, so it doesn't write files into the repository:
+The pictures in `docs/screenshots` come from demo mode, so they show fixture files and a made-up 500 GB disk rather than your own. The demo tour captures the main screens, all six monitor tabs and selected dark appearances. It saves PNGs and exits after about three minutes without taking focus. Run it on a Debug build from a scratch folder, so it doesn't write files into the repository:
 
 ```bash
 cd "$(mktemp -d)"
@@ -446,7 +448,7 @@ cd "$(mktemp -d)"
   -CachePopTourQuiet -CachePopTour "$PWD/shots"
 ```
 
-Then copy the screens you want, scaled to 1400 pixels wide, for example `sips -Z 1400 shots/00c-smart-scan-results.png --out docs/screenshots/smart-scan.png`. Keep the Mac unlocked while it runs: behind a lock screen, System Monitor only gets its first reading.
+Add `-CachePopTourCompact` to check the minimum window width. Copy the screens you want to `docs/screenshots` at their captured resolution. Keep the Mac unlocked while it runs: behind a lock screen, System Monitor only gets its first reading.
 
 ### Make a release DMG
 

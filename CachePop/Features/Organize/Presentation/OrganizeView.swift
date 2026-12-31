@@ -214,6 +214,7 @@ private struct OrganizePreview: View {
             } label: {
                 Label("Start Over", systemImage: "arrow.counterclockwise")
             }
+            .primaryAction()
         } visual: {
             if plan.totalBytes > 0 {
                 let segments = plan.categories.map { category in
@@ -329,6 +330,7 @@ private struct OrganizeDone: View {
                     EmptyStateView(symbolName: "folder", title: "Nothing was moved",
                                    message: "The files had moved or been renamed since they were looked at.") {
                         Button("Start Over", action: model.startOver)
+                            .primaryAction()
                     }
                     .frame(height: 170)
                     .card()

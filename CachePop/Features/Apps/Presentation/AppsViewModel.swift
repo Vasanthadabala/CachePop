@@ -45,7 +45,6 @@ final class AppsViewModel {
     }
     isolated deinit {
         scanTask?.cancel()
-        measureTask?.cancel()
         relatedFilesTask?.cancel()
     }
     private(set) var applications: [ApplicationDetails] = []
@@ -55,7 +54,7 @@ final class AppsViewModel {
 
     var selectedAppID: String? {
         didSet {
-            if let selectedAppID, selectedAppID != oldValue { loadRelatedFiles(for: selectedAppID) }
+            if !isScanning, let selectedAppID, selectedAppID != oldValue { loadRelatedFiles(for: selectedAppID) }
         }
     }
     private(set) var relatedFiles: [ApplicationRelatedFile] = []
@@ -63,7 +62,7 @@ final class AppsViewModel {
     /// The selected app's files the Never Clean list keeps: listed, but never ticked or moved.
     private(set) var neverCleanFileIDs = Set<String>()
     private(set) var isLoadingRelatedFiles = false
-    /// True while the Library files of every app are being measured after a scan.
+    /// True during the second scan phase, while app data in the Library is being measured.
     private(set) var isMeasuringLibraries = false
     /// Library files found per app, so selecting an app doesn't search again.
     private var relatedFilesByApp: [String: [ApplicationRelatedFile]] = [:]
@@ -93,8 +92,8 @@ final class AppsViewModel {
     var neverCleanFolders: () -> [URL] = { [] }
 
     private var scanTask: Task<Void, Never>?
-    private var measureTask: Task<Void, Never>?
     private var relatedFilesTask: Task<Void, Never>?
+    @ObservationIgnored private var activeScanID: UUID?
     @ObservationIgnored private var resetWhenIdle = false
 
     /// Apps of 1 GB or more count as "large": decimal, the way sizes are shown.
@@ -113,7 +112,10 @@ final class AppsViewModel {
         }
 
         switch sortOrder {
-        case .size: result.sort { $0.totalSizeBytes > $1.totalSizeBytes }
+        case .size:
+            result.sort { lhs, rhs in
+                lhs.totalSizeBytes != rhs.totalSizeBytes ? lhs.totalSizeBytes > rhs.totalSizeBytes : lhs.path < rhs.path
+            }
         case .name: result.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         case .lastUsed: result.sort { ($0.lastUsedDate ?? .distantPast) > ($1.lastUsedDate ?? .distantPast) }
         }
@@ -160,10 +162,9 @@ final class AppsViewModel {
 
     func resetForNavigation() {
         scanTask?.cancel()
-        measureTask?.cancel()
         relatedFilesTask?.cancel()
         scanTask = nil
-        measureTask = nil
+        activeScanID = nil
         relatedFilesTask = nil
         isScanning = false
         scanProgress = 0
@@ -194,16 +195,13 @@ final class AppsViewModel {
     }
 
     /// Back on Applications while an uninstall or Put Back still runs: the list and what it
-    /// finishes with stay on screen. Leaving stopped the Library search and measuring, so they
-    /// carry on from where they were.
+    /// finishes with stay on screen. Restart the selected app's search if leaving stopped it.
     func cancelPendingReset() {
         guard resetWhenIdle else { return }
         resetWhenIdle = false
         if let selectedAppID, relatedFilesByApp[selectedAppID] == nil {
             loadRelatedFiles(for: selectedAppID)
         }
-        let unmeasured = applications.filter { $0.librarySizeBytes == nil }
-        if !unmeasured.isEmpty { measureLibraries(of: unmeasured) }
     }
 
     func scan() {
@@ -211,8 +209,9 @@ final class AppsViewModel {
         isScanning = true
         scanProgress = 0
         scanTask?.cancel()
-        measureTask?.cancel()
         relatedFilesTask?.cancel()
+        let scanID = UUID()
+        activeScanID = scanID
         isMeasuringLibraries = false
         isLoadingRelatedFiles = false
         // A confirmation left open (⌘R while it shows) must not act on the new list.
@@ -222,30 +221,59 @@ final class AppsViewModel {
         scanTask = Task { [weak self, engine, catalog] in
             async let catalogIDs = Self.readCatalog(catalog)
             let scanned = await engine.scanApplications { [weak self] fraction in
-                guard !Task.isCancelled, let self, self.isScanning, fraction.isFinite else { return }
-                let value = min(max(fraction, 0), 1)
-                // It reports each app, and each report redrew the page; the ring shows whole percent.
-                guard Self.changesShownPercent(from: self.scanProgress, to: value) else { return }
-                self.scanProgress = value
+                guard !Task.isCancelled, fraction.isFinite else { return }
+                // Bundle measurements occupy the first half; app data still has to be scanned.
+                self?.publishScanProgress(min(max(fraction, 0), 1) * 0.5, for: scanID)
             }
             let identifiers = await catalogIDs
-            let elsewhere = await Self.copiesElsewhere(of: scanned, catalog: catalog)
-            guard let self, !Task.isCancelled else { return }
-            let apps = scanned
-            self.catalogBundleIDs = identifiers
-            self.appsWithCopyElsewhere = elsewhere
-            self.applications = apps
-            self.relatedFilesByApp = [:]
-            self.isScanning = false
-            self.hasScanned = true
+            guard !Task.isCancelled, self?.activeScanID == scanID else { return }
 
-            if let selectedAppID = self.selectedAppID, apps.contains(where: { $0.id == selectedAppID }) {
-                self.loadRelatedFiles(for: selectedAppID)
-            } else {
+            self?.publishScanProgress(0.5, for: scanID)
+            self?.isMeasuringLibraries = !scanned.isEmpty
+            let installed = Self.installedBundleIDs(in: scanned, catalogIDs: identifiers)
+            async let elsewhere = Self.copiesElsewhere(of: scanned, catalog: catalog)
+            var apps = scanned
+            var filesByApp: [String: [ApplicationRelatedFile]] = [:]
+            for index in apps.indices {
+                guard !Task.isCancelled, self?.activeScanID == scanID else { return }
+                let app = apps[index]
+                let files = await engine.findRelatedFiles(for: app, installedBundleIDs: installed, priority: .userInitiated)
+                guard !Task.isCancelled, self?.activeScanID == scanID else { return }
+                filesByApp[app.id] = files
+                apps[index].librarySizeBytes = files.reduce(0) { $0 + $1.sizeBytes }
+                let completed = Double(index + 1) / Double(apps.count)
+                self?.publishScanProgress(0.5 + completed * 0.49, for: scanID)
+            }
+
+            let copies = await elsewhere
+            guard let self, !Task.isCancelled, self.activeScanID == scanID else { return }
+            self.catalogBundleIDs = identifiers
+            self.appsWithCopyElsewhere = copies
+            self.applications = apps
+            self.relatedFilesByApp = filesByApp
+            if self.selectedApp == nil {
                 self.selectedAppID = self.filteredApplications.first?.id
             }
-            self.measureLibraries(of: apps)
+            if let app = self.selectedApp, let files = filesByApp[app.id] {
+                self.show(files, for: app)
+            } else {
+                self.relatedFiles = []
+                self.selectedRelatedFileIDs = []
+                self.neverCleanFileIDs = []
+            }
+            self.scanProgress = 1
+            self.hasScanned = true
+            self.isMeasuringLibraries = false
+            self.isScanning = false
+            self.activeScanID = nil
+            self.scanTask = nil
         }
+    }
+
+    private func publishScanProgress(_ value: Double, for scanID: UUID) {
+        guard activeScanID == scanID, isScanning, value >= scanProgress,
+              Self.changesShownPercent(from: scanProgress, to: value) else { return }
+        scanProgress = value
     }
 
     /// Whether progress moving from `old` to `new` changes the whole percent the ring shows, so
@@ -279,57 +307,13 @@ final class AppsViewModel {
         return found
     }
 
-    /// Measures each app's Library files in the background so the list can show full sizes.
-    /// It runs below the window's priority, and results land about once a second without
-    /// animation, so the list stays responsive and doesn't keep reshuffling while you use it.
-    private func measureLibraries(of apps: [ApplicationDetails]) {
-        measureTask?.cancel()
-        isMeasuringLibraries = true
-        let installed = installedBundleIDs
-        measureTask = Task { [weak self, engine] in
-            let clock = ContinuousClock()
-            var lastUpdate = clock.now
-            var batch: [String: [ApplicationRelatedFile]] = [:]
-            var queue = apps
-            var next = 0
-            while next < queue.count {
-                if Task.isCancelled || self == nil { return }
-                let app = queue[next]
-                next += 1
-                guard self?.relatedFilesByApp[app.id] == nil else { continue }
-                if self?.selectedAppID == app.id, self?.isLoadingRelatedFiles == true {
-                    // The selected app is already being searched. Choosing another app cancels
-                    // that, so come back at the end to make sure this one has a size.
-                    if next <= apps.count {
-                        queue.append(app)
-                        continue
-                    }
-                    let search = self?.relatedFilesTask
-                    await search?.value
-                    if Task.isCancelled { return }
-                    guard self?.relatedFilesByApp[app.id] == nil else { continue }
-                }
-                let files = await engine.findRelatedFiles(
-                    for: app, installedBundleIDs: installed, priority: .utility
-                )
-                // A rescan started meanwhile: this was found against the old list of apps, and
-                // the new pass measures again.
-                if Task.isCancelled { return }
-                batch[app.id] = files
-                if clock.now - lastUpdate >= .seconds(1) {
-                    self?.record(batch)
-                    batch = [:]
-                    lastUpdate = clock.now
-                }
-            }
-            if !batch.isEmpty { self?.record(batch) }
-            self?.isMeasuringLibraries = false
-        }
-    }
-
     /// Every installed app's identifier, so one app's leftovers never include another's files.
     private var installedBundleIDs: Set<String> {
-        Set(applications.map { $0.bundleIdentifier.lowercased() }.filter { !$0.isEmpty }).union(catalogBundleIDs)
+        Self.installedBundleIDs(in: applications, catalogIDs: catalogBundleIDs)
+    }
+
+    private static func installedBundleIDs(in apps: [ApplicationDetails], catalogIDs: Set<String>) -> Set<String> {
+        Set(apps.map { $0.bundleIdentifier.lowercased() }.filter { !$0.isEmpty }).union(catalogIDs)
     }
 
     /// Another listed copy of the app (Xcode and Xcode-beta share an identifier), an app of the
@@ -382,7 +366,7 @@ final class AppsViewModel {
 
         relatedFilesTask?.cancel()
 
-        // Already measured in the background: show it straight away.
+        // Already measured during the scan: show it straight away.
         if let cached = relatedFilesByApp[appID] {
             show(cached, for: app)
             return

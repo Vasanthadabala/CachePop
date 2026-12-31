@@ -115,14 +115,17 @@ private struct PhotosResultsView: View {
 
                     // "None found" would be wrong when nothing was checked.
                     if !model.nothingWasChecked {
-                        HStack(spacing: AppTheme.Spacing.xs) {
-                            PillPicker(title: "Show", selection: $model.tab,
-                                       options: PhotosViewModel.Tab.allCases.map { ($0, "\($0.title)  \(model.count(in: $0))") })
-                                .fixedSize()
-
-                            Spacer(minLength: AppTheme.Spacing.s)
-
-                            tabActions
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: AppTheme.Spacing.s) {
+                                filterTabs.fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: AppTheme.Spacing.s)
+                                HStack(spacing: AppTheme.Spacing.xs) { tabActions }
+                                    .fixedSize()
+                            }
+                            VStack(alignment: .trailing, spacing: AppTheme.Spacing.s) {
+                                filterTabs
+                                HStack(spacing: AppTheme.Spacing.xs) { tabActions }
+                            }
                         }
                         .padding(.top, AppTheme.Spacing.xxs)
 
@@ -182,6 +185,21 @@ private struct PhotosResultsView: View {
         return parts.joined(separator: " ")
     }
 
+    private var filterTabs: some View {
+        let options = PhotosViewModel.Tab.allCases.map { tab in
+            (tab, "\(tab.title)  \(model.count(in: tab))", tab.issue?.symbolName ?? "square.on.square")
+        }
+        return SectionTabBar(selection: $model.tab, options: options, horizontalPadding: 10)
+            .accessibilityRepresentation {
+                Picker("Show", selection: $model.tab) {
+                    ForEach(options.indices, id: \.self) { index in
+                        Text(options[index].1).tag(options[index].0)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+    }
+
     @ViewBuilder
     private var tabActions: some View {
         if model.tab == .similar, !model.result.similar.isEmpty {
@@ -219,6 +237,7 @@ private struct PhotosResultsView: View {
             } label: {
                 Label("Start Over", systemImage: "arrow.counterclockwise")
             }
+            .primaryAction()
         } visual: {
             EmptyView()
         }

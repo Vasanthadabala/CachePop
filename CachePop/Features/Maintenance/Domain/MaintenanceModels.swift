@@ -17,8 +17,8 @@ nonisolated struct MaintenanceTask: Identifiable, Sendable, Equatable {
     let title: String
     /// The symptom that makes it worth running. The one line shown under its name.
     let hint: String
-    /// What it does and what the user will notice afterwards. Kept off the page: it's the
-    /// line's tooltip and what VoiceOver reads for its button.
+    /// What it does and what the user will notice afterwards. Shown in the info popover,
+    /// in the tooltip and as the VoiceOver hint for the Run button.
     let detail: String
     let symbolName: String
     /// macOS asks for an administrator's password before it runs.
@@ -74,7 +74,7 @@ nonisolated struct MaintenanceTask: Identifiable, Sendable, Equatable {
             title: "Release cached memory",
             hint: "Rarely needed. Try it before a memory-hungry job.",
             detail: "Asks macOS to let go of files it keeps in memory in case they're opened again. Apps and files you reopen load a little slower the first time.",
-            symbolName: "memorychip.fill",
+            symbolName: "memorychip",
             needsAdministrator: true
         )
     ]
