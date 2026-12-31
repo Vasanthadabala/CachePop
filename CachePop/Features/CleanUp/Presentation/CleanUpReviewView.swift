@@ -14,7 +14,7 @@ struct CleanUpReviewView: View {
                     message: "No caches, developer leftovers, old logs or Trash were found."
                 ) {
                     Button("Scan Again", action: model.scan)
-                        .secondaryAction()
+                        .primaryAction()
                 }
             } else {
                 ZStack(alignment: .bottom) {
@@ -109,7 +109,7 @@ private struct ReviewSummary: View {
                 Button(action: model.scan) {
                     Label("Scan Again", systemImage: "arrow.clockwise")
                 }
-                .secondaryAction()
+                .primaryAction()
             }
 
             // Each category's share of what was found, in its icon's colour: solid where ticked,
@@ -119,10 +119,11 @@ private struct ReviewSummary: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 BreakdownBar(segments: segments, showsUnselectedColors: true)
                 HStack(spacing: AppTheme.Spacing.s) {
-                    Text("\(ByteSize.string(ticked)) ticked")
-                        .foregroundStyle(AppTheme.Colors.textPrimary)
+                    Text("\(ByteSize.string(ticked)) selected")
+                        .font(AppTheme.Typography.headline)
+                        .foregroundStyle(AppSection.cleanUp.style.tint)
                     Spacer(minLength: AppTheme.Spacing.s)
-                    Text("\(ByteSize.string(found - ticked)) left for you to decide")
+                    Text("\(ByteSize.string(found - ticked)) unselected")
                 }
                 .font(AppTheme.Typography.caption)
                 .foregroundStyle(AppTheme.Colors.textSecondary)
@@ -132,7 +133,7 @@ private struct ReviewSummary: View {
             }
         }
         .padding(AppTheme.Spacing.xl)
-        .card(radius: AppTheme.Radius.hero)
+        .background(SummarySurface())
         .animation(AppTheme.Motion.standard, value: model.selectedBytes)
     }
 
@@ -144,8 +145,12 @@ private struct ReviewSummary: View {
     }
 }
 
-private struct CleanupSelectionBar: View {
+struct CleanupSelectionBar: View {
     let model: CleanUpViewModel
+    var buttonTitle = "Clean…"
+    var buttonIdentifier: String? = nil
+
+    @Environment(\.moduleStyle) private var moduleStyle
 
     var body: some View {
         let parts = ByteSize.parts(model.selectedBytes)
@@ -163,7 +168,7 @@ private struct CleanupSelectionBar: View {
                             .font(.system(size: 13, weight: .medium))
                     }
                 }
-                .foregroundStyle(model.selections.isEmpty ? AppTheme.Colors.textSecondary : AppSection.cleanUp.style.tint)
+                .foregroundStyle(model.selections.isEmpty ? AppTheme.Colors.textSecondary : moduleStyle.tint)
                 Rectangle()
                     .fill(AppTheme.Colors.separator)
                     .frame(width: 1, height: 20)
@@ -182,13 +187,14 @@ private struct CleanupSelectionBar: View {
             }
             Button(action: model.requestClean) {
                 HStack(spacing: 8) {
-                    Text("Clean…")
+                    Text(buttonTitle)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 11, weight: .bold))
                 }
             }
             .buttonStyle(CapsuleButtonStyle())
-            .accessibilityLabel("Clean…")
+            .accessibilityLabel(buttonTitle)
+            .accessibilityIdentifier(buttonIdentifier ?? buttonTitle)
             .keyboardShortcut(.defaultAction)
             .disabled(model.selections.isEmpty)
         }

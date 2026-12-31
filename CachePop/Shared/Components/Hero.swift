@@ -1,7 +1,6 @@
 import SwiftUI
 
-// CachePop's page header: the measuring tape. A small caption, one large light number, and a
-// slim ruler in the accent colour with tick marks and end labels. Flat colour only.
+// The scan gauge, result figures and space breakdowns share the section's accent.
 
 extension ByteSize {
     /// "99.93 GB" → ("99.93", "GB"), for a large number with a small unit beside it.
@@ -11,22 +10,19 @@ extension ByteSize {
     }
 }
 
-/// The main action on a page: a capsule in one flat shade of the section's colour. One per
-/// screen.
+/// Primary action for intros and review bars.
 struct CapsuleButtonStyle: ButtonStyle {
-    /// The hero's own button is a size up from one inside a card.
-    var isLarge = false
-
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.moduleStyle) private var moduleStyle
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: isLarge ? 14 : 13, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
-            .padding(.horizontal, isLarge ? 22 : 16)
-            .padding(.vertical, isLarge ? 11 : 8)
-            .background(Capsule().fill(moduleStyle.control))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(moduleStyle.control)
+                .shadow(color: moduleStyle.control.opacity(isEnabled ? 0.22 : 0), radius: 5, y: 2))
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.5)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(AppTheme.Motion.quick, value: configuration.isPressed)
@@ -60,16 +56,12 @@ struct StopButtonStyle: ButtonStyle {
 
 // MARK: - Ring
 
-/// The big ring at the top of a page: how full something is, in one flat shade of the section's
-/// colour, with a figure in the middle. The arc grows in when it appears.
+/// A dial for capacity and for measured progress. Only its arc animates.
 struct HeroRing<Center: View>: View {
     let fraction: Double
-    /// The end of the arc drawn in green: the part that would come back. A share of the whole.
-    var highlight: Double = 0
-    /// Instead of the section's colour, for a ring that reports a state.
     var tint: Color?
     var size: CGFloat = 164
-    var lineWidth: CGFloat = 15
+    var lineWidth: CGFloat = 14
     @ViewBuilder var center: Center
 
     @Environment(\.moduleStyle) private var moduleStyle
@@ -77,29 +69,35 @@ struct HeroRing<Center: View>: View {
     @State private var grown = false
 
     var body: some View {
-        let shown = grown ? min(max(fraction, 0), 1) : 0
+        let shown = grown || reduceMotion ? min(max(fraction, 0), 1) : 0
         let stroke = StrokeStyle(lineWidth: lineWidth, lineCap: .round)
         let color = tint ?? moduleStyle.tint
         ZStack {
-            Circle().stroke(color.opacity(0.14), lineWidth: lineWidth)
+            Circle()
+                .fill(AppTheme.Colors.card.opacity(0.84))
+                .overlay(Circle().strokeBorder(.white.opacity(0.36)))
+                .padding(-lineWidth * 1.5)
+                .shadow(color: moduleStyle.control.opacity(0.16), radius: 12, y: 5)
+            Circle().stroke(color.opacity(0.20), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: shown)
                 .stroke(color, style: stroke)
                 .rotationEffect(.degrees(-90))
-            if highlight > 0, shown > 0 {
-                // At least a sliver, so a small amount still shows.
-                let length = min(max(highlight, 0.012), shown)
+                .shadow(color: color.opacity(0.32), radius: 4)
+            if shown > 0 {
                 Circle()
-                    .trim(from: shown - length, to: shown)
-                    .stroke(AppTheme.Status.success, style: stroke)
-                    .rotationEffect(.degrees(-90))
-                    .transition(.opacity)
+                    .fill(.white)
+                    .frame(width: lineWidth * 0.6, height: lineWidth * 0.6)
+                    .offset(y: -size / 2)
+                    .rotationEffect(.degrees(360 * shown))
             }
+            Circle()
+                .inset(by: lineWidth)
+                .stroke(color.opacity(0.42), style: StrokeStyle(lineWidth: 4, dash: [1, .pi * (size - 2 * lineWidth) / 60 - 1]))
             center
         }
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: shown)
-        .animation(AppTheme.Motion.standard, value: highlight)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.55), value: shown)
         .onAppear { grown = true }
     }
 }
@@ -216,6 +214,21 @@ struct StripeShape: Shape {
 
 // MARK: - Header
 
+/// On result pages keep the color at the edge, away from charts and totals.
+struct SummarySurface: View {
+    @Environment(\.moduleStyle) private var style
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.hero, style: .continuous)
+        shape.fill(AppTheme.Colors.card)
+            .overlay(shape.fill(LinearGradient(colors: [style.tint.opacity(0.08), .clear],
+                                               startPoint: .topLeading, endPoint: .center)))
+            .overlay(shape.strokeBorder(AppTheme.Colors.cardEdge))
+            .accessibilityHidden(true)
+    }
+}
+
+
 /// The small capitals above a page's figure.
 struct PageCaption: View {
     let text: String
@@ -256,7 +269,7 @@ struct PageFigure: View {
 }
 
 /// The top of a page: caption, one large light number with its unit, an optional sentence,
-/// the ruler, and actions — on a single white card.
+/// the ruler, and actions on a single card.
 struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
     let caption: String
     let value: String
@@ -324,7 +337,7 @@ struct TapeHeader<Actions: View, Accessory: View, Visual: View>: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: AppTheme.Radius.hero)
+        .background(SummarySurface())
     }
 }
 

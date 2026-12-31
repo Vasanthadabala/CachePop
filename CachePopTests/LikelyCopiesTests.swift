@@ -3,6 +3,7 @@ import AVFoundation
 import CoreText
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 @testable import CachePop
 
@@ -11,6 +12,12 @@ import Testing
 /// that must not match.
 @Suite("Likely copies", .serialized)
 struct LikelyCopiesTests {
+    private final class ProgressLog: Sendable {
+        private let updates = Mutex<[FileScanProgress]>([])
+        func append(_ update: FileScanProgress) { updates.withLock { $0.append(update) } }
+        var values: [FileScanProgress] { updates.withLock { $0 } }
+    }
+
     // MARK: Photos
 
     @Test func onePictureSavedAsJPEGAndPNGIsALikelyCopy() async throws {
@@ -140,8 +147,12 @@ struct LikelyCopiesTests {
         try FileManager.default.copyItem(at: jpeg, to: fixture.url("Pictures/Sunset copy.jpg"))
         try writePicture(fixture.url("Desktop/Sunset.png"), variant: 0, type: "public.png")
 
-        let result = await LiveLargeFilesScanner().scan(roots: [fixture.url("Pictures"), fixture.url("Desktop")],
-                                                        threshold: 1_000_000_000, skipping: [], finding: .duplicates) { _ in }
+        let progress = ProgressLog()
+        let result = await LiveLargeFilesScanner().scanReportingProgress(
+            roots: [fixture.url("Pictures"), fixture.url("Desktop")],
+            threshold: 1_000_000_000, skipping: [], finding: .duplicates,
+            report: { progress.append($0) }
+        )
 
         let identical = result.duplicates.filter(\.match.isIdentical)
         let likely = result.duplicates.filter { !$0.match.isIdentical }
@@ -150,6 +161,49 @@ struct LikelyCopiesTests {
         #expect(likely.first?.files.contains { $0.name == "Sunset.png" } == true)
         #expect(result.copyCandidates.isEmpty)
         #expect(result.extraCopies.count == 1 && result.likelyCopies.count == 1)
+        let updates = progress.values
+        let fractions = updates.compactMap(\.fraction)
+        #expect(fractions.count == updates.count)
+        #expect(fractions.first == 0 && fractions.last == 1)
+        #expect(fractions == fractions.sorted())
+        let comparing = try #require(updates.first { $0.detail.hasPrefix("Comparing photos…") }?.fraction)
+        let matching = try #require(updates.first { $0.detail.hasPrefix("Checking matching photos…") }?.fraction)
+        #expect(comparing > 0 && matching > comparing && matching < 1)
+    }
+
+    @Test func similarCopyProgressContinuesAcrossFileTypes() async throws {
+        let fixture = try Fixture()
+        let jpeg = try writePicture(fixture.url("Pictures/Sunset.jpg"), variant: 0, type: "public.jpeg")
+        let png = try writePicture(fixture.url("Pictures/Sunset.png"), variant: 0, type: "public.png")
+        let text = "Statement for March. Opening balance 1,240.00. Closing balance 980.50. Thank you."
+        let pdf = try writePDF(fixture.url("Documents/Statement.pdf"), text: text, title: "March")
+        let copy = try writePDF(fixture.url("Documents/Statement-2.pdf"), text: text, title: "March copy")
+
+        let progress = ProgressLog()
+        let sets = await LikelyCopies.find(in: [found(jpeg), found(png), found(pdf), found(copy)], identical: [],
+                                           progress: { progress.append($0) })
+        let updates = progress.values
+        let fractions = updates.compactMap(\.fraction)
+        #expect(sets.count == 2)
+        #expect(fractions.count == updates.count && fractions.first == 0 && fractions.last == 1)
+        #expect(fractions == fractions.sorted())
+        let matchingPhotos = try #require(updates.last { $0.detail.hasPrefix("Checking matching photos…") }?.fraction)
+        let comparingPDFs = try #require(updates.first { $0.detail.hasPrefix("Comparing PDFs…") }?.fraction)
+        #expect(comparingPDFs > matchingPhotos)
+    }
+
+    @Test func emptyDuplicateScanStillCompletesItsProgress() async throws {
+        let fixture = try Fixture()
+        let progress = ProgressLog()
+        let result = await LiveLargeFilesScanner().scanReportingProgress(
+            roots: [fixture.url("Empty")], threshold: 1_000_000, skipping: [], finding: .duplicates,
+            report: { progress.append($0) }
+        )
+        let updates = progress.values
+        let fractions = updates.compactMap(\.fraction)
+        #expect(result.duplicates.isEmpty)
+        #expect(fractions.count == updates.count && fractions.first == 0 && fractions.last == 1)
+        #expect(fractions == fractions.sorted())
     }
 
     @MainActor

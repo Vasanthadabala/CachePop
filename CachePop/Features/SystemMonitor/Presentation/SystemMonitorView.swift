@@ -22,8 +22,10 @@ struct SystemMonitorView: View {
         ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Text("\(model.chipName) · \(ByteSize.memory(Int64(ProcessInfo.processInfo.physicalMemory)))")
-                        .font(AppTheme.Typography.callout).foregroundStyle(AppTheme.Colors.textSecondary)
+                    Label("\(model.chipName) · \(ByteSize.memory(Int64(ProcessInfo.processInfo.physicalMemory)))",
+                          systemImage: "desktopcomputer")
+                        .font(AppTheme.Typography.headline)
+                        .lineLimit(1)
                     Spacer(minLength: 4)
                     Button("Sensors & Status", systemImage: "list.bullet.rectangle") { showsDetails = true }
                         .accessibilityIdentifier("monitorDetails")
@@ -45,9 +47,16 @@ struct SystemMonitorView: View {
                 // Filled in the page's colour, with white text, whether or not the window is in front.
                 .buttonStyle(ProminentButtonStyle())
                 if let exportError { InlineNote(text: exportError, tone: .warning) }
-                PillPicker(title: "Monitor page", selection: $model.activePage,
-                           options: MonitorPage.allCases.map { ($0, $0.rawValue) })
-                    .fixedSize()
+                SectionTabBar(selection: $model.activePage,
+                              options: MonitorPage.allCases.map { ($0, $0.rawValue, $0.symbolName) })
+                    .accessibilityRepresentation {
+                        Picker("Monitor page", selection: $model.activePage) {
+                            ForEach(MonitorPage.allCases, id: \.self) { page in
+                                Text(page.rawValue).tag(page)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
                     .accessibilityIdentifier("monitorPages")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {

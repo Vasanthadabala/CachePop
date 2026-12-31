@@ -3,7 +3,7 @@ import SwiftUI
 
 /// CachePop's design tokens.
 ///
-/// Quiet surfaces and text, with colour kept for content: each section has its own gradient
+/// Quiet surfaces and text, with colour kept for content: each section has its own colours
 /// (`ModuleStyle`) for its icon, figures and primary action, and categories and data keep their
 /// identifying hues. Status colours communicate success, warnings and destructive actions.
 /// Colours adapt to light and dark appearances.
@@ -31,41 +31,38 @@ enum AppTheme {
         /// the window, controls take their section's colour from `ModuleStyle.tint`.
         static let accent = Color(nsColor: .systemBlue)
 
-        /// Behind sheets: a soft cool grey, so white cards stand off it; black in dark mode,
-        /// like the cards. The main window uses `WindowBackground` instead.
-        static let canvas = Color.dynamic(light: 0xF4F5F8, dark: 0x000000)
-        /// The main window's background in dark mode, sidebar and pages alike.
-        static let darkWindow = Color(nsColor: NSColor(hex: 0x171717, alpha: 1))
-        static let sidebarSelection = Color.dynamic(light: 0x000000, lightAlpha: 0.06, dark: 0xFFFFFF, darkAlpha: 0.09)
-        /// White in light mode; black in dark mode, on the dark grey window.
+        /// Opaque layers keep text legible even when the app sits over a busy desktop.
+        static let canvas = Color.dynamic(light: 0xF9F9F9, dark: 0x1C1C1C)
         static let card = Color.dynamic(light: 0xFFFFFF, dark: 0x000000)
-        /// Raised plates and selections: white in light mode, black in dark mode, like cards.
-        static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x000000)
-        static let raisedShadow = Color.dynamic(light: 0x1B2233, lightAlpha: 0.10, dark: 0x000000, darkAlpha: 0.35)
+        static let cardEdge = Color.dynamic(light: 0x263E71, lightAlpha: 0.09, dark: 0xC7D9FF, darkAlpha: 0.10)
+        static let raised = Color.dynamic(light: 0xFFFFFF, dark: 0x37415A)
+        static let raisedShadow = Color.dynamic(light: 0x1B305C, lightAlpha: 0.10, dark: 0x050712, darkAlpha: 0.32)
+        static let sidebarSelection = Color.dynamic(light: 0xFFFFFF, dark: 0x333333)
         /// Neutral fill for icon tiles, pills and hover.
-        static let tile = Color.dynamic(light: 0x000000, lightAlpha: 0.045, dark: 0xFFFFFF, darkAlpha: 0.07)
-        static let hover = Color.dynamic(light: 0x000000, lightAlpha: 0.025, dark: 0xFFFFFF, darkAlpha: 0.035)
+        static let tile = Color.dynamic(light: 0x2D4477, lightAlpha: 0.065, dark: 0xFFFFFF, darkAlpha: 0.07)
+        static let hover = Color.dynamic(light: 0x315DB7, lightAlpha: 0.05, dark: 0xFFFFFF, darkAlpha: 0.035)
         /// Track behind bars and rings.
-        static let track = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.10)
+        static let track = Color.dynamic(light: 0x2C416C, lightAlpha: 0.095, dark: 0xFFFFFF, darkAlpha: 0.10)
         /// A neutral fill strong enough for a button standing on the bare page.
         static let buttonFill = Color.dynamic(light: 0x000000, lightAlpha: 0.10, dark: 0xFFFFFF, darkAlpha: 0.20)
         /// Ordinary buttons and menus (`NeutralButtonStyle`): macOS's own grey for an inactive window.
-        static let neutralButton = Color.dynamic(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.075)
+        static let neutralButton = Color.dynamic(light: 0x294677, lightAlpha: 0.085, dark: 0xFFFFFF, darkAlpha: 0.075)
         static let neutralButtonPressed = Color.dynamic(light: 0x000000, lightAlpha: 0.15, dark: 0xFFFFFF, darkAlpha: 0.15)
-        static let separator = Color.dynamic(light: 0x000000, lightAlpha: 0.07, dark: 0xFFFFFF, darkAlpha: 0.08)
-        /// A switch that's off: clear against a white card and a black one.
+        static let separator = Color.dynamic(light: 0x2C416C, lightAlpha: 0.095, dark: 0xFFFFFF, darkAlpha: 0.08)
+        /// A switch that's off: clear against both light and dark cards.
         static let switchOff = Color.dynamic(light: 0x000000, lightAlpha: 0.16, dark: 0xFFFFFF, darkAlpha: 0.24)
 
-        static let textPrimary = Color(nsColor: .labelColor)
-        static let textSecondary = Color(nsColor: .secondaryLabelColor)
-        static let textTertiary = Color.dynamic(light: 0x686868, dark: 0xAAAAAA)
+        static let brand = Color.dynamic(light: 0x000000, dark: 0xFFFFFF)
+        static let textPrimary = Color.dynamic(light: 0x18223B, dark: 0xF2F5FF)
+        static let textSecondary = Color.dynamic(light: 0x53617A, dark: 0xB6C1D9)
+        static let textTertiary = Color.dynamic(light: 0x606D86, dark: 0xA6B2CB)
     }
 
     /// Meaning-carrying colours. Never decorative.
     enum Status {
-        static let success = Color.dynamic(light: 0x1F9D55, dark: 0x34C77B)
+        static let success = Color.dynamic(light: 0x087855, dark: 0x34C77B)
         static let successSoft = Color.dynamic(light: 0x1F9D55, lightAlpha: 0.12, dark: 0x34C77B, darkAlpha: 0.18)
-        static let warning = Color.dynamic(light: 0xC8710E, dark: 0xF2A33A)
+        static let warning = Color.dynamic(light: 0xA65909, dark: 0xF2A33A)
         static let warningSoft = Color.dynamic(light: 0xE08A1E, lightAlpha: 0.12, dark: 0xF2A33A, darkAlpha: 0.16)
     }
 
@@ -198,8 +195,7 @@ extension View {
         modifier(FloatingBarSurface(radius: radius))
     }
 
-    /// A grouped surface: a card with no edge, white in light mode. Floating controls are the
-    /// same colour, with a shadow.
+    /// A hairline separates cards from the page. Reserve shadows for floating controls.
     func card(padding: CGFloat = 0, radius: CGFloat = AppTheme.Radius.large, raised: Bool = false) -> some View {
         self
             .padding(padding)
@@ -211,6 +207,7 @@ extension View {
                         .shadow(color: AppTheme.Colors.raisedShadow, radius: 12, y: 4)
                 } else {
                     shape.fill(AppTheme.Colors.card)
+                        .overlay(shape.strokeBorder(AppTheme.Colors.cardEdge, lineWidth: 1))
                 }
             }
     }
@@ -334,77 +331,35 @@ private struct ButtonMetrics {
     }
 }
 
-/// The main window's background, sidebar and pages alike. In light mode it's macOS's own
-/// sidebar material, which takes a little colour from what's behind the window (macOS draws it
-/// solid under Reduce Transparency); in dark mode it's a dark grey, with black cards on it.
+/// The same surface under the window and the fade behind floating actions.
 struct WindowBackground: View {
-    /// Clear at the top, solid from a little over halfway down: for the strip over the bottom
-    /// of a list, so the rows fade out and are covered.
     var fadesIn = false
-
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
-            if colorScheme == .dark {
-                if fadesIn {
-                    LinearGradient(
-                        stops: [.init(color: AppTheme.Colors.darkWindow.opacity(0), location: 0),
-                                .init(color: AppTheme.Colors.darkWindow, location: 0.55)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                } else {
-                    AppTheme.Colors.darkWindow
-                }
+            if fadesIn {
+                LinearGradient(stops: [
+                    .init(color: AppTheme.Colors.canvas.opacity(0), location: 0),
+                    .init(color: AppTheme.Colors.canvas, location: 0.6)
+                ], startPoint: .top, endPoint: .bottom)
             } else {
-                WindowMaterial(fadesIn: fadesIn)
+                AppTheme.Colors.canvas
             }
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// The light-mode material. It hides whatever the window draws under it, so a strip of it over
-/// a list covers the rows there. Clicks and scrolling go through it to what's underneath.
-private struct WindowMaterial: NSViewRepresentable {
-    var fadesIn: Bool
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = PassThroughEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        if fadesIn { view.maskImage = Self.fadeMask }
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-
-    /// Stretched to the view, so its height doesn't matter.
-    private static let fadeMask: NSImage = {
-        let image = NSImage(size: NSSize(width: 1, height: 100), flipped: false) { rect in
-            NSGradient(colorsAndLocations: (.black, 0), (.black, 0.45), (.clear, 1))?.draw(in: rect, angle: 90)
-            return true
-        }
-        image.resizingMode = .stretch
-        return image
-    }()
-
-    private final class PassThroughEffectView: NSVisualEffectView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
 // MARK: - Section colour
 
-/// A section's own colour. `gradient` fills its icon tile, always with white on top; buttons and
-/// checkboxes take one flat shade, `control`; `tint` colours figures, rings and selection drawn
-/// on the page, and is lighter in dark mode so it stays readable there.
+/// A section's own colour. Icons, buttons and checkboxes take one flat shade, `control`;
+/// `tint` colours figures, rings and selection drawn on the page, and is lighter in dark mode
+/// so it stays readable there.
 nonisolated struct ModuleStyle: Equatable, Sendable {
-    let start: Color
-    let end: Color
+    /// Solid fill for controls and icon tiles with white labels or glyphs.
+    let control: Color
     let tint: Color
     let tintEnd: Color
     /// A light shade of the colour, the same in both appearances: the second part of a bar
@@ -412,41 +367,31 @@ nonisolated struct ModuleStyle: Equatable, Sendable {
     let light: Color
 
     init(start: UInt, end: UInt, darkStart: UInt, darkEnd: UInt) {
-        self.start = Color(nsColor: NSColor(hex: start, alpha: 1))
-        self.end = Color(nsColor: NSColor(hex: end, alpha: 1))
+        control = Color(nsColor: NSColor(hex: start, alpha: 1))
         light = Color(nsColor: NSColor(hex: darkEnd, alpha: 1))
         tint = .dynamic(light: start, dark: darkStart)
         tintEnd = .dynamic(light: end, dark: darkEnd)
     }
 
-    /// For icon tiles.
-    var gradient: LinearGradient {
-        LinearGradient(colors: [start, end], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
     /// A faint tint behind an icon or a selected row.
     var wash: Color { tint.opacity(0.13) }
-
-    /// For controls with a white label or tick (prominent buttons, checkboxes): the gradient's
-    /// dark start in both appearances, where the lighter dark-mode `tint` would wash the white out.
-    var control: Color { start }
 }
 
 extension AppTheme {
-    /// One style per section. Gradient starts are dark enough for white text and glyphs.
+    /// One style per section. Control fills are dark enough for white text and glyphs.
     nonisolated enum Modules {
-        /// The app's main colour: the page it opens on, the disk bar in the sidebar and the menu
-        /// bar panels all use it.
-        static let smartScan = ModuleStyle(start: 0x2466EA, end: 0x4F8DFF, darkStart: 0x6A9DFF, darkEnd: 0x98BDFF)
-        static let cleanUp = ModuleStyle(start: 0x0B8F63, end: 0x0FA98F, darkStart: 0x34D399, darkEnd: 0x4FE3C8)
-        static let largeFiles = ModuleStyle(start: 0xD9600C, end: 0xF08A24, darkStart: 0xFF9A4D, darkEnd: 0xFFC062)
-        static let duplicates = ModuleStyle(start: 0x0C8A80, end: 0x1EB3A2, darkStart: 0x3BD1BF, darkEnd: 0x7CE5D6)
-        static let organize = ModuleStyle(start: 0x4C8C16, end: 0x7DB52B, darkStart: 0x9AD35C, darkEnd: 0xC3EB8E)
-        static let photos = ModuleStyle(start: 0xDB3E7A, end: 0xF46B63, darkStart: 0xFF6FA3, darkEnd: 0xFF9488)
+        /// The app's main colour, used by Smart Scan, the sidebar disk bar and the menu bar
+        /// panel's primary action.
+        static let smartScan = ModuleStyle(start: 0x3458DA, end: 0x617CFF, darkStart: 0x95B2FF, darkEnd: 0xBBCAFF)
+        static let cleanUp = ModuleStyle(start: 0x077756, end: 0x0FA98F, darkStart: 0x34D399, darkEnd: 0x4FE3C8)
+        static let largeFiles = ModuleStyle(start: 0xB84B0A, end: 0xF08A24, darkStart: 0xFF9A4D, darkEnd: 0xFFC062)
+        static let duplicates = ModuleStyle(start: 0x05766D, end: 0x1EB3A2, darkStart: 0x3BD1BF, darkEnd: 0x7CE5D6)
+        static let organize = ModuleStyle(start: 0x427612, end: 0x7DB52B, darkStart: 0x9AD35C, darkEnd: 0xC3EB8E)
+        static let photos = ModuleStyle(start: 0xC42A67, end: 0xF46B63, darkStart: 0xFF6FA3, darkEnd: 0xFF9488)
         static let diskUsage = ModuleStyle(start: 0x8A40D6, end: 0xCC49B4, darkStart: 0xB682F7, darkEnd: 0xEE86D6)
-        static let apps = ModuleStyle(start: 0x5856F0, end: 0xA259F7, darkStart: 0x8E8CFF, darkEnd: 0xC29BFF)
-        static let loginItems = ModuleStyle(start: 0xB87A00, end: 0xD99A1C, darkStart: 0xF2B844, darkEnd: 0xFFD772)
-        static let maintenance = ModuleStyle(start: 0x0A8FB8, end: 0x2FB4DE, darkStart: 0x46C8F0, darkEnd: 0x82DCF7)
+        static let apps = ModuleStyle(start: 0x5856F0, end: 0xA259F7, darkStart: 0xA9A7FF, darkEnd: 0xC29BFF)
+        static let loginItems = ModuleStyle(start: 0x956000, end: 0xD99A1C, darkStart: 0xF2B844, darkEnd: 0xFFD772)
+        static let maintenance = ModuleStyle(start: 0x05759F, end: 0x2FB4DE, darkStart: 0x46C8F0, darkEnd: 0x82DCF7)
         static let systemMonitor = ModuleStyle(start: 0x4F6077, end: 0x7B8DA6, darkStart: 0x93A4BB, darkEnd: 0xB9C5D6)
         static let settings = ModuleStyle(start: 0x646B78, end: 0x8F96A3, darkStart: 0xA3A9B5, darkEnd: 0xC9CDD6)
 
@@ -466,29 +411,4 @@ extension AppTheme {
 extension EnvironmentValues {
     /// The colour of the section a view is in. Set once on the window's detail area.
     @Entry var moduleStyle: ModuleStyle = AppTheme.Modules.smartScan
-}
-
-/// The section's colour, washed faintly across the top of the window's detail area over
-/// `WindowBackground`. Still, and drawn once: it sits behind pages that redraw every second.
-struct ModuleBackdrop: View {
-    let style: ModuleStyle
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        if !reduceTransparency {
-            LinearGradient(
-                stops: [
-                    .init(color: style.tint.opacity(0.16), location: 0),
-                    .init(color: style.tintEnd.opacity(0.07), location: 0.45),
-                    .init(color: style.tint.opacity(0), location: 1)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottom
-            )
-            .frame(height: 300)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-        }
-    }
 }

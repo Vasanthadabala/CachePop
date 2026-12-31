@@ -11,27 +11,21 @@ struct AppSidebar: View {
             SidebarBrand()
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
-                .padding(.bottom, 14)
+                .padding(.bottom, 9)
 
             // The window's smallest size fits every row. Should the rows still not fit, they
             // scroll, and Settings and the disk stay in view: a sidebar taller than the window
             // would push the bottom of every page out of it too.
             ScrollView {
                 sections
-                    .padding(.bottom, AppTheme.Spacing.m)
+                    .padding(.vertical, 4)
             }
             .scrollBounceBehavior(.basedOnSize)
 
-            SidebarFooter(
-                disk: model.disk,
-                isLow: model.isLowOnSpace,
-                isSettingsSelected: model.section == .settings,
-                onOpenDiskUsage: { withAnimation(AppTheme.Motion.standard) { model.section = .diskUsage } },
-                onOpenSettings: { withAnimation(AppTheme.Motion.standard) { model.section = .settings } }
-            )
+            SidebarFooter(model: model, selection: selection)
         }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 11)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .trailing) {
             Rectangle()
@@ -48,7 +42,7 @@ struct AppSidebar: View {
             row(.smartScan)
 
             SidebarGroupLabel("Free up space")
-                .padding(.top, 14)
+                .padding(.top, 13)
             VStack(spacing: 2) {
                 row(.cleanUp)
                 row(.largeFiles)
@@ -59,14 +53,14 @@ struct AppSidebar: View {
             }
 
             SidebarGroupLabel("Apps & startup")
-                .padding(.top, 14)
+                .padding(.top, 13)
             VStack(spacing: 2) {
                 row(.apps)
                 row(.loginItems)
             }
 
             SidebarGroupLabel("System")
-                .padding(.top, 14)
+                .padding(.top, 13)
             VStack(spacing: 2) {
                 row(.maintenance)
                 row(.systemMonitor)
@@ -105,12 +99,12 @@ private struct SidebarSectionRow: View {
 private struct SidebarBrand: View {
     var body: some View {
         HStack(spacing: 9) {
-            BrandMark(height: 22)
-                .frame(width: 30, height: 30)
-                .card(radius: 9)
+            BrandMark(height: 30)
+                .frame(width: 28, height: 32)
             Text("CachePop")
-                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .font(.system(size: 19, weight: .bold, design: .rounded))
                 .tracking(-0.3)
+                .foregroundStyle(AppTheme.Colors.brand)
         }
     }
 }
@@ -154,45 +148,49 @@ private struct SidebarRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 9) {
                 // Each section wears its own colour, the same one its page uses.
                 PromoIcon(section.artwork, size: 28)
 
                 Text(section.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(AppTheme.Colors.textPrimary)
+                    .font(.system(size: 13, weight: isSelected ? .bold : .medium))
+                    .foregroundStyle(isSelected ? section.style.tint : AppTheme.Colors.textPrimary)
                     .lineLimit(1)
                     .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
-                // One trailing slot, so an empty spinner or badge adds no gap of its own.
-                HStack(spacing: 0) {
-                    // The spinner comes and goes at once. Faded, a job that finished in the
-                    // same instant it started left its spinner behind.
-                    ZStack {
-                        if status.isBusy {
-                            Spinner(size: 11)
-                                .padding(.trailing, 4)
+                if section == .settings {
+                    KeyCap(text: "⌘ ,")
+                } else {
+                    // One trailing slot, so an empty spinner or badge adds no gap of its own.
+                    HStack(spacing: 0) {
+                        // The spinner comes and goes at once. Faded, a job that finished in the
+                        // same instant it started left its spinner behind.
+                        ZStack {
+                            if status.isBusy {
+                                Spinner(size: 11)
+                                    .padding(.trailing, 4)
+                            }
                         }
-                    }
-                    .transaction { $0.animation = nil }
+                        .transaction { $0.animation = nil }
 
-                    if !status.isBusy, let badge = status.badge {
-                        Text(badge)
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundStyle(AppTheme.Colors.textSecondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(AppTheme.Colors.tile))
-                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        if !status.isBusy, let badge = status.badge {
+                            Text(badge)
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(AppTheme.Colors.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(AppTheme.Colors.tile))
+                                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background { background }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -204,7 +202,7 @@ private struct SidebarRow: View {
         // Not the whole status: its subtitle isn't drawn, and System Monitor's changes every second.
         .animation(AppTheme.Motion.standard, value: status.badge)
         .animation(AppTheme.Motion.standard, value: status.isBusy)
-        .accessibilityLabel("\(section.title), \(status.subtitle)")
+        .accessibilityLabel(section == .settings ? "\(section.title), ⌘ ," : "\(section.title), \(status.subtitle)")
         .help(status.subtitle)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -214,6 +212,7 @@ private struct SidebarRow: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         if isSelected {
             shape.fill(AppTheme.Colors.sidebarSelection)
+                .shadow(color: AppTheme.Colors.raisedShadow, radius: 3, y: 2)
                 .matchedGeometryEffect(id: "selection", in: selection)
         } else if isHovered {
             shape.fill(AppTheme.Colors.hover)
@@ -223,51 +222,27 @@ private struct SidebarRow: View {
 
 // MARK: - Footer
 
-/// The sidebar's footer: Settings and the startup disk, each on its own card.
+/// Settings stays in reach directly above the startup disk.
 private struct SidebarFooter: View {
-    let disk: DiskInfo
-    let isLow: Bool
-    let isSettingsSelected: Bool
-    let onOpenDiskUsage: () -> Void
-    let onOpenSettings: () -> Void
+    let model: AppModel
+    let selection: Namespace.ID
 
     private static let radius: CGFloat = 12
 
     var body: some View {
         VStack(spacing: 6) {
-            settingsCard
+            SidebarSectionRow(model: model, section: .settings, selection: selection)
             diskCard
         }
-    }
-
-    /// Opens Settings in the detail area.
-    private var settingsCard: some View {
-        FooterButton(help: "Open Settings", action: onOpenSettings) { _ in
-            HStack(spacing: 5) {
-                PromoIcon(.settings, size: 28)
-                Text("Settings")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(AppTheme.Colors.textPrimary)
-                Spacer(minLength: 4)
-                KeyCap(text: "⌘ ,")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        // Open: its card gives way to the same highlight as a selected row above.
-        .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-            .fill(isSettingsSelected ? AppTheme.Colors.sidebarSelection : AppTheme.Colors.card))
-        .accessibilityAddTraits(isSettingsSelected ? .isSelected : [])
     }
 
     /// The startup disk's free space. Opens Disk Usage.
     private var diskCard: some View {
         FooterButton(help: "See what's using space") {
-            onOpenDiskUsage()
+            withAnimation(AppTheme.Motion.standard) { model.section = .diskUsage }
         } label: { isHovered in
-            DiskSummary(disk: disk, isLow: isLow, showsChevron: isHovered)
-                .padding(10)
+            DiskSummary(disk: model.disk, isLow: model.isLowOnSpace, showsChevron: isHovered)
+                .padding(12)
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .card(radius: Self.radius)
@@ -341,7 +316,7 @@ struct DiskSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 9) {
-                IconTile(symbolName: "internaldrive", size: 24)
+                IconTile(symbolName: "internaldrive.fill", size: 28, tone: warn ? .warning : .monochrome)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(disk.volumeName)
                         .font(.system(size: 12.5, weight: .semibold))
@@ -428,7 +403,7 @@ extension AppModel {
         case .smartScan:
             switch smartScan.phase {
             case .idle:
-                return SidebarStatus(subtitle: "A quick scan of app caches")
+                return SidebarStatus(subtitle: "App caches and old logs")
             case .scanning:
                 return SidebarStatus(subtitle: "Scanning…", isBusy: true)
             case .results:
@@ -528,7 +503,7 @@ extension AppModel {
             }
 
         case .apps:
-            if apps.isScanning && !apps.hasScanned {
+            if apps.isScanning {
                 return SidebarStatus(subtitle: "Measuring apps…", isBusy: true)
             }
             guard apps.hasScanned else { return SidebarStatus(subtitle: "Uninstall completely") }
@@ -543,7 +518,7 @@ extension AppModel {
             return SidebarStatus(subtitle: count == 0 ? "Nothing extra" : "\(count) \(count == 1 ? "item" : "items") start on their own")
 
         case .settings:
-            return SidebarStatus(subtitle: "")
+            return SidebarStatus(subtitle: "Open Settings")
         }
     }
 }

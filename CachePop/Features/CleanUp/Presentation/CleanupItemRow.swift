@@ -55,7 +55,7 @@ struct CleanupItemRow: View {
                         InlineNote(text: warning, symbolName: "exclamationmark.triangle", tone: .warning)
                     }
                     if let blocked = item.blockedReason {
-                        InlineNote(text: blocked, symbolName: item.needsFullDiskAccess ? "lock" : "pause.circle")
+                        InlineNote(text: blocked, symbolName: "lock.fill")
                     }
                 }
                 .padding(.leading, Self.titleInset(showsIcon: showsIcon))
@@ -63,7 +63,7 @@ struct CleanupItemRow: View {
                 .padding(.bottom, 12)
             }
         }
-        .opacity(item.isBlocked ? 0.6 : 1)
+        .foregroundStyle(item.isBlocked ? AppTheme.Colors.textSecondary : AppTheme.Colors.textPrimary)
         .contextMenu {
             if case .appBuild(_, let path) = item.inUseCheck {
                 Button("Show in Finder") {
@@ -224,7 +224,7 @@ struct CleanupEntryRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let reason = entry.blockedReason, !item.isBlocked {
-                    InlineNote(text: reason, symbolName: "pause.circle")
+                    InlineNote(text: reason, symbolName: "lock.fill")
                 } else if item.id != "general.appCaches", item.id != "general.browserCaches", let location {
                     // App and browser caches are named after their app, which says more than their folder.
                     Text(location)
@@ -261,7 +261,7 @@ struct CleanupEntryRow: View {
         .padding(.trailing, 14)
         .padding(.vertical, 7)
         .hoverHighlight()
-        .opacity(isLocked ? 0.6 : 1)
+        .foregroundStyle(isLocked ? AppTheme.Colors.textSecondary : AppTheme.Colors.textPrimary)
     }
 
     /// Where it is, with the home folder as "~". Several places are separated by dots.
